@@ -23,4 +23,19 @@ export default defineConfig({
   worker: {
     format: 'es',
   },
+  build: {
+    // Split vendor chunks for better caching and smaller initial load
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          'react-vendor': ['react', 'react-dom', 'react-router-dom'],
+          'three-vendor': ['three', '@react-three/fiber', '@react-three/drei'],
+          'ui-vendor': ['framer-motion', 'lucide-react', 'zustand', 'react-hot-toast'],
+          'query-vendor': ['@tanstack/react-query'],
+        },
+      },
+    },
+    // Increase chunk warning limit for WASM-related chunks
+    chunkSizeWarningLimit: 1000,
+  },
 })

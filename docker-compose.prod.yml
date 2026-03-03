@@ -1,0 +1,65 @@
+# ForgeCadNeo Production Docker Compose
+# Usage: docker compose -f docker-compose.prod.yml up -d
+#
+# Prerequisites:
+#   - Copy cad-backend/.env.production.example -> cad-backend/.env and fill in values
+#   - PostgreSQL running on the host (no DB container needed)
+#
+# Architecture:
+#   Host Nginx (SSL) -> localhost:3080 -> frontend (Nginx) -> /api/* -> backend (FastAPI)
+
+services:
+  backend:
+    build: ./cad-backend
+    container_name: forgecadneo-backend
+    env_file: ./cad-backend/.env
+    environment:
+      - ENVIRONMENT=production
+      - COOKIE_SECURE=true
+      - BACKEND_CORS_ORIGINS=["https://forgecadneo.neocodehub.com"]
+      - FRONTEND_URL=https://forgecadneo.neocodehub.com
+    volumes:
+      - exports:/tmp/forgecadneo/exports
+      - uploads:/tmp/forgecad_uploads
+    deploy:
+      resources:
+        limits:
+          memory: 2G
+          cpus: '1.5'
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 10s
+      start_period: 15s
+      retries: 3
+    networks:
+      - forgecadneo
+
+  frontend:
+    build:
+      context: ./cad-frontend
+      args:
+        VITE_API_BASE_URL: ""
+    container_name: forgecadneo-frontend
+    ports:
+      - "3080:80"
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+          cpus: '0.5'
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    networks:
+      - forgecadneo
+
+volumes:
+  exports:
+  uploads:
+
+networks:
+  forgecadneo:
+    driver: bridge

@@ -1,7 +1,7 @@
 /**
  * Modern 7-Step Workflow with Beautiful UI
  */
-import { useState, useEffect } from 'react';
+import { useState, useEffect, lazy, Suspense } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
@@ -38,13 +38,17 @@ import { useOpenSCAD } from '../../hooks/useOpenSCAD';
 import { StepProgress } from '../ui/StepProgress';
 import { Button } from '../ui/Button';
 import { Card } from '../ui/Card';
-import { ModernDrawingUploader } from './ModernDrawingUploader';
 import { ManualViewCropper, CroppedView } from '../ManualViewCropper';
 import { STLViewer } from '../STLViewer';
 import { GenerationLoader } from '../GenerationLoader';
 import ParameterSliders from './ParameterSliders';
 import ChatRefinement from './ChatRefinement';
 import ImageMagnifier from '../ImageMagnifier';
+
+// Lazy-load DrawingUploader to defer opencv-ts (~8MB) until upload step
+const ModernDrawingUploader = lazy(() =>
+  import('./ModernDrawingUploader').then(m => ({ default: m.ModernDrawingUploader }))
+);
 
 const workflowSteps = [
   { number: 1, title: 'Upload', description: 'Scan drawing' },
@@ -1402,7 +1406,9 @@ export const ModernWorkflow: React.FC = () => {
                   </p>
                 </motion.div>
               </div>
-              <ModernDrawingUploader onDrawingProcessed={handleDrawingProcessed} />
+              <Suspense fallback={<div className="flex items-center justify-center p-12"><div className="w-8 h-8 border-4 border-[var(--accent)] border-t-transparent rounded-full animate-spin" /></div>}>
+                <ModernDrawingUploader onDrawingProcessed={handleDrawingProcessed} />
+              </Suspense>
 
               {/* Workflow Mode Selection - Shows after perspective correction */}
               {showWorkflowSelection && store.uploadedFile && (

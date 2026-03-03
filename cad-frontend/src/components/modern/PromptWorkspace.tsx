@@ -35,7 +35,7 @@ import {
   X,
   BarChart3,
 } from 'lucide-react';
-import * as THREE from 'three';
+import type * as THREE from 'three';
 import { useOpenSCAD } from '../../hooks/useOpenSCAD';
 import { Logo } from '../Logo';
 import { STLViewer } from '../STLViewer';

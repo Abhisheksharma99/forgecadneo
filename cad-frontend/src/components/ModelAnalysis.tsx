@@ -3,7 +3,7 @@
  * Volume, surface area, bounding box, triangle count, manifold check, weight.
  */
 import { useState } from 'react';
-import * as THREE from 'three';
+import type * as THREE from 'three';
 import { useSTLAnalysis, MATERIAL_DENSITIES } from '../hooks/useSTLAnalysis';
 import {
   Box,

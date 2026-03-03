@@ -6,6 +6,6 @@ This project distributes these binaries as part of a GPLv3 combined work.
 Corresponding source code (exact version used):
   https://github.com/openscad/openscad-wasm
 
-No local modifications were made to these binaries by Adam AI Labs, Inc.
-If the above location becomes unavailable, contact: hello@adam.new
+No local modifications were made to these binaries by NeoCad AI Labs, Inc.
+If the above location becomes unavailable, contact: hello@NeoCad.new
 

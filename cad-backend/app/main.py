@@ -1,0 +1,138 @@
+"""
+FastAPI application entry point.
+Backend-first CAD geometry engine with OCCT.
+"""
+from dotenv import load_dotenv
+import os
+import logging
+from contextlib import asynccontextmanager
+
+# Load environment variables from .env file (if it exists)
+load_dotenv()
+
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+
+# Import configuration and database
+from app.core.config import settings
+from app.core.database import init_db, engine
+
+logger = logging.getLogger(__name__)
+
+# Import routers
+from app.api.auth import router as auth_router
+from app.api.geometry import router as geometry_router
+from app.api.ocr import router as ocr_router
+from app.api.correct_flow_api import router as correct_flow_router
+from app.api.visualization_api import router as visualization_router
+from app.api.hybrid_api import router as hybrid_router
+from app.api.credits import router as credits_router
+from app.api.admin import router as admin_router
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """Application startup and shutdown lifecycle"""
+    # Startup
+    db_host = settings.DATABASE_URL.split("@")[-1] if "@" in settings.DATABASE_URL else "local"
+    logger.info(f"Starting ForgeCad Neo...")
+    logger.info(f"Database: {db_host}")
+    logger.info(f"JWT: Configured ({settings.JWT_ALGORITHM})")
+    logger.info(f"CORS: {settings.BACKEND_CORS_ORIGINS}")
+
+    init_db()
+    logger.info("Database initialized")
+
+    yield
+
+    # Shutdown
+    engine.dispose()
+    logger.info("Database connections closed")
+
+
+# Create FastAPI application
+app = FastAPI(
+    title="ForgeCadNeo Geometry Engine",
+    description="Production-grade B-Rep CAD kernel using OpenCASCADE with OCR dimension extraction",
+    version="2.0.0",
+    docs_url="/docs",
+    redoc_url="/redoc",
+    lifespan=lifespan,
+)
+
+# CORS configuration from settings
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=settings.BACKEND_CORS_ORIGINS,
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+# Register API routes
+app.include_router(auth_router)  # Authentication endpoints
+app.include_router(credits_router)  # Credit system
+app.include_router(admin_router)  # Admin panel
+app.include_router(hybrid_router)  # NeoCad-style hybrid approach
+app.include_router(correct_flow_router)
+app.include_router(visualization_router)
+app.include_router(geometry_router)
+app.include_router(ocr_router)
+
+
+@app.get("/")
+async def root():
+    """Root endpoint with API information"""
+    return {
+        "service": "ForgeCadNeo - AI-Assisted CAD Reconstruction",
+        "version": "2.0.0",
+        "status": "operational",
+        "documentation": "/docs",
+        "apis": {
+            "hybrid": "/api/hybrid",
+            "correct_flow": "/api/correct-flow",
+            "visualization": "/api/visualize",
+            "geometry": "/api/geometry",
+            "ocr": "/api/ocr"
+        },
+        "workflow": "7-step AI-assisted CAD reconstruction with human verification",
+        "capabilities": {
+            "ai_vision": "GPT-4 Vision for view detection and dimension extraction",
+            "geometry_kernel": "OpenCASCADE (pythonOCC) for parametric CAD",
+            "features": ["revolve", "extrude", "holes", "fillets", "chamfers"],
+            "export_formats": ["STEP AP214", "IGES 5.3", "STL"],
+            "ocr": "Tesseract + OpenCV preprocessing"
+        }
+    }
+
+
+@app.get("/health")
+async def health():
+    """Health check endpoint"""
+    # Check OCCT
+    try:
+        from OCC.Core.gp import gp_Pnt
+        gp_Pnt(0, 0, 0)
+        occt_status = "available"
+    except Exception as e:
+        occt_status = f"error: {str(e)}"
+
+    # Check database
+    try:
+        from sqlalchemy import text
+        with engine.connect() as conn:
+            conn.execute(text("SELECT 1"))
+        db_status = "connected"
+    except Exception as e:
+        db_status = f"error: {str(e)}"
+
+    return {
+        "status": "healthy" if db_status == "connected" else "degraded",
+        "occt": occt_status,
+        "database": db_status,
+    }
+
+
+if __name__ == "__main__":
+    import uvicorn
+    uvicorn.run(app, host="0.0.0.0", port=8000)

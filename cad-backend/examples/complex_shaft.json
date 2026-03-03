@@ -1,0 +1,52 @@
+{
+  "name": "stepped_shaft_002",
+  "units": "mm",
+  "material": {
+    "name": "AISI 4140 Alloy Steel",
+    "density": 7.85
+  },
+  "features": [
+    {
+      "type": "revolve",
+      "profile": {
+        "points": [
+          {"x": 0, "y": 0, "z": 0},
+          {"x": 15, "y": 0, "z": 0},
+          {"x": 15, "y": 0, "z": 30},
+          {"x": 25, "y": 0, "z": 30},
+          {"x": 25, "y": 0, "z": 80},
+          {"x": 20, "y": 0, "z": 80},
+          {"x": 20, "y": 0, "z": 120},
+          {"x": 0, "y": 0, "z": 120}
+        ],
+        "closed": true
+      },
+      "angle": 360,
+      "suppressed": false
+    },
+    {
+      "type": "hole",
+      "center": {"x": 0, "y": 0, "z": 40},
+      "diameter": 6,
+      "hole_type": "through",
+      "direction": {"x": 1, "y": 0, "z": 0},
+      "suppressed": false
+    },
+    {
+      "type": "hole",
+      "center": {"x": 0, "y": 0, "z": 100},
+      "diameter": 8,
+      "hole_type": "through",
+      "direction": {"x": 1, "y": 0, "z": 0},
+      "suppressed": false
+    },
+    {
+      "type": "chamfer",
+      "distance": 1.5,
+      "angle": 45.0,
+      "suppressed": false
+    }
+  ],
+  "version": "1.0.0",
+  "author": "Engineering Design System"
+}

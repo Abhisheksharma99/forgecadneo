@@ -1,0 +1,1453 @@
+"""
+HYBRID API - The NeoCad + pythonOCC Approach
+
+This API implements the architecture from Fix_agents_and_3d_models.txt:
+
+LAYER 1: Interpretation → Intent JSON
+LAYER 2: Intent → OpenSCAD Code
+LAYER 3: OpenSCAD → STL, Intent Replay → STEP
+
+Key insight from NeoCad:
+- AI generates OpenSCAD CODE directly (not dimensions/geometry)
+- OpenSCAD execution is deterministic
+- For STEP, we replay the intent in pythonOCC
+
+Endpoints:
+- /generate-from-drawing: Image → AI → OpenSCAD → STL
+- /generate-from-intent: Intent JSON → OpenSCAD → STL
+- /generate-from-text: Text description → AI → OpenSCAD → STL
+- /export-step: Replay intent in pythonOCC → STEP
+"""
+
+from fastapi import APIRouter, File, UploadFile, HTTPException, Body, Query, Depends, Request
+from fastapi.responses import FileResponse, Response
+from typing import Dict, Any, List, Optional
+import os
+import tempfile
+import uuid
+from pathlib import Path
+from datetime import datetime
+import json
+import traceback
+import re
+
+from app.core.security import get_current_user, get_optional_user
+from app.dependencies.credits import require_credit
+from app.models.user import User
+
+router = APIRouter(prefix="/api/hybrid", tags=["hybrid"])
+
+# PERSISTENT STORAGE using SQLite (like NeoCad uses Supabase)
+# Replaces in-memory sessions dict - survives server restarts!
+from app.db.session_store import get_session_store
+
+
+# ============================================================================
+# LAYER 1+2+3: FULL PIPELINE - Drawing → AI → OpenSCAD → STL
+# ============================================================================
+
+@router.post("/generate-from-drawing")
+async def generate_from_drawing(
+    file: UploadFile = File(..., description="Engineering drawing (PNG/JPG)"),
+    model: Optional[str] = Query(None, description="AI model to use (e.g., gpt-4o, gemini-2.0-flash)"),
+    current_user: User = Depends(require_credit)
+):
+    """
+    Generate 3D model from engineering drawing using NeoCad approach.
+
+    This is the RECOMMENDED workflow for 2D-to-3D conversion.
+
+    Pipeline:
+        1. Image → AI generates OpenSCAD code
+        2. OpenSCAD code → STL mesh
+        3. Return STL for preview + code for editing
+
+    Returns:
+        {
+            "session_id": "uuid",
+            "scad_code": "// OpenSCAD code...",
+            "parameters": [...],  // For UI sliders
+            "stl_url": "/api/hybrid/download/{id}/stl",
+            "success": true
+        }
+    """
+    session_id = str(uuid.uuid4())
+
+    try:
+        # Save uploaded file
+        temp_dir = Path(tempfile.gettempdir()) / "hybrid_sessions" / session_id
+        temp_dir.mkdir(parents=True, exist_ok=True)
+
+        drawing_path = temp_dir / f"drawing{Path(file.filename).suffix}"
+        with open(drawing_path, "wb") as f:
+            content = await file.read()
+            f.write(content)
+
+        # LAYER 1+2: AI generates OpenSCAD code from drawing using TOOL-BASED AGENT
+        from app.ai.tool_based_agent import process_with_tools
+        from app.ai.multi_model_client import get_default_model, get_available_models
+
+        # Use specified model or default
+        selected_model = model or get_default_model()
+
+        # Validate model is available (has OpenRouter key)
+        available_models = get_available_models()
+        model_info = next((m for m in available_models if m["id"] == selected_model), None)
+        if model_info and not model_info["available"]:
+            raise HTTPException(
+                400,
+                f"Model '{selected_model}' is not available. "
+                f"Please set the OPENROUTER_API_KEY environment variable. Get one at https://openrouter.ai/keys"
+            )
+
+        print(f"[hybrid] Using TOOL-BASED AGENT for initial generation with model: {selected_model}")
+
+        # Extract sketch information from the drawing to help AI understand geometry
+        sketch_info = None
+        try:
+            from app.ai.sketch_extractor import SketchExtractor, ExtractionConfig
+
+            # Use balanced config for good line detection without too many false positives
+            config = ExtractionConfig(
+                # Contour filtering - balanced
+                min_contour_area=150,          # Slightly relaxed
+                min_contour_perimeter=50,      # Slightly relaxed
+                contour_approx_epsilon=0.008,  # Good detail
+                # Line filtering
+                min_line_length=10.0,          # Reasonable minimum
+                # Hough line detection
+                hough_threshold=60,            # Moderate sensitivity
+                hough_min_line_length=25,      # Minimum Hough line length
+                hough_max_line_gap=10,         # Connect nearby segments
+                # Circle detection - more strict to avoid false positives
+                min_circle_radius=12,          # Reasonable minimum
+                circle_param2=45,              # Higher = fewer false positives
+                circle_min_dist=40,            # Don't detect overlapping circles
+            )
+            extractor = SketchExtractor(config=config)
+            result_sketch = extractor.extract_from_view(str(drawing_path), "main")
+
+            if result_sketch.success and result_sketch.sketches:
+                sketch_info = {
+                    "main": {
+                        "sketches": [s.model_dump(mode='json') for s in result_sketch.sketches],
+                        "analyses": [extractor.analyze_sketch(s).model_dump(mode='json') for s in result_sketch.sketches]
+                    }
+                }
+                print(f"[hybrid] Extracted sketch info: {len(result_sketch.sketches)} sketch(es)")
+        except Exception as e:
+            print(f"[hybrid] Sketch extraction failed (non-fatal): {e}")
+            # Continue without sketch info - AI will work from image alone
+
+        try:
+            result = process_with_tools(
+                user_message="Create an OpenSCAD model from this engineering drawing.",
+                current_code=None,
+                image_path=str(drawing_path),
+                error_message=None,
+                conversation_history=None,
+                model=selected_model,
+                sketch_info=sketch_info
+            )
+        except ValueError as e:
+            # Handle API key errors gracefully
+            if "API_KEY" in str(e):
+                raise HTTPException(400, str(e))
+            raise
+
+        if not result["success"]:
+            raise HTTPException(500, f"AI code generation failed: {result.get('message', 'Unknown error')}")
+
+        scad_code = result["code"]
+        parameters = result["parameters"]
+
+        print(f"[hybrid] Tool used: {result['tool_used']}")
+        print(f"[hybrid] Generated code length: {len(scad_code)}")
+
+        # NOTE: OpenSCAD execution happens in the FRONTEND via WASM (like NeoCad)
+        # Backend only generates code - frontend compiles it to STL
+
+        # Store session in database (PERSISTENT!)
+        print(f"[generate-from-drawing] About to create session: {session_id}")
+        store = get_session_store()
+        print(f"[generate-from-drawing] Store database path: {store.db_path}")
+
+        store.create_session(
+            session_id=session_id,
+            scad_code=scad_code,
+            parameters=parameters,
+            drawing_path=str(drawing_path),
+            description="Generated from engineering drawing",
+            user_id=str(current_user.id)
+        )
+
+        # Initialize chat history with actual code (matches NeoCad's artifact.code storage)
+        chat_history = [
+            {"role": "user", "content": "Create an OpenSCAD model from this engineering drawing."},
+            {"role": "assistant", "content": scad_code}
+        ]
+        store.update_session(session_id, chat_history=chat_history)
+
+        # Verify session was created
+        verify = store.get_session(session_id)
+        if verify:
+            print(f"[generate-from-drawing] ✅ Session verified in database: {session_id}")
+        else:
+            print(f"[generate-from-drawing] ❌ CRITICAL: Session NOT found after creation: {session_id}")
+
+        return {
+            "success": True,
+            "session_id": session_id,
+            "scad_code": scad_code,
+            "parameters": parameters,
+            "message": "OpenSCAD code generated. Frontend will compile via WASM."
+        }
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        traceback.print_exc()
+        raise HTTPException(500, f"Generation failed: {str(e)}")
+
+
+# ============================================================================
+# LAYER 2+3: Intent JSON → OpenSCAD → STL
+# ============================================================================
+
+@router.post("/generate-from-intent")
+async def generate_from_intent(
+    intent: Dict[str, Any] = Body(..., description="CAD Intent JSON"),
+    current_user: User = Depends(get_current_user)
+):
+    """
+    Generate 3D model from structured CAD intent.
+
+    This is the DETERMINISTIC path - no AI involved.
+    Same intent always produces same geometry.
+
+    Intent format:
+        {
+            "base_sketch": {"type": "rectangle", "width": 100, "height": 50},
+            "operations": [
+                {"op": "extrude", "depth": 20},
+                {"op": "cut_hole", "diameter": 10, "position": {"x": 50, "y": 25}}
+            ]
+        }
+
+    Returns:
+        Same as generate-from-drawing
+    """
+    session_id = str(uuid.uuid4())
+
+    try:
+        # LAYER 2: Intent → OpenSCAD code
+        from app.core.scad_program_builder import build_scad_from_intent
+        from app.core.intent_model import intent_from_dict
+
+        cad_intent = intent_from_dict(intent)
+        scad_code = build_scad_from_intent(cad_intent)
+
+        # Extract parameters from generated code
+        from app.ai.scad_generator import SCADGenerator
+        generator = SCADGenerator.__new__(SCADGenerator)
+        parameters = generator._extract_parameters(scad_code)
+
+        # NOTE: OpenSCAD execution happens in the FRONTEND via WASM
+        # Backend only generates code
+
+        # Store session in database (PERSISTENT!)
+        store = get_session_store()
+        store.create_session(
+            session_id=session_id,
+            scad_code=scad_code,
+            parameters=parameters,
+            intent=intent,
+            description="Generated from intent",
+            user_id=str(current_user.id)
+        )
+
+        return {
+            "success": True,
+            "session_id": session_id,
+            "scad_code": scad_code,
+            "parameters": parameters,
+            "message": "OpenSCAD code generated from intent. Frontend will compile via WASM."
+        }
+
+    except Exception as e:
+        traceback.print_exc()
+        raise HTTPException(500, f"Generation failed: {str(e)}")
+
+
+# ============================================================================
+# TEXT DESCRIPTION → OpenSCAD
+# ============================================================================
+
+@router.post("/generate-from-text")
+async def generate_from_text(
+    description: str = Body(..., embed=True, description="Text description of the part"),
+    dimensions: Optional[Dict[str, Any]] = Body(None, description="Optional dimensions"),
+    current_user: User = Depends(require_credit)
+):
+    """
+    Generate 3D model from text description.
+
+    Like NeoCad's chat interface - describe what you want in natural language.
+
+    Example:
+        "A rectangular bracket with two mounting holes"
+
+    Returns:
+        Same as generate-from-drawing
+    """
+    session_id = str(uuid.uuid4())
+
+    try:
+        from app.ai.scad_generator import generate_scad_from_text
+
+        result = generate_scad_from_text(description, dimensions=dimensions)
+
+        if not result["success"]:
+            raise HTTPException(500, f"AI code generation failed: {result['error']}")
+
+        scad_code = result["code"]
+        parameters = result["parameters"]
+
+        # NOTE: OpenSCAD execution happens in the FRONTEND via WASM
+        # Backend only generates code
+
+        # Store session in database (PERSISTENT!)
+        store = get_session_store()
+        store.create_session(
+            session_id=session_id,
+            scad_code=scad_code,
+            parameters=parameters,
+            description=f"Generated from text: {description[:100]}",
+            user_id=str(current_user.id)
+        )
+
+        return {
+            "success": True,
+            "session_id": session_id,
+            "scad_code": scad_code,
+            "parameters": parameters,
+            "message": "OpenSCAD code generated. Frontend will compile via WASM."
+        }
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        traceback.print_exc()
+        raise HTTPException(500, f"Generation failed: {str(e)}")
+
+
+# ============================================================================
+# DIRECT TEXT-TO-3D WITH INTEGRATED CHAT - New streamlined endpoint
+# ============================================================================
+
+@router.post("/create-from-prompt")
+async def create_from_prompt(
+    request: Request,
+    model: Optional[str] = Query(None, description="AI model to use"),
+    current_user: User = Depends(require_credit)
+):
+    """
+    Create a 3D model directly from a text prompt, optionally with an image/PDF attachment.
+
+    Accepts either:
+    - JSON body: { "prompt": "..." }
+    - FormData: prompt (field) + file (optional file upload)
+    """
+    session_id = str(uuid.uuid4())
+    image_path = None
+
+    try:
+        content_type = request.headers.get("content-type", "")
+
+        if "multipart/form-data" in content_type:
+            form = await request.form()
+            prompt = form.get("prompt", "")
+            file = form.get("file")
+
+            if file and hasattr(file, 'read'):
+                # Save uploaded file to temp storage
+                upload_dir = Path(tempfile.gettempdir()) / "forgecad_uploads"
+                upload_dir.mkdir(exist_ok=True)
+                file_ext = Path(file.filename).suffix if file.filename else ".png"
+                image_path = str(upload_dir / f"{session_id}{file_ext}")
+                content = await file.read()
+                with open(image_path, "wb") as f:
+                    f.write(content)
+                print(f"[create-from-prompt] Saved uploaded file to: {image_path}")
+        else:
+            body = await request.json()
+            prompt = body.get("prompt", "")
+
+        if not prompt:
+            raise HTTPException(400, "Prompt is required")
+
+        from app.ai.tool_based_agent import process_with_tools
+        from app.ai.multi_model_client import get_default_model
+
+        selected_model = model or get_default_model()
+
+        print(f"[create-from-prompt] Prompt: {prompt[:100]}...")
+        print(f"[create-from-prompt] Model: {selected_model}")
+        print(f"[create-from-prompt] Has image: {image_path is not None}")
+
+        # Build user message - keep it simple, trust the model (matches NeoCad approach)
+        user_msg = prompt
+        if image_path:
+            user_msg = f"{prompt}" if prompt.strip() else "Create an OpenSCAD model from this engineering drawing."
+
+        # Use tool-based agent for generation (NeoCad architecture)
+        result = process_with_tools(
+            user_message=user_msg,
+            current_code=None,
+            image_path=image_path,
+            error_message=None,
+            conversation_history=None,
+            model=selected_model,
+        )
+
+        if not result["success"]:
+            raise HTTPException(500, f"Generation failed: {result.get('message', 'Unknown error')}")
+
+        scad_code = result["code"]
+        parameters = result["parameters"]
+
+        # Store session (include drawing_path so refinements can reference the image)
+        store = get_session_store()
+        store.create_session(
+            session_id=session_id,
+            scad_code=scad_code,
+            parameters=parameters,
+            drawing_path=image_path if image_path else None,
+            description=f"Created from prompt: {prompt[:100]}",
+            user_id=str(current_user.id)
+        )
+
+        # Initialize chat history with the creation
+        # Store actual CODE as assistant message (matches NeoCad - stores artifact.code)
+        chat_history = [
+            {"role": "user", "content": prompt},
+            {"role": "assistant", "content": scad_code}
+        ]
+        store.update_session(session_id, chat_history=chat_history)
+
+        return {
+            "success": True,
+            "session_id": session_id,
+            "scad_code": scad_code,
+            "parameters": parameters,
+            "message": result["message"],
+            "chat_history": chat_history
+        }
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        traceback.print_exc()
+        raise HTTPException(500, f"Creation failed: {str(e)}")
+
+
+@router.post("/refine/{session_id}")
+async def refine_model(
+    session_id: str,
+    request: Request,
+    current_user: User = Depends(require_credit)
+):
+    """
+    Refine an existing model via natural language.
+
+    This is the chat interface for iterating on a model created via
+    /create-from-prompt or /generate-from-drawing.
+
+    Accepts JSON body: { "message": "Make the holes larger" }
+
+    Returns same structure as /create-from-prompt
+    """
+    body = await request.json()
+    message = body.get("message", "")
+    model = body.get("model")  # Optional: use same model as creation
+    if not message:
+        raise HTTPException(400, "Message is required")
+    store = get_session_store()
+    session = store.get_session(session_id)
+
+    if not session:
+        raise HTTPException(404, "Session not found")
+
+    # Verify ownership
+    if session.get("user_id") and session["user_id"] != str(current_user.id):
+        raise HTTPException(403, "Access denied")
+
+    current_code = session["scad_code"]
+    chat_history = session.get("chat_history", [])
+    drawing_path = session.get("drawing_path")
+
+    try:
+        from app.ai.tool_based_agent import process_with_tools
+        from app.ai.multi_model_client import get_default_model
+
+        selected_model = model or get_default_model()
+
+        # Add user message to history
+        chat_history.append({"role": "user", "content": message})
+
+        # Check if original drawing still exists
+        drawing_exists = drawing_path and os.path.exists(drawing_path)
+
+        # Process with tool-based agent (pass original drawing for context)
+        result = process_with_tools(
+            user_message=message,
+            current_code=current_code,
+            image_path=drawing_path if drawing_exists else None,
+            error_message=None,
+            conversation_history=chat_history[:-1],
+            model=selected_model,
+        )
+
+        if not result["success"]:
+            chat_history.append({
+                "role": "assistant",
+                "content": f"Error: {result.get('message', 'Unknown error')}"
+            })
+            raise HTTPException(500, f"Refinement failed: {result.get('message')}")
+
+        new_code = result["code"]
+        parameters = result["parameters"]
+
+        # Add AI response to history - include the ACTUAL CODE (matches NeoCad behavior)
+        # NeoCad stores artifact.code as the assistant message so the model can see
+        # what was generated in previous turns during refinement
+        chat_history.append({"role": "assistant", "content": new_code})
+
+        # Save old code for undo
+        store.add_to_history(session_id, current_code)
+
+        # Update session
+        store.update_session(
+            session_id=session_id,
+            scad_code=new_code,
+            parameters=parameters,
+            chat_history=chat_history
+        )
+
+        history = store.get_history(session_id, limit=1)
+
+        return {
+            "success": True,
+            "session_id": session_id,
+            "scad_code": new_code,
+            "parameters": parameters,
+            "message": result["message"],
+            "chat_history": chat_history,
+            "can_undo": len(history) > 0,
+            "tool_used": result["tool_used"]
+        }
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        traceback.print_exc()
+        raise HTTPException(500, f"Refinement failed: {str(e)}")
+
+
+# ============================================================================
+# CHAT REFINEMENT - NeoCad-style iterative improvement
+# ============================================================================
+
+@router.post("/chat/{session_id}")
+async def chat_refine(
+    session_id: str,
+    message: str = Body(..., embed=True, description="User message"),
+    error_message: Optional[str] = Body(None, description="OpenSCAD error to fix"),
+    image_data: Optional[str] = Body(None, description="Base64 encoded image to attach"),
+    reference_crop_ids: Optional[List[str]] = Body(None, description="List of crop IDs to reference"),
+    current_user: User = Depends(require_credit)
+):
+    """
+    Chat-based model refinement - NeoCad's killer feature with TOOL-BASED ARCHITECTURE.
+
+    Send messages to iteratively refine the model:
+        "Make the holes larger"
+        "Add fillets to the corners"
+        "The height should be 30mm not 20mm"
+        "Add two more mounting holes on the left side"
+
+    NOW USES TOOL-BASED AGENT:
+    - Outer agent decides whether to regenerate code or just update parameters
+    - Inner agent generates expert OpenSCAD code
+    - Much smarter and more reliable than direct prompting
+
+    Returns:
+        {
+            "success": true,
+            "message": "AI response message",
+            "scad_code": "updated code",
+            "parameters": [...],
+            "chat_history": [...],
+            "tool_used": "build_parametric_model" | "apply_parameter_changes" | "none"
+        }
+    """
+    store = get_session_store()
+    session = store.get_session(session_id)
+
+    if not session:
+        raise HTTPException(404, "Session not found")
+
+    # Verify ownership
+    if session.get("user_id") and session["user_id"] != str(current_user.id):
+        raise HTTPException(403, "Access denied")
+
+    current_code = session["scad_code"]
+    drawing_path = session.get("drawing_path")  # CRITICAL: Get original drawing for refinement
+    intent = session.get("intent", {})  # Extracted dimensions, sketches, etc.
+
+    # Get chat history
+    chat_history = session.get("chat_history", [])
+
+    # Build dimension context if available (from detailed workflow)
+    dimension_context = ""
+    if intent and isinstance(intent, dict):
+        dims = intent.get("dimensions", {})
+        if dims:
+            dimension_context = "\n\nREFERENCE DIMENSIONS FROM DRAWING:\n"
+            for view_id, view_dims in dims.items():
+                if isinstance(view_dims, dict) and "dimensions" in view_dims:
+                    dimension_context += f"  {view_id}:\n"
+                    for dim in view_dims["dimensions"][:10]:  # Limit to 10 per view
+                        dimension_context += f"    - {dim.get('type', 'unknown')}: {dim.get('value', 'N/A')} {dim.get('unit', 'mm')}\n"
+
+    try:
+        from app.ai.tool_based_agent import process_with_tools
+        import os
+        import base64
+
+        # Add user message to history
+        chat_history.append({"role": "user", "content": message})
+
+        # Determine which image(s) to use
+        image_path_to_use = drawing_path
+        additional_image_paths = []
+
+        # Handle reference crops - collect paths for referenced crops
+        if reference_crop_ids:
+            reference_crops = session.get("reference_crops", [])
+            for crop_id in reference_crop_ids:
+                crop = next((c for c in reference_crops if c["id"] == crop_id), None)
+                if crop and crop.get("path") and os.path.exists(crop["path"]):
+                    additional_image_paths.append(crop["path"])
+                    print(f"[chat_refine] Including reference crop: {crop.get('name')} ({crop_id})")
+
+        # If user attached an image, save it and use it instead
+        if image_data:
+            try:
+                temp_dir = Path(tempfile.gettempdir()) / "hybrid_sessions" / session_id
+                temp_dir.mkdir(parents=True, exist_ok=True)
+                user_image_path = temp_dir / f"user_image_{uuid.uuid4()}.png"
+
+                # Handle data URL format (data:image/png;base64,...)
+                if "," in image_data:
+                    image_data_clean = image_data.split(",", 1)[1]
+                else:
+                    image_data_clean = image_data
+
+                with open(user_image_path, "wb") as f:
+                    f.write(base64.b64decode(image_data_clean))
+
+                image_path_to_use = str(user_image_path)
+                print(f"[chat_refine] User attached image saved to: {image_path_to_use}")
+            except Exception as e:
+                print(f"[chat_refine] Failed to save user image: {e}")
+                # Fall back to original drawing
+
+        # If reference crops provided but no user image, use first crop as primary
+        if additional_image_paths and not image_data:
+            image_path_to_use = additional_image_paths[0]
+            additional_image_paths = additional_image_paths[1:]
+
+        print(f"[chat_refine] Session ID: {session_id}")
+        print(f"[chat_refine] Message: {message}")
+        print(f"[chat_refine] Primary image path: {image_path_to_use}")
+        print(f"[chat_refine] Additional images: {len(additional_image_paths)}")
+        print(f"[chat_refine] Image exists: {os.path.exists(image_path_to_use) if image_path_to_use else False}")
+        print(f"[chat_refine] Current code length: {len(current_code)}")
+        print(f"[chat_refine] Has dimension context: {len(dimension_context) > 0}")
+        print(f"[chat_refine] Using TOOL-BASED AGENT architecture")
+
+        # Build enhanced message with dimension context
+        enhanced_message = message
+        if dimension_context:
+            enhanced_message = f"{message}{dimension_context}\n\nUSE THESE DIMENSIONS as reference when making changes!"
+
+        # Add note about reference images if any
+        if additional_image_paths or reference_crop_ids:
+            enhanced_message += "\n\nNote: Reference image(s) from the original drawing are attached for context."
+
+        # Process with tool-based agent (NeoCad style!)
+        # NeoCad sends FULL conversation history - no truncation
+        result = process_with_tools(
+            user_message=enhanced_message,
+            current_code=current_code,
+            image_path=image_path_to_use,  # Pass primary image
+            error_message=error_message,
+            conversation_history=chat_history[:-1],  # All history except current message
+            additional_images=additional_image_paths if additional_image_paths else None
+        )
+
+        if not result["success"]:
+            # Add error to chat history
+            chat_history.append({
+                "role": "assistant",
+                "content": f"I encountered an error: {result.get('message', 'Unknown error')}"
+            })
+            session["chat_history"] = chat_history
+            raise HTTPException(500, f"Refinement failed: {result.get('message', 'Unknown error')}")
+
+        new_code = result["code"]
+        parameters = result["parameters"]
+        ai_message = result["message"]
+        tool_used = result["tool_used"]
+
+        print(f"[chat_refine] Tool used: {tool_used}")
+        print(f"[chat_refine] AI message: {ai_message}")
+        print(f"[chat_refine] New code length: {len(new_code)}")
+
+        # Add AI response to history - store ACTUAL CODE (matches NeoCad's artifact.code behavior)
+        chat_history.append({"role": "assistant", "content": new_code})
+
+        # Save old code to history for undo
+        store.add_to_history(session_id, current_code)
+
+        # Update session in database
+        store.update_session(
+            session_id=session_id,
+            scad_code=new_code,
+            parameters=parameters,
+            chat_history=chat_history
+        )
+
+        # Get updated session
+        session = store.get_session(session_id)
+        history = store.get_history(session_id, limit=1)
+
+        return {
+            "success": True,
+            "message": ai_message,
+            "scad_code": new_code,
+            "parameters": parameters,
+            "chat_history": chat_history,
+            "can_undo": len(history) > 0,
+            "tool_used": tool_used  # Return which tool was used
+        }
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        traceback.print_exc()
+        raise HTTPException(500, f"Chat failed: {str(e)}")
+
+
+@router.post("/undo/{session_id}")
+async def undo_change(session_id: str, current_user: User = Depends(get_current_user)):
+    """Undo last code change."""
+    store = get_session_store()
+    session = store.get_session(session_id)
+
+    if not session:
+        raise HTTPException(404, "Session not found")
+
+    if session.get("user_id") and session["user_id"] != str(current_user.id):
+        raise HTTPException(403, "Access denied")
+
+    # Pop from history table
+    previous_code = store.pop_history(session_id)
+
+    if not previous_code:
+        raise HTTPException(400, "Nothing to undo")
+
+    # Re-extract parameters
+    from app.ai.scad_generator import SCADGenerator
+    generator = SCADGenerator.__new__(SCADGenerator)
+    parameters = generator._extract_parameters(previous_code)
+
+    # Update session in database
+    store.update_session(
+        session_id=session_id,
+        scad_code=previous_code,
+        parameters=parameters
+    )
+
+    # Check if more history exists
+    remaining_history = store.get_history(session_id, limit=1)
+
+    print(f"[undo] Restored previous code, length: {len(previous_code)}")
+    print(f"[undo] Remaining history entries: {len(remaining_history)}")
+
+    return {
+        "success": True,
+        "scad_code": previous_code,
+        "parameters": parameters,
+        "can_undo": len(remaining_history) > 0
+    }
+
+
+@router.post("/apply-parameters/{session_id}")
+async def apply_parameters(
+    session_id: str,
+    parameters: Dict[str, Any] = Body(..., description="Parameter name-value pairs"),
+    current_user: User = Depends(get_current_user)
+):
+    """
+    Apply parameter changes without AI - just update values in code.
+
+    Used when user adjusts sliders in the UI.
+    """
+    store = get_session_store()
+    session = store.get_session(session_id)
+
+    if not session:
+        raise HTTPException(404, "Session not found")
+
+    if session.get("user_id") and session["user_id"] != str(current_user.id):
+        raise HTTPException(403, "Access denied")
+
+    current_code = session["scad_code"]
+
+    print(f"[apply-parameters] Received: {parameters}")
+    print(f"[apply-parameters] Current code length: {len(current_code)}")
+
+    try:
+        # Update parameter values in code
+        new_code = current_code
+
+        # Initialize generator for parameter extraction
+        from app.ai.scad_generator import SCADGenerator
+        generator = SCADGenerator.__new__(SCADGenerator)
+
+        # Patch parameters deterministically - Direct port from NeoCad
+        current_params = generator._extract_parameters(new_code)
+        print(f"[apply-parameters] Extracted {len(current_params)} parameters from code")
+
+        updates_applied = 0
+        for name, value in parameters.items():
+            # Find target parameter specs
+            target = next((p for p in current_params if p["name"] == name), None)
+            if not target:
+                print(f"[apply-parameters] WARNING: Parameter '{name}' not found in code!")
+                continue
+
+            print(f"[apply-parameters] Updating '{name}' from {target['value']} to {value} (type: {target['type']})")
+
+            # Coerce value based on existing type
+            coerced_val = value
+            try:
+                if target["type"] == "number":
+                    coerced_val = float(value)
+                elif target["type"] == "text" or target["type"] == "string":
+                    coerced_val = str(value)
+                elif target["type"] == "boolean":
+                    if isinstance(value, str):
+                        coerced_val = value.lower() == "true"
+                    else:
+                        coerced_val = bool(value)
+            except Exception as e:
+                print(f"[apply-parameters] WARNING: Failed to coerce value for '{name}': {e}")
+                pass
+
+            # Regex replacement
+            # TS: `^\\s*(${escapeRegExp(target.name)}\\s*=\\s*)[^;]+;([\\t\\f\\cK ]*\\/\\/[^\\n]*)?`
+            pattern = rf"^(\s*{re.escape(name)}\s*=\s*)([^;]+);([ \t\f\v]*//[^\n]*)?"
+
+            # Check if pattern matches before replacement
+            match_test = re.search(pattern, new_code, flags=re.MULTILINE)
+            if not match_test:
+                print(f"[apply-parameters] ERROR: Pattern did not match for parameter '{name}'!")
+                print(f"[apply-parameters] Pattern: {pattern}")
+                print(f"[apply-parameters] Searching in code: {new_code[:500]}")
+                continue
+
+            old_value = match_test.group(2).strip()
+            print(f"[apply-parameters] Found parameter line: {match_test.group(0).strip()}")
+
+            def replacer(match):
+                g1 = match.group(1) # prefix
+                g3 = match.group(3) or "" # comment suffix
+
+                # Format value string
+                if target["type"] == "string":
+                     val_str = f'"{str(coerced_val)}"'
+                elif target["type"] == "boolean":
+                    val_str = "true" if coerced_val else "false"
+                else:
+                    # Number or others
+                    val_str = str(coerced_val)
+                    if val_str.endswith(".0"): val_str = val_str[:-2]
+
+                return f"{g1}{val_str};{g3}"
+
+            code_before = new_code
+            new_code = re.sub(pattern, replacer, new_code, count=1, flags=re.MULTILINE)
+
+            if code_before != new_code:
+                updates_applied += 1
+                print(f"[apply-parameters] ✓ Successfully updated '{name}' from '{old_value}' to '{coerced_val}'")
+            else:
+                print(f"[apply-parameters] WARNING: Code unchanged after replacement for '{name}'!")
+
+        print(f"[apply-parameters] Applied {updates_applied}/{len(parameters)} parameter updates")
+
+        # Re-extract parameters with new values
+        new_parameters = generator._extract_parameters(new_code)
+
+        # Update session in database
+        store.update_session(
+            session_id=session_id,
+            scad_code=new_code,
+            parameters=new_parameters
+        )
+
+        print(f"[apply-parameters] Success - new code length: {len(new_code)}")
+        print(f"[apply-parameters] Session updated in database")
+
+        return {
+            "success": True,
+            "scad_code": new_code,
+            "parameters": new_parameters
+        }
+
+    except Exception as e:
+        traceback.print_exc()
+        raise HTTPException(500, f"Parameter update failed: {str(e)}")
+
+
+# ============================================================================
+# EXECUTE SCAD CODE DIRECTLY
+# ============================================================================
+
+@router.post("/execute")
+async def execute_scad_code(
+    code: str = Body(..., embed=True, description="OpenSCAD code"),
+    parameters: Optional[Dict[str, Any]] = Body(None, description="Parameter overrides"),
+    current_user: User = Depends(get_current_user)
+):
+    """
+    Execute OpenSCAD code directly.
+
+    Useful when:
+    - User edits code manually in the frontend
+    - Applying parameter changes from sliders
+    - Testing code modifications
+    """
+    session_id = str(uuid.uuid4())
+
+    try:
+        from app.core.scad_executor import execute_scad, check_openscad_available
+
+        available, msg = check_openscad_available()
+        if not available:
+            raise HTTPException(
+                503,
+                f"OpenSCAD not available on server. {msg}. "
+                "Use frontend WASM execution instead."
+            )
+
+        stl_path = execute_scad(code, output_format="stl", parameters=parameters)
+
+        # Store in database
+        store = get_session_store()
+        from app.ai.scad_generator import SCADGenerator
+        generator = SCADGenerator.__new__(SCADGenerator)
+        params = generator._extract_parameters(code)
+
+        store.create_session(
+            session_id=session_id,
+            scad_code=code,
+            parameters=params,
+            stl_path=stl_path,
+            description="Direct execution",
+            user_id=str(current_user.id)
+        )
+
+        return {
+            "success": True,
+            "session_id": session_id,
+            "stl_url": f"/api/hybrid/download/{session_id}/stl"
+        }
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        traceback.print_exc()
+        raise HTTPException(500, f"Execution failed: {str(e)}")
+
+
+# ============================================================================
+# STEP EXPORT VIA INTENT REPLAY
+# ============================================================================
+
+@router.post("/export-step/{session_id}")
+async def export_step(session_id: str, current_user: User = Depends(get_current_user)):
+    """
+    Export model to STEP format.
+
+    This uses the intent replay approach:
+    1. Parse OpenSCAD code to extract operations
+    2. Replay those operations using pythonOCC
+    3. Export as STEP
+
+    Note: This is best-effort - complex OpenSCAD features
+    may not translate perfectly to B-Rep.
+    """
+    store = get_session_store()
+    session = store.get_session(session_id)
+
+    print(f"[export-step] Requested for session: {session_id}")
+    print(f"[export-step] Session found: {session is not None}")
+
+    if not session:
+        raise HTTPException(
+            404,
+            f"Session not found. The session may have expired. Please regenerate the model."
+        )
+
+    if session.get("user_id") and session["user_id"] != str(current_user.id):
+        raise HTTPException(403, "Access denied")
+
+    try:
+        # Check if we already have a STEP file
+        if session.get("step_path") and os.path.exists(session["step_path"]):
+            return {
+                "success": True,
+                "step_url": f"/api/hybrid/download/{session_id}/step"
+            }
+
+        # Check if we have an intent we can replay
+        if session.get("intent"):
+            from app.core.cadquery_replay import replay_intent_to_step
+            step_path = replay_intent_to_step(session["intent"])
+        else:
+            # Try to convert from SCAD code
+            from app.core.cadquery_replay import convert_scad_to_step
+            step_path = convert_scad_to_step(session["scad_code"])
+
+        # Update session with STEP path
+        store.update_session(session_id=session_id, step_path=step_path)
+
+        return {
+            "success": True,
+            "step_url": f"/api/hybrid/download/{session_id}/step"
+        }
+
+    except ImportError as e:
+        raise HTTPException(
+            501,
+            f"STEP export requires pythonOCC. Install with: conda install -c conda-forge pythonocc-core. Error: {str(e)}"
+        )
+    except Exception as e:
+        traceback.print_exc()
+        raise HTTPException(500, f"STEP export failed: {str(e)}")
+
+
+@router.post("/export-step-direct")
+async def export_step_direct(
+    scad_code: str = Body(..., embed=True, description="OpenSCAD code to convert"),
+    current_user: User = Depends(get_current_user)
+):
+    """
+    Export STEP directly from OpenSCAD code (no session required).
+
+    Use this if session was lost due to server restart.
+    """
+    try:
+        from app.core.cadquery_replay import convert_scad_to_step
+        step_path = convert_scad_to_step(scad_code)
+
+        # Create a session in database for download
+        session_id = str(uuid.uuid4())
+        store = get_session_store()
+
+        from app.ai.scad_generator import SCADGenerator
+        generator = SCADGenerator.__new__(SCADGenerator)
+        params = generator._extract_parameters(scad_code)
+
+        store.create_session(
+            session_id=session_id,
+            scad_code=scad_code,
+            parameters=params,
+            step_path=step_path,
+            description="Direct STEP export",
+            user_id=str(current_user.id)
+        )
+
+        return {
+            "success": True,
+            "session_id": session_id,
+            "step_url": f"/api/hybrid/download/{session_id}/step"
+        }
+
+    except ImportError as e:
+        raise HTTPException(
+            501,
+            f"STEP export requires pythonOCC. Install with: conda install -c conda-forge pythonocc-core"
+        )
+    except Exception as e:
+        traceback.print_exc()
+        raise HTTPException(500, f"STEP export failed: {str(e)}")
+
+
+# ============================================================================
+# DOWNLOAD ENDPOINTS
+# ============================================================================
+
+@router.get("/download/{session_id}/stl")
+async def download_stl(session_id: str, current_user: User = Depends(get_current_user)):
+    """Download STL file"""
+    store = get_session_store()
+    session = store.get_session(session_id)
+
+    if not session:
+        raise HTTPException(404, "Session not found")
+
+    if session.get("user_id") and session["user_id"] != str(current_user.id):
+        raise HTTPException(403, "Access denied")
+
+    stl_path = session.get("stl_path")
+    if not stl_path or not os.path.exists(stl_path):
+        raise HTTPException(404, "STL file not available. Frontend generates STL via WASM.")
+
+    return FileResponse(
+        stl_path,
+        filename=f"model_{session_id}.stl",
+        media_type="application/sla"
+    )
+
+
+@router.get("/download/{session_id}/step")
+async def download_step(session_id: str, current_user: User = Depends(get_current_user)):
+    """Download STEP file"""
+    store = get_session_store()
+    session = store.get_session(session_id)
+
+    if not session:
+        raise HTTPException(404, "Session not found")
+
+    if session.get("user_id") and session["user_id"] != str(current_user.id):
+        raise HTTPException(403, "Access denied")
+
+    step_path = session.get("step_path")
+    if not step_path or not os.path.exists(step_path):
+        raise HTTPException(404, "STEP file not available. Generate it first with /export-step")
+
+    return FileResponse(
+        step_path,
+        filename=f"model_{session_id}.step",
+        media_type="application/step"
+    )
+
+
+@router.get("/download/{session_id}/scad")
+async def download_scad(session_id: str, current_user: User = Depends(get_current_user)):
+    """Download OpenSCAD source code"""
+    store = get_session_store()
+    session = store.get_session(session_id)
+
+    if not session:
+        raise HTTPException(404, "Session not found")
+
+    if session.get("user_id") and session["user_id"] != str(current_user.id):
+        raise HTTPException(403, "Access denied")
+
+    scad_code = session.get("scad_code")
+    if not scad_code:
+        raise HTTPException(404, "SCAD code not available")
+
+    return Response(
+        content=scad_code,
+        media_type="text/plain",
+        headers={"Content-Disposition": f"attachment; filename=model_{session_id}.scad"}
+    )
+
+
+# ============================================================================
+# SESSION MANAGEMENT
+# ============================================================================
+
+@router.get("/session/{session_id}")
+async def get_session_details(session_id: str, current_user: User = Depends(get_current_user)):
+    """Get session details - used for recovering session on page refresh"""
+    store = get_session_store()
+    session = store.get_session(session_id)
+
+    if not session:
+        raise HTTPException(404, "Session not found")
+
+    # Verify ownership (allow access to legacy sessions without user_id)
+    if session.get("user_id") and session["user_id"] != str(current_user.id):
+        raise HTTPException(403, "Access denied")
+
+    return {
+        "session_id": session_id,
+        "scad_code": session.get("scad_code"),
+        "parameters": session.get("parameters", []),
+        "chat_history": session.get("chat_history", []),
+        "drawing_path": session.get("drawing_path"),
+        "reference_crops": session.get("reference_crops", []),
+        "has_stl": session.get("stl_path") is not None and os.path.exists(session.get("stl_path", "")),
+        "has_step": session.get("step_path") is not None and os.path.exists(session.get("step_path", "")),
+        "created_at": session.get("created_at"),
+        "updated_at": session.get("updated_at")
+    }
+
+
+@router.get("/sessions/recent")
+async def get_recent_sessions(limit: int = 10, current_user: User = Depends(get_current_user)):
+    """Get list of recent sessions for the current user"""
+    store = get_session_store()
+    sessions = store.list_sessions(limit=limit, user_id=str(current_user.id))
+
+    return {
+        "success": True,
+        "sessions": sessions
+    }
+
+
+@router.delete("/session/{session_id}")
+async def delete_session(session_id: str, current_user: User = Depends(get_current_user)):
+    """Delete session and cleanup files"""
+    store = get_session_store()
+    session = store.get_session(session_id)
+
+    if not session:
+        raise HTTPException(404, "Session not found")
+
+    # Verify ownership (allow deletion of legacy sessions without user_id)
+    if session.get("user_id") and session["user_id"] != str(current_user.id):
+        raise HTTPException(403, "Access denied")
+
+    # Cleanup files
+    for key in ["stl_path", "step_path", "drawing_path"]:
+        path = session.get(key)
+        if path and os.path.exists(path):
+            try:
+                os.remove(path)
+            except:
+                pass
+
+    # Cleanup crop files
+    for crop in session.get("reference_crops", []):
+        crop_path = crop.get("path")
+        if crop_path and os.path.exists(crop_path):
+            try:
+                os.remove(crop_path)
+            except:
+                pass
+
+    store.delete_session(session_id, user_id=str(current_user.id))
+
+    return {"success": True, "message": "Session deleted"}
+
+
+# ============================================================================
+# REFERENCE CROPS - Store cropped images for LLM reference
+# ============================================================================
+
+@router.post("/session/{session_id}/crops")
+async def upload_crops(
+    session_id: str,
+    files: List[UploadFile] = File(..., description="Cropped images to store as references"),
+    current_user: User = Depends(get_current_user)
+):
+    """
+    Upload cropped reference images to a session.
+
+    These crops can be referenced during chat refinement to help the LLM
+    understand specific parts of the drawing.
+
+    Returns:
+        {
+            "success": true,
+            "crops": [
+                {
+                    "id": "crop_uuid",
+                    "name": "original_filename.png",
+                    "url": "/api/hybrid/session/{session_id}/crop/{crop_id}"
+                }
+            ]
+        }
+    """
+    store = get_session_store()
+    session = store.get_session(session_id)
+
+    if not session:
+        raise HTTPException(404, "Session not found")
+
+    # Create crops directory
+    temp_dir = Path(tempfile.gettempdir()) / "hybrid_sessions" / session_id / "crops"
+    temp_dir.mkdir(parents=True, exist_ok=True)
+
+    # Get existing crops
+    existing_crops = session.get("reference_crops", [])
+    new_crops = []
+
+    for file in files:
+        crop_id = str(uuid.uuid4())
+        ext = Path(file.filename).suffix or ".png"
+        crop_path = temp_dir / f"{crop_id}{ext}"
+
+        # Save file
+        with open(crop_path, "wb") as f:
+            content = await file.read()
+            f.write(content)
+
+        crop_info = {
+            "id": crop_id,
+            "name": file.filename or f"crop_{crop_id}{ext}",
+            "path": str(crop_path),
+            "url": f"/api/hybrid/session/{session_id}/crop/{crop_id}",
+            "created_at": datetime.now().isoformat()
+        }
+        new_crops.append(crop_info)
+
+    # Update session with new crops
+    all_crops = existing_crops + new_crops
+    store.update_session(session_id, reference_crops=all_crops)
+
+    # Return without path (security)
+    return {
+        "success": True,
+        "crops": [
+            {"id": c["id"], "name": c["name"], "url": c["url"]}
+            for c in new_crops
+        ]
+    }
+
+
+@router.get("/session/{session_id}/crop/{crop_id}")
+async def get_crop_image(session_id: str, crop_id: str, current_user: User = Depends(get_current_user)):
+    """Serve a crop image by ID"""
+    store = get_session_store()
+    session = store.get_session(session_id)
+
+    if not session:
+        raise HTTPException(404, "Session not found")
+
+    # Find the crop
+    crops = session.get("reference_crops", [])
+    crop = next((c for c in crops if c["id"] == crop_id), None)
+
+    if not crop:
+        raise HTTPException(404, "Crop not found")
+
+    crop_path = crop.get("path")
+    if not crop_path or not os.path.exists(crop_path):
+        raise HTTPException(404, "Crop file not found")
+
+    return FileResponse(crop_path)
+
+
+@router.delete("/session/{session_id}/crop/{crop_id}")
+async def delete_crop(session_id: str, crop_id: str, current_user: User = Depends(get_current_user)):
+    """Delete a specific crop from a session"""
+    store = get_session_store()
+    session = store.get_session(session_id)
+
+    if not session:
+        raise HTTPException(404, "Session not found")
+
+    crops = session.get("reference_crops", [])
+    crop = next((c for c in crops if c["id"] == crop_id), None)
+
+    if not crop:
+        raise HTTPException(404, "Crop not found")
+
+    # Delete file
+    crop_path = crop.get("path")
+    if crop_path and os.path.exists(crop_path):
+        try:
+            os.remove(crop_path)
+        except:
+            pass
+
+    # Update session
+    new_crops = [c for c in crops if c["id"] != crop_id]
+    store.update_session(session_id, reference_crops=new_crops)
+
+    return {"success": True, "message": "Crop deleted"}
+
+
+# ============================================================================
+# MULTI-MODEL SUPPORT
+# ============================================================================
+
+@router.get("/models")
+async def get_models():
+    """
+    Get list of available AI models for generation.
+
+    Returns models with their availability status based on configured API keys.
+    Frontend should use this to populate the model selector dropdown.
+    """
+    from app.ai.multi_model_client import get_available_models, get_default_model
+
+    return {
+        "success": True,
+        "models": get_available_models(),
+        "default": get_default_model()
+    }
+
+
+# ============================================================================
+# HEALTH/STATUS
+# ============================================================================
+
+@router.get("/health")
+async def health():
+    """Check hybrid API health and capabilities"""
+    # Check OpenSCAD
+    try:
+        from app.core.scad_executor import check_openscad_available
+        openscad_available, openscad_msg = check_openscad_available()
+    except:
+        openscad_available = False
+        openscad_msg = "Not checked"
+
+    # Check AI (OpenRouter)
+    try:
+        openrouter_key = os.getenv("OPENROUTER_API_KEY")
+        ai_available = openrouter_key is not None and len(openrouter_key) > 0
+    except:
+        ai_available = False
+
+    # Count sessions from database
+    try:
+        store = get_session_store()
+        sessions = store.list_sessions(limit=100)
+        active_sessions = len(sessions) if sessions else 0
+    except:
+        active_sessions = 0
+
+    return {
+        "status": "operational",
+        "capabilities": {
+            "ai_code_generation": ai_available,
+            "openscad_execution": openscad_available,
+            "step_export": True,  # Always have pythonOCC
+        },
+        "openscad_status": openscad_msg,
+        "active_sessions": active_sessions,
+        "endpoints": {
+            "generate_from_drawing": "/api/hybrid/generate-from-drawing",
+            "generate_from_text": "/api/hybrid/generate-from-text",
+            "generate_from_intent": "/api/hybrid/generate-from-intent",
+            "create_from_prompt": "/api/hybrid/create-from-prompt",  # NEW: Direct text-to-3D
+            "refine": "/api/hybrid/refine/{session_id}",  # NEW: Streamlined refinement
+            "chat": "/api/hybrid/chat/{session_id}",
+            "execute_code": "/api/hybrid/execute",
+            "export_step": "/api/hybrid/export-step/{session_id}",
+            "get_session": "/api/hybrid/session/{session_id}",
+            "recent_sessions": "/api/hybrid/sessions/recent"
+        }
+    }

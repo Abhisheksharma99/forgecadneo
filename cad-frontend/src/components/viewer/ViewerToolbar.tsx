@@ -92,7 +92,7 @@ export function ViewerToolbar() {
   const btnInactive = 'text-[var(--text-muted)] hover:text-[var(--text-secondary)] hover:bg-white/[0.05]';
 
   return (
-    <div className="absolute top-3 left-3 flex items-center gap-0.5 px-1.5 py-1 rounded-xl glass border border-[var(--border-subtle)] z-10 overflow-x-auto md:overflow-x-visible max-w-[calc(100%-24px)]">
+    <div className="absolute top-3 left-3 flex items-center gap-0.5 px-1.5 py-1 rounded-xl glass border border-[var(--border-subtle)] z-10 overflow-x-auto md:overflow-x-visible max-w-[calc(100%-24px)]" data-tour="toolbar">
       {/* View modes */}
       {VIEW_MODES.map(({ mode, icon: Icon, label }) => (
         <button

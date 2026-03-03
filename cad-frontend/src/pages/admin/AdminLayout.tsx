@@ -1,8 +1,10 @@
 /**
- * Admin panel layout with sidebar navigation
+ * Admin panel layout with responsive sidebar navigation.
+ * Desktop: fixed sidebar. Mobile: hamburger toggle with slide-over overlay.
  */
+import { useState } from 'react';
 import { NavLink, Outlet, useNavigate } from 'react-router-dom';
-import { LayoutDashboard, Users, Coins, ScrollText, ArrowLeft } from 'lucide-react';
+import { LayoutDashboard, Users, Coins, ScrollText, ArrowLeft, Menu, X } from 'lucide-react';
 import { Logo } from '../../components/Logo';
 
 const navItems = [
@@ -14,56 +16,108 @@ const navItems = [
 
 export default function AdminLayout() {
   const navigate = useNavigate();
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+
+  const sidebarContent = (
+    <>
+      <div className="p-5 border-b border-[var(--border-subtle)]">
+        <div className="flex items-center gap-2.5 mb-4">
+          <div className="w-8 h-8 rounded-lg bg-[var(--accent-muted)] flex items-center justify-center">
+            <Logo size={16} className="text-[var(--accent)]" />
+          </div>
+          <span
+            className="text-sm font-semibold text-[var(--text-primary)]"
+            style={{ fontFamily: 'var(--font-heading)' }}
+          >
+            Admin Panel
+          </span>
+        </div>
+        <button
+          onClick={() => { navigate('/dashboard'); setSidebarOpen(false); }}
+          className="flex items-center gap-1.5 text-[11px] text-[var(--text-muted)] hover:text-[var(--text-secondary)] transition-colors"
+        >
+          <ArrowLeft className="w-3 h-3" />
+          Back to app
+        </button>
+      </div>
+
+      <nav className="flex-1 p-3 space-y-1">
+        {navItems.map(({ to, icon: Icon, label, end }) => (
+          <NavLink
+            key={to}
+            to={to}
+            end={end}
+            onClick={() => setSidebarOpen(false)}
+            className={({ isActive }) =>
+              `flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors ${
+                isActive
+                  ? 'bg-[var(--accent-subtle)] text-[var(--accent)] border border-[var(--accent)]/15'
+                  : 'text-[var(--text-muted)] hover:text-[var(--text-secondary)] hover:bg-white/[0.03]'
+              }`
+            }
+          >
+            <Icon className="w-4 h-4" />
+            {label}
+          </NavLink>
+        ))}
+      </nav>
+    </>
+  );
 
   return (
     <div className="min-h-screen bg-[var(--bg-root)] flex grain-overlay">
-      {/* Sidebar */}
-      <aside className="w-60 border-r border-[var(--border-subtle)] bg-[var(--bg-surface)]/40 flex flex-col">
-        <div className="p-5 border-b border-[var(--border-subtle)]">
-          <div className="flex items-center gap-2.5 mb-4">
-            <div className="w-8 h-8 rounded-lg bg-[var(--accent-muted)] flex items-center justify-center">
-              <Logo size={16} className="text-[var(--accent)]" />
+      {/* Desktop sidebar */}
+      <aside className="hidden md:flex w-60 border-r border-[var(--border-subtle)] bg-[var(--bg-surface)]/40 flex-col">
+        {sidebarContent}
+      </aside>
+
+      {/* Mobile sidebar overlay */}
+      {sidebarOpen && (
+        <div className="fixed inset-0 z-[100] md:hidden">
+          {/* Backdrop */}
+          <div
+            className="absolute inset-0 bg-black/60 backdrop-blur-sm"
+            onClick={() => setSidebarOpen(false)}
+          />
+          {/* Slide-over panel */}
+          <aside className="absolute left-0 top-0 bottom-0 w-64 bg-[var(--bg-surface)] border-r border-[var(--border-subtle)] flex flex-col shadow-2xl">
+            <div className="absolute top-4 right-4">
+              <button
+                onClick={() => setSidebarOpen(false)}
+                className="p-1.5 text-[var(--text-muted)] hover:text-[var(--text-secondary)] rounded-lg transition-colors"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            {sidebarContent}
+          </aside>
+        </div>
+      )}
+
+      {/* Main content */}
+      <main className="flex-1 overflow-auto">
+        {/* Mobile header with hamburger */}
+        <div className="md:hidden sticky top-0 z-50 flex items-center gap-3 px-4 py-3 border-b border-[var(--border-subtle)] bg-[var(--bg-root)]/90 backdrop-blur-sm">
+          <button
+            onClick={() => setSidebarOpen(true)}
+            className="p-1.5 text-[var(--text-muted)] hover:text-[var(--text-secondary)] rounded-lg transition-colors"
+          >
+            <Menu className="w-5 h-5" />
+          </button>
+          <div className="flex items-center gap-2">
+            <div className="w-6 h-6 rounded-md bg-[var(--accent-muted)] flex items-center justify-center">
+              <Logo size={12} className="text-[var(--accent)]" />
             </div>
             <span
               className="text-sm font-semibold text-[var(--text-primary)]"
               style={{ fontFamily: 'var(--font-heading)' }}
             >
-              Admin Panel
+              Admin
             </span>
           </div>
-          <button
-            onClick={() => navigate('/dashboard')}
-            className="flex items-center gap-1.5 text-[11px] text-[var(--text-muted)] hover:text-[var(--text-secondary)] transition-colors"
-          >
-            <ArrowLeft className="w-3 h-3" />
-            Back to app
-          </button>
         </div>
 
-        <nav className="flex-1 p-3 space-y-1">
-          {navItems.map(({ to, icon: Icon, label, end }) => (
-            <NavLink
-              key={to}
-              to={to}
-              end={end}
-              className={({ isActive }) =>
-                `flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors ${
-                  isActive
-                    ? 'bg-[var(--accent-subtle)] text-[var(--accent)] border border-[var(--accent)]/15'
-                    : 'text-[var(--text-muted)] hover:text-[var(--text-secondary)] hover:bg-white/[0.03]'
-                }`
-              }
-            >
-              <Icon className="w-4 h-4" />
-              {label}
-            </NavLink>
-          ))}
-        </nav>
-      </aside>
-
-      {/* Main content */}
-      <main className="flex-1 overflow-auto">
-        <div className="max-w-5xl mx-auto p-8">
+        <div className="max-w-5xl mx-auto p-4 md:p-6 lg:p-8">
           <Outlet />
         </div>
       </main>

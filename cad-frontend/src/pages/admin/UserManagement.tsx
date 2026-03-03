@@ -1,5 +1,6 @@
 /**
- * Admin user management — searchable table with tier/status/credit controls
+ * Admin user management — searchable table (desktop) / cards (mobile)
+ * with tier/status/credit controls
  */
 import { useState, useEffect, useCallback } from 'react';
 import { Search, RefreshCw, Shield, ShieldOff, UserCheck, UserX, Coins } from 'lucide-react';
@@ -77,9 +78,9 @@ export default function UserManagement() {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4 md:space-y-6">
       <div className="flex items-center justify-between">
-        <h1 className="text-xl font-bold text-[var(--text-primary)]" style={{ fontFamily: 'var(--font-heading)' }}>
+        <h1 className="text-lg md:text-xl font-bold text-[var(--text-primary)]" style={{ fontFamily: 'var(--font-heading)' }}>
           User Management
         </h1>
         <button onClick={fetchUsers} className="p-2 text-[var(--text-muted)] hover:text-[var(--text-secondary)] rounded-lg transition-colors">
@@ -88,7 +89,7 @@ export default function UserManagement() {
       </div>
 
       {/* Filters */}
-      <div className="flex gap-3">
+      <div className="flex flex-col sm:flex-row gap-3">
         <div className="relative flex-1">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[var(--text-subtle)]" />
           <input
@@ -111,8 +112,8 @@ export default function UserManagement() {
         </select>
       </div>
 
-      {/* Table */}
-      <div className="rounded-xl border border-[var(--border-subtle)] overflow-hidden">
+      {/* Desktop table */}
+      <div className="hidden md:block rounded-xl border border-[var(--border-subtle)] overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
             <thead>
@@ -195,6 +196,80 @@ export default function UserManagement() {
             </tbody>
           </table>
         </div>
+      </div>
+
+      {/* Mobile card list */}
+      <div className="md:hidden space-y-3">
+        {loading ? (
+          <div className="py-8 text-center text-sm text-[var(--text-muted)]">Loading...</div>
+        ) : users.length === 0 ? (
+          <div className="py-8 text-center text-sm text-[var(--text-muted)]">No users found</div>
+        ) : (
+          users.map((u) => (
+            <div
+              key={u.id}
+              className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/60 p-4 space-y-3"
+            >
+              {/* User info row */}
+              <div className="flex items-start justify-between">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5">
+                    <span className="font-medium text-sm text-[var(--text-primary)] truncate">{u.username}</span>
+                    {u.is_admin && <span className="text-[9px] font-bold text-[var(--accent)] bg-[var(--accent-subtle)] px-1.5 py-0.5 rounded flex-shrink-0">ADMIN</span>}
+                  </div>
+                  <span className="text-xs text-[var(--text-muted)] block truncate">{u.email}</span>
+                </div>
+                <div className="flex items-center gap-1.5 flex-shrink-0">
+                  <span className={`inline-block w-1.5 h-1.5 rounded-full ${u.is_active ? 'bg-[var(--success)]' : 'bg-[var(--error)]'}`} />
+                  <span className="text-[11px] text-[var(--text-muted)]">
+                    {u.is_active ? 'Active' : 'Disabled'}
+                  </span>
+                </div>
+              </div>
+
+              {/* Tier + Credits row */}
+              <div className="flex items-center justify-between gap-3">
+                <select
+                  value={u.subscription_tier}
+                  onChange={(e) => handleTierChange(u.id, e.target.value)}
+                  className="px-2.5 py-1.5 bg-[var(--bg-input)] border border-[var(--border-subtle)] rounded-lg text-xs text-[var(--text-secondary)] focus:outline-none"
+                >
+                  <option value="free">Free</option>
+                  <option value="pro">Pro</option>
+                  <option value="enterprise">Enterprise</option>
+                </select>
+                <span className="text-xs font-mono text-[var(--text-secondary)]">
+                  {u.remaining_credits} / {u.total_credits} credits
+                </span>
+              </div>
+
+              {/* Actions row */}
+              <div className="flex items-center gap-2 pt-1 border-t border-[var(--border-subtle)]">
+                <button
+                  onClick={() => setGrantModal({ userId: u.id, username: u.username })}
+                  className="flex-1 flex items-center justify-center gap-1.5 py-1.5 text-[11px] text-[var(--text-muted)] hover:text-[var(--accent)] hover:bg-[var(--accent)]/10 rounded-lg transition-colors"
+                >
+                  <Coins className="w-3.5 h-3.5" />
+                  Credits
+                </button>
+                <button
+                  onClick={() => handleToggleStatus(u.id, u.is_active)}
+                  className="flex-1 flex items-center justify-center gap-1.5 py-1.5 text-[11px] text-[var(--text-muted)] hover:text-[var(--warning)] hover:bg-[var(--warning)]/10 rounded-lg transition-colors"
+                >
+                  {u.is_active ? <UserX className="w-3.5 h-3.5" /> : <UserCheck className="w-3.5 h-3.5" />}
+                  {u.is_active ? 'Disable' : 'Enable'}
+                </button>
+                <button
+                  onClick={() => handleToggleAdmin(u.id, u.is_admin)}
+                  className="flex-1 flex items-center justify-center gap-1.5 py-1.5 text-[11px] text-[var(--text-muted)] hover:text-[var(--accent)] hover:bg-[var(--accent)]/10 rounded-lg transition-colors"
+                >
+                  {u.is_admin ? <ShieldOff className="w-3.5 h-3.5" /> : <Shield className="w-3.5 h-3.5" />}
+                  {u.is_admin ? 'Revoke' : 'Admin'}
+                </button>
+              </div>
+            </div>
+          ))
+        )}
       </div>
 
       {/* Grant Credits Modal */}

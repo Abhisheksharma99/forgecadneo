@@ -59,6 +59,7 @@ import { CodeEditor } from '../CodeEditor';
 import { ModelAnalysis } from '../ModelAnalysis';
 import { VersionTimeline } from '../VersionTimeline';
 import { useIsMobile } from '../../hooks/useIsMobile';
+import EditorWalkthrough, { useWalkthrough, WalkthroughTrigger } from './EditorWalkthrough';
 
 // Lazy-load DrawingUploader to defer opencv-ts (~8MB) until upload step
 const ModernDrawingUploader = lazy(() =>
@@ -88,6 +89,7 @@ export const ModernWorkflow: React.FC = () => {
   const [sidePanelOpen, setSidePanelOpen] = useState(true);
   const [currentGeometry, setCurrentGeometry] = useState<THREE.BufferGeometry | null>(null);
   const isMobile = useIsMobile();
+  const walkthrough = useWalkthrough();
 
   // Version timeline snapshots from store
   const snapshots = useWorkflowStore((s) => s.snapshots);
@@ -1597,7 +1599,10 @@ export const ModernWorkflow: React.FC = () => {
                     </p>
                   </div>
                 </div>
-                <div className="flex gap-1.5 md:gap-2 flex-shrink-0 items-center">
+                <div className="flex gap-1.5 md:gap-2 flex-shrink-0 items-center" data-tour="export">
+                  {/* Tour help button */}
+                  <WalkthroughTrigger onClick={walkthrough.open} />
+
                   {/* Panel toggle (desktop only) */}
                   <button
                     onClick={() => setSidePanelOpen(!sidePanelOpen)}
@@ -1657,7 +1662,7 @@ export const ModernWorkflow: React.FC = () => {
               {/* Main layout: Viewer + Side Panel */}
               <div className="flex-1 flex overflow-hidden relative min-h-0 rounded-xl border border-[var(--border-subtle)]">
                 {/* 3D Viewer — takes remaining space */}
-                <div className="flex-1 relative bg-gradient-to-br from-gray-900 to-gray-800">
+                <div className="flex-1 relative bg-gradient-to-br from-gray-900 to-gray-800" data-tour="viewer">
                   {isCompiling ? (
                     <div className="absolute inset-0 flex items-center justify-center text-gray-400">
                       <div className="text-center">
@@ -1716,7 +1721,7 @@ export const ModernWorkflow: React.FC = () => {
 
                   {/* VersionTimeline overlay at bottom of viewer */}
                   {snapshots.length > 0 && (
-                    <div className="absolute bottom-0 left-0 right-0 z-10">
+                    <div className="absolute bottom-0 left-0 right-0 z-10" data-tour="timeline">
                       <VersionTimeline snapshots={snapshots} currentIndex={currentSnapshotIndex} onRestore={restoreSnapshot} />
                     </div>
                   )}
@@ -1728,15 +1733,16 @@ export const ModernWorkflow: React.FC = () => {
                     {/* Tab bar */}
                     <div className="flex border-b border-[var(--border-subtle)] flex-shrink-0">
                       {[
-                        { id: 'chat' as const, label: 'Chat', icon: MessageSquare },
-                        { id: 'params' as const, label: 'Params', icon: Sliders },
-                        { id: 'code' as const, label: 'Code', icon: Code2 },
-                        { id: 'analysis' as const, label: 'Analysis', icon: BarChart3 },
-                        ...(store.uploadedImagePreview ? [{ id: 'reference' as const, label: 'Ref', icon: Image }] : []),
+                        { id: 'chat' as const, label: 'Chat', icon: MessageSquare, tour: 'chat-tab' },
+                        { id: 'params' as const, label: 'Params', icon: Sliders, tour: 'params-tab' },
+                        { id: 'code' as const, label: 'Code', icon: Code2, tour: 'code-tab' },
+                        { id: 'analysis' as const, label: 'Analysis', icon: BarChart3, tour: undefined },
+                        ...(store.uploadedImagePreview ? [{ id: 'reference' as const, label: 'Ref', icon: Image, tour: undefined }] : []),
                       ].map((tab) => (
                         <button
                           key={tab.id}
                           onClick={() => setSidePanel(tab.id)}
+                          data-tour={tab.tour}
                           className={`flex-1 flex items-center justify-center gap-1 px-2 py-2.5 text-[11px] font-medium transition-all ${
                             sidePanel === tab.id
                               ? 'text-[var(--accent)] border-b-2 border-[var(--accent)] bg-[var(--accent-subtle)]'
@@ -3184,6 +3190,8 @@ export const ModernWorkflow: React.FC = () => {
         </>,
         document.body
       )}
+      {/* Editor Walkthrough Overlay */}
+      <EditorWalkthrough isOpen={walkthrough.isOpen} onClose={walkthrough.close} />
     </div>
   );
 };

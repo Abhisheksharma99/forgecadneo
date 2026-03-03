@@ -36,8 +36,8 @@ export default function AdminDashboard() {
   ];
 
   return (
-    <div className="space-y-8">
-      <h1 className="text-xl font-bold text-[var(--text-primary)]" style={{ fontFamily: 'var(--font-heading)' }}>
+    <div className="space-y-6 md:space-y-8">
+      <h1 className="text-lg md:text-xl font-bold text-[var(--text-primary)]" style={{ fontFamily: 'var(--font-heading)' }}>
         Dashboard
       </h1>
 
@@ -62,11 +62,11 @@ export default function AdminDashboard() {
 
       {/* Tier breakdown */}
       {stats?.tier_breakdown && Object.keys(stats.tier_breakdown).length > 0 && (
-        <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/60 p-6">
-          <h2 className="text-sm font-semibold text-[var(--text-secondary)] mb-4" style={{ fontFamily: 'var(--font-heading)' }}>
+        <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/60 p-4 md:p-6">
+          <h2 className="text-sm font-semibold text-[var(--text-secondary)] mb-3 md:mb-4" style={{ fontFamily: 'var(--font-heading)' }}>
             Users by Tier
           </h2>
-          <div className="flex gap-6">
+          <div className="flex flex-wrap gap-3 md:gap-6">
             {Object.entries(stats.tier_breakdown).map(([tier, count]) => (
               <div key={tier} className="flex items-center gap-2">
                 <span className="inline-block px-2.5 py-1 text-[11px] font-semibold rounded-md bg-[var(--bg-elevated)] text-[var(--text-muted)] uppercase" style={{ fontFamily: 'var(--font-mono)' }}>

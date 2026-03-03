@@ -47,12 +47,12 @@ export default function CreditManagement() {
   };
 
   return (
-    <div className="space-y-6">
-      <h1 className="text-xl font-bold text-[var(--text-primary)]" style={{ fontFamily: 'var(--font-heading)' }}>
+    <div className="space-y-4 md:space-y-6">
+      <h1 className="text-lg md:text-xl font-bold text-[var(--text-primary)]" style={{ fontFamily: 'var(--font-heading)' }}>
         Credit Management
       </h1>
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 md:gap-6">
         {/* User list */}
         <div className="space-y-4">
           <div className="relative">
@@ -66,7 +66,7 @@ export default function CreditManagement() {
             />
           </div>
 
-          <div className="rounded-xl border border-[var(--border-subtle)] divide-y divide-[var(--border-subtle)] max-h-[500px] overflow-y-auto">
+          <div className="rounded-xl border border-[var(--border-subtle)] divide-y divide-[var(--border-subtle)] max-h-[60vh] md:max-h-[500px] overflow-y-auto">
             {loading ? (
               <div className="p-6 text-center text-sm text-[var(--text-muted)]">Loading...</div>
             ) : users.length === 0 ? (

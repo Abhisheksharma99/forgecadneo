@@ -1,5 +1,6 @@
 /**
- * Activity log viewer — filterable, paginated
+ * Activity log viewer — filterable, paginated.
+ * Desktop: table layout. Mobile: card layout.
  */
 import { useState, useEffect } from 'react';
 import { RefreshCw, Filter } from 'lucide-react';
@@ -38,9 +39,9 @@ export default function ActivityLogs() {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4 md:space-y-6">
       <div className="flex items-center justify-between">
-        <h1 className="text-xl font-bold text-[var(--text-primary)]" style={{ fontFamily: 'var(--font-heading)' }}>
+        <h1 className="text-lg md:text-xl font-bold text-[var(--text-primary)]" style={{ fontFamily: 'var(--font-heading)' }}>
           Activity Logs
         </h1>
         <button onClick={fetchLogs} className="p-2 text-[var(--text-muted)] hover:text-[var(--text-secondary)] rounded-lg transition-colors">
@@ -50,20 +51,20 @@ export default function ActivityLogs() {
 
       {/* Filters */}
       <div className="flex gap-3">
-        <div className="relative">
+        <div className="relative flex-1 sm:flex-initial">
           <Filter className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[var(--text-subtle)]" />
           <input
             type="text"
             value={actionFilter}
             onChange={(e) => { setActionFilter(e.target.value); setPage(1); }}
             placeholder="Filter by action..."
-            className="pl-10 pr-4 py-2.5 bg-[var(--bg-input)] border border-[var(--border-subtle)] rounded-xl text-sm text-[var(--text-primary)] placeholder-[var(--text-subtle)] focus:outline-none focus:border-[var(--border-focus)]"
+            className="w-full pl-10 pr-4 py-2.5 bg-[var(--bg-input)] border border-[var(--border-subtle)] rounded-xl text-sm text-[var(--text-primary)] placeholder-[var(--text-subtle)] focus:outline-none focus:border-[var(--border-focus)]"
           />
         </div>
       </div>
 
-      {/* Log table */}
-      <div className="rounded-xl border border-[var(--border-subtle)] overflow-hidden">
+      {/* Desktop table */}
+      <div className="hidden md:block rounded-xl border border-[var(--border-subtle)] overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
             <thead>
@@ -106,6 +107,51 @@ export default function ActivityLogs() {
             </tbody>
           </table>
         </div>
+      </div>
+
+      {/* Mobile card list */}
+      <div className="md:hidden space-y-2.5">
+        {loading ? (
+          <div className="py-8 text-center text-sm text-[var(--text-muted)]">Loading...</div>
+        ) : logs.length === 0 ? (
+          <div className="py-8 text-center text-sm text-[var(--text-muted)]">No activity logs found</div>
+        ) : (
+          logs.map((log) => (
+            <div
+              key={log.id}
+              className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/60 p-3.5 space-y-2"
+            >
+              {/* Top row: action badge + time */}
+              <div className="flex items-center justify-between">
+                <span className="inline-block px-2 py-0.5 text-[10px] font-semibold rounded bg-[var(--bg-elevated)] text-[var(--text-muted)] uppercase" style={{ fontFamily: 'var(--font-mono)' }}>
+                  {log.action}
+                </span>
+                <span className="text-[11px] text-[var(--text-subtle)]" style={{ fontFamily: 'var(--font-mono)' }}>
+                  {formatDate(log.created_at)}
+                </span>
+              </div>
+
+              {/* User + resource */}
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs text-[var(--text-secondary)] truncate">
+                  {log.username || '—'}
+                </span>
+                {log.resource_type && (
+                  <span className="text-[11px] text-[var(--text-muted)] flex-shrink-0">
+                    {log.resource_type}
+                  </span>
+                )}
+              </div>
+
+              {/* Details */}
+              {log.details && (
+                <p className="text-[11px] text-[var(--text-subtle)] truncate" style={{ fontFamily: 'var(--font-mono)' }}>
+                  {JSON.stringify(log.details)}
+                </p>
+              )}
+            </div>
+          ))
+        )}
       </div>
 
       {/* Pagination */}

@@ -1208,6 +1208,85 @@ function CompilingScene() {
   );
 }
 
+function UnderstandingScene() {
+  return (
+    <svg viewBox="0 0 200 160" className="w-full h-full">
+      {/* Central brain node */}
+      <motion.circle
+        cx="100" cy="80" r="22"
+        fill="rgba(52, 211, 153, 0.04)"
+        stroke="#34d399"
+        strokeWidth="1.5"
+        initial={{ scale: 0 }}
+        animate={{ scale: 1 }}
+        transition={{ duration: 0.6 }}
+      />
+      <motion.circle
+        cx="100" cy="80" r="12"
+        fill="rgba(52, 211, 153, 0.08)"
+        stroke="#34d399"
+        strokeWidth="1"
+        animate={{ scale: [1, 1.15, 1] }}
+        transition={{ duration: 2, repeat: Infinity }}
+      />
+      {/* Text lines flowing in from the left */}
+      {[30, 50, 70, 90, 110].map((y, i) => (
+        <motion.rect
+          key={`line-${i}`}
+          x="10" y={y} width={20 + Math.random() * 25} height="3" rx="1.5"
+          fill="var(--text-subtle)"
+          initial={{ opacity: 0, x: -20 }}
+          animate={{ opacity: [0, 0.5, 0], x: [-20, 55] }}
+          transition={{ duration: 2.5, repeat: Infinity, delay: i * 0.5 }}
+        />
+      ))}
+      {/* Concept nodes appearing around brain */}
+      {[
+        { cx: 155, cy: 40, label: 'shape', delay: 1.0 },
+        { cx: 160, cy: 80, label: 'dims', delay: 1.5 },
+        { cx: 155, cy: 120, label: 'features', delay: 2.0 },
+      ].map((node, i) => (
+        <motion.g key={`concept-${i}`}>
+          <motion.line
+            x1="122" y1="80" x2={node.cx - 10} y2={node.cy}
+            stroke="#34d399" strokeWidth="0.6" strokeDasharray="3,3"
+            initial={{ pathLength: 0, opacity: 0 }}
+            animate={{ pathLength: 1, opacity: 0.4 }}
+            transition={{ delay: node.delay, duration: 0.6 }}
+          />
+          <motion.circle
+            cx={node.cx} cy={node.cy} r="5"
+            fill="#34d399"
+            initial={{ opacity: 0, scale: 0 }}
+            animate={{ opacity: 0.7, scale: 1 }}
+            transition={{ delay: node.delay + 0.3, duration: 0.4 }}
+          />
+          <motion.text
+            x={node.cx} y={node.cy + 14} textAnchor="middle"
+            fill="var(--text-subtle)" fontSize="7" fontFamily="var(--font-mono)"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 0.5 }}
+            transition={{ delay: node.delay + 0.5 }}
+          >
+            {node.label}
+          </motion.text>
+        </motion.g>
+      ))}
+      {/* Pulse rings */}
+      {[0, 1, 2].map((i) => (
+        <motion.circle
+          key={`pulse-${i}`}
+          cx="100" cy="80" r="22"
+          fill="none" stroke="#34d399" strokeWidth="0.5"
+          style={{ transformOrigin: '100px 80px' }}
+          animate={{ scale: [1, 2], opacity: [0.4, 0] }}
+          transition={{ duration: 2.5, repeat: Infinity, delay: i * 0.8 }}
+        />
+      ))}
+    </svg>
+  );
+}
+
 // ─── Scene map ───────────────────────────────────────────────────────
 const SCENE_MAP: Record<string, React.FC> = {
   scanning: ScanningScene,
@@ -1216,6 +1295,7 @@ const SCENE_MAP: Record<string, React.FC> = {
   features: FeaturesScene,
   codegen: CodegenScene,
   compiling: CompilingScene,
+  understanding: UnderstandingScene,
 };
 
 // ─── Elapsed time formatter ──────────────────────────────────────────
@@ -1261,7 +1341,7 @@ export function GenerationLoader({ variant = 'hybrid' }: { variant?: LoaderVaria
   }, []);
 
   const phase = phases[currentPhase];
-  const SceneComponent = SCENE_MAP[phase.id];
+  const SceneComponent = SCENE_MAP[phase.id] || ScanningScene;
 
   // Progress
   const totalDuration = useMemo(() => phases.reduce((s, p) => s + p.duration, 0), [phases]);

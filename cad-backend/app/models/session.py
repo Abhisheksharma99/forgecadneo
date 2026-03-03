@@ -13,7 +13,7 @@ class CADSession(Base):
     __tablename__ = "forgecad_cad_sessions"
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    user_id = Column(UUID(as_uuid=True), ForeignKey('forgecad_users.id', ondelete='CASCADE'), nullable=False, index=True)
+    user_id = Column(UUID(as_uuid=True), ForeignKey('forgecad_users.id', ondelete='CASCADE'), nullable=True, index=True)
     project_id = Column(UUID(as_uuid=True), ForeignKey('forgecad_projects.id', ondelete='SET NULL'), index=True)
     drawing_id = Column(UUID(as_uuid=True), ForeignKey('forgecad_drawings.id', ondelete='SET NULL'), index=True)
 
@@ -22,6 +22,15 @@ class CADSession(Base):
     chat_history = Column(JSONB)
 
     name = Column(String(255))
+    drawing_path = Column(String(500))
+    stl_path = Column(String(500))
+    step_path = Column(String(500))
+    intent = Column(JSONB)
+    description = Column(Text)
+    workflow_step = Column(String(50))
+    workflow_mode = Column(String(50), default='hybrid')
+    reference_crops = Column(JSONB, default=list)
+
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
     last_accessed = Column(DateTime(timezone=True), server_default=func.now())

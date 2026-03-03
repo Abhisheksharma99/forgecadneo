@@ -990,9 +990,9 @@ CRITICAL INSTRUCTIONS:
         session["step"] = 5
         session["scad_generated_at"] = datetime.now().isoformat()
 
-        # CRITICAL: Also store in hybrid API's SQLite database!
+        # CRITICAL: Also store in hybrid API's PostgreSQL session store!
         # This enables chat refinement and parameter sliders to work
-        # (they use /api/hybrid/* endpoints which require SQLite sessions)
+        # (they use /api/hybrid/* endpoints which require persistent sessions)
         try:
             from app.db.session_store import get_session_store
             hybrid_store = get_session_store()
@@ -1333,7 +1333,7 @@ async def step5_chat_refine(
         session["chat_history"] = chat_history
         session["last_chat_at"] = datetime.now().isoformat()
 
-        # CRITICAL: Sync with hybrid API's SQLite database
+        # CRITICAL: Sync with hybrid API's PostgreSQL session store
         # This keeps both session stores in sync
         try:
             from app.db.session_store import get_session_store

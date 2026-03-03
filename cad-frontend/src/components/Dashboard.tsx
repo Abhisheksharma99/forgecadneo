@@ -21,10 +21,12 @@ import {
   Trash2,
   Wand2,
   Shield,
+  Edit3,
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
-import { useRecentSessions, useAPIHealth, useDeleteSession } from '../hooks/useQueries';
+import { useRecentSessions, useAPIHealth, useDeleteSession, useUpdateSessionDescription } from '../hooks/useQueries';
 import { useWorkflowStore } from '../store/workflowStore';
+import { getSession } from '../api/hybridAPI';
 import { queryKeys } from '../lib/queryClient';
 import { CreditBadge } from './CreditBadge';
 import { Logo } from './Logo';
@@ -39,20 +41,28 @@ interface SessionCardProps {
   onClick: () => void;
   onDelete: (e: React.MouseEvent) => void;
   isDeleting?: boolean;
+  isLoading?: boolean;
+  isEditing?: boolean;
+  editTitle: string;
+  onEditTitleChange: (title: string) => void;
+  onEditTitleCommit: () => void;
+  onRenameStart: (e: React.MouseEvent) => void;
+  onRenameCancel: () => void;
   index: number;
 }
 
-function SessionCard({ session, onClick, onDelete, isDeleting, index }: SessionCardProps) {
+function SessionCard({ session, onClick, onDelete, isDeleting, isLoading, isEditing, editTitle, onEditTitleChange, onEditTitleCommit, onRenameStart, onRenameCancel, index }: SessionCardProps) {
   const createdDate = new Date(session.created_at);
   const updatedDate = session.updated_at ? new Date(session.updated_at) : null;
+  const displayTitle = session.description?.replace(/^(Created from prompt|Generated from engineering drawing):\s*/i, '') || 'Untitled Model';
 
   return (
     <motion.div
       initial={{ opacity: 0, y: 8 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ delay: index * 0.04, duration: 0.3 }}
-      onClick={onClick}
-      className={`group cursor-pointer ${isDeleting ? 'opacity-40 pointer-events-none' : ''}`}
+      onClick={isEditing ? undefined : onClick}
+      className={`group cursor-pointer ${isDeleting || isLoading ? 'opacity-60 pointer-events-none' : ''}`}
     >
       <div className="relative rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/60 hover:bg-[var(--bg-elevated)] hover:border-[var(--border-default)] transition-all duration-300 overflow-hidden">
         {/* Left accent bar */}
@@ -63,12 +73,31 @@ function SessionCard({ session, onClick, onDelete, isDeleting, index }: SessionC
             <Box className="w-4.5 h-4.5 text-[var(--accent)]/70 group-hover:text-[var(--accent)] transition-colors" />
           </div>
           <div className="flex-1 min-w-0">
-            <h3
-              className="text-sm font-semibold text-[var(--text-primary)] truncate group-hover:text-[var(--accent)] transition-colors"
-              style={{ fontFamily: 'var(--font-heading)' }}
-            >
-              {session.description || 'Untitled Model'}
-            </h3>
+            {isEditing ? (
+              <input
+                autoFocus
+                value={editTitle}
+                onChange={(e) => onEditTitleChange(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    onEditTitleCommit();
+                  } else if (e.key === 'Escape') {
+                    onRenameCancel();
+                  }
+                }}
+                onBlur={() => onEditTitleCommit()}
+                onClick={(e) => e.stopPropagation()}
+                className="w-full text-sm font-semibold text-[var(--text-primary)] bg-[var(--bg-elevated)] border border-[var(--accent)]/40 rounded-md px-2 py-1 outline-none focus:border-[var(--accent)] transition-colors"
+                style={{ fontFamily: 'var(--font-heading)' }}
+              />
+            ) : (
+              <h3
+                className="text-sm font-semibold text-[var(--text-primary)] truncate group-hover:text-[var(--accent)] transition-colors"
+                style={{ fontFamily: 'var(--font-heading)' }}
+              >
+                {displayTitle}
+              </h3>
+            )}
             <div className="flex items-center gap-3 mt-2">
               <span className="inline-flex items-center gap-1.5 text-[11px] text-[var(--text-muted)]" style={{ fontFamily: 'var(--font-mono)' }}>
                 <Calendar className="w-3 h-3" />
@@ -88,6 +117,13 @@ function SessionCard({ session, onClick, onDelete, isDeleting, index }: SessionC
           </div>
           <div className="flex items-center gap-1.5">
             <button
+              onClick={onRenameStart}
+              className="p-2 text-[var(--text-subtle)] hover:text-[var(--accent)] hover:bg-[var(--accent)]/10 rounded-lg transition-all opacity-0 group-hover:opacity-100"
+              title="Rename project"
+            >
+              <Edit3 className="w-3.5 h-3.5" />
+            </button>
+            <button
               onClick={onDelete}
               className="p-2 text-[var(--text-subtle)] hover:text-[var(--error)] hover:bg-[var(--error)]/10 rounded-lg transition-all opacity-0 group-hover:opacity-100"
               title="Delete project"
@@ -98,7 +134,11 @@ function SessionCard({ session, onClick, onDelete, isDeleting, index }: SessionC
                 <Trash2 className="w-3.5 h-3.5" />
               )}
             </button>
-            <ChevronRight className="w-4 h-4 text-[var(--text-subtle)] group-hover:text-[var(--text-muted)] group-hover:translate-x-0.5 transition-all" />
+            {isLoading ? (
+              <RefreshCw className="w-4 h-4 text-[var(--accent)] animate-spin" />
+            ) : (
+              <ChevronRight className="w-4 h-4 text-[var(--text-subtle)] group-hover:text-[var(--text-muted)] group-hover:translate-x-0.5 transition-all" />
+            )}
           </div>
         </div>
       </div>
@@ -114,8 +154,12 @@ export function Dashboard() {
   const { data: sessions, isLoading: sessionsLoading, error: sessionsError, refetch } = useRecentSessions(10);
   const { data: health, isLoading: healthLoading } = useAPIHealth();
   const deleteSession = useDeleteSession();
+  const updateDescription = useUpdateSessionDescription();
   const [showAllSessions, setShowAllSessions] = useState(false);
   const [deletingSessionId, setDeletingSessionId] = useState<string | null>(null);
+  const [loadingSessionId, setLoadingSessionId] = useState<string | null>(null);
+  const [editingSessionId, setEditingSessionId] = useState<string | null>(null);
+  const [editTitle, setEditTitle] = useState('');
 
   const handleForceRefresh = async () => {
     queryClient.removeQueries({ queryKey: queryKeys.sessions.all });
@@ -127,10 +171,24 @@ export function Dashboard() {
     navigate('/app');
   };
 
-  const handleSessionClick = (sessionId: string) => {
-    workflowStore.setHybridSessionId(sessionId);
-    workflowStore.setCurrentStep('hybrid_preview');
-    navigate(`/app?session=${sessionId}`);
+  const handleSessionClick = async (sessionId: string) => {
+    setLoadingSessionId(sessionId);
+    try {
+      const session = await getSession(sessionId);
+      if (!session.drawing_path) {
+        navigate(`/create?session=${sessionId}`);
+      } else {
+        workflowStore.setHybridSessionId(sessionId);
+        workflowStore.setCurrentStep('hybrid_preview');
+        navigate(`/app?session=${sessionId}`);
+      }
+    } catch {
+      workflowStore.setHybridSessionId(sessionId);
+      workflowStore.setCurrentStep('hybrid_preview');
+      navigate(`/app?session=${sessionId}`);
+    } finally {
+      setLoadingSessionId(null);
+    }
   };
 
   const handleLogout = async () => {
@@ -152,6 +210,27 @@ export function Dashboard() {
     } finally {
       setDeletingSessionId(null);
     }
+  };
+
+  const handleRenameStart = (e: React.MouseEvent, session: { session_id: string; description: string | null }) => {
+    e.stopPropagation();
+    const currentTitle = session.description?.replace(/^(Created from prompt|Generated from engineering drawing):\s*/i, '') || '';
+    setEditingSessionId(session.session_id);
+    setEditTitle(currentTitle);
+  };
+
+  const handleRename = async (sessionId: string, newTitle: string) => {
+    const trimmed = newTitle.trim();
+    if (!trimmed) {
+      setEditingSessionId(null);
+      return;
+    }
+    try {
+      await updateDescription.mutateAsync({ sessionId, description: trimmed });
+    } catch (error) {
+      console.error('Failed to rename session:', error);
+    }
+    setEditingSessionId(null);
   };
 
   const displayedSessions = showAllSessions ? sessions : sessions?.slice(0, 6);
@@ -411,6 +490,13 @@ export function Dashboard() {
                     onClick={() => handleSessionClick(session.session_id)}
                     onDelete={(e) => handleDeleteSession(e, session.session_id)}
                     isDeleting={deletingSessionId === session.session_id}
+                    isLoading={loadingSessionId === session.session_id}
+                    isEditing={editingSessionId === session.session_id}
+                    editTitle={editTitle}
+                    onEditTitleChange={setEditTitle}
+                    onEditTitleCommit={() => handleRename(session.session_id, editTitle)}
+                    onRenameStart={(e) => handleRenameStart(e, session)}
+                    onRenameCancel={() => setEditingSessionId(null)}
                     index={index}
                   />
                 ))}

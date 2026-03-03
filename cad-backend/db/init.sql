@@ -78,17 +78,40 @@ CREATE INDEX IF NOT EXISTS idx_forgecad_drawings_created_at ON forgecad_drawings
 -- CAD Sessions table
 CREATE TABLE IF NOT EXISTS forgecad_cad_sessions (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    user_id UUID NOT NULL REFERENCES forgecad_users(id) ON DELETE CASCADE,
+    user_id UUID REFERENCES forgecad_users(id) ON DELETE CASCADE,
     project_id UUID REFERENCES forgecad_projects(id) ON DELETE SET NULL,
     drawing_id UUID REFERENCES forgecad_drawings(id) ON DELETE SET NULL,
     scad_code TEXT NOT NULL,
     parameters JSONB,
     chat_history JSONB,
     name VARCHAR(255),
+    drawing_path VARCHAR(500),
+    stl_path VARCHAR(500),
+    step_path VARCHAR(500),
+    intent JSONB,
+    description TEXT,
+    workflow_step VARCHAR(50),
+    workflow_mode VARCHAR(50) DEFAULT 'hybrid',
+    reference_crops JSONB DEFAULT '[]'::jsonb,
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     last_accessed TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
+
+-- Migration: add columns to existing forgecad_cad_sessions tables
+DO $$
+BEGIN
+    ALTER TABLE forgecad_cad_sessions ADD COLUMN IF NOT EXISTS drawing_path VARCHAR(500);
+    ALTER TABLE forgecad_cad_sessions ADD COLUMN IF NOT EXISTS stl_path VARCHAR(500);
+    ALTER TABLE forgecad_cad_sessions ADD COLUMN IF NOT EXISTS step_path VARCHAR(500);
+    ALTER TABLE forgecad_cad_sessions ADD COLUMN IF NOT EXISTS intent JSONB;
+    ALTER TABLE forgecad_cad_sessions ADD COLUMN IF NOT EXISTS description TEXT;
+    ALTER TABLE forgecad_cad_sessions ADD COLUMN IF NOT EXISTS workflow_step VARCHAR(50);
+    ALTER TABLE forgecad_cad_sessions ADD COLUMN IF NOT EXISTS workflow_mode VARCHAR(50) DEFAULT 'hybrid';
+    ALTER TABLE forgecad_cad_sessions ADD COLUMN IF NOT EXISTS reference_crops JSONB DEFAULT '[]'::jsonb;
+    -- Allow sessions without a user (e.g. detailed workflow creates sessions before auth)
+    ALTER TABLE forgecad_cad_sessions ALTER COLUMN user_id DROP NOT NULL;
+END $$;
 
 CREATE INDEX IF NOT EXISTS idx_forgecad_cad_sessions_user_id ON forgecad_cad_sessions(user_id);
 CREATE INDEX IF NOT EXISTS idx_forgecad_cad_sessions_project_id ON forgecad_cad_sessions(project_id);

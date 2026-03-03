@@ -21,6 +21,7 @@ services:
     volumes:
       - exports:/tmp/forgecadneo/exports
       - uploads:/tmp/forgecad_uploads
+      - sessions:/data/sessions
     deploy:
       resources:
         limits:
@@ -59,6 +60,7 @@ services:
 volumes:
   exports:
   uploads:
+  sessions:
 
 networks:
   forgecadneo:

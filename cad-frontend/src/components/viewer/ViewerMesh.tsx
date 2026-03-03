@@ -22,6 +22,7 @@ export function ViewerMesh({ stlData, stlUrl, onGeometryLoaded }: ViewerMeshProp
 
   const viewMode = useViewerState((s) => s.viewMode);
   const materialPreset = useViewerState((s) => s.materialPreset);
+  const crossSectionEnabled = useViewerState((s) => s.crossSectionEnabled);
   const { gl } = useThree();
 
   // Load STL geometry
@@ -64,8 +65,8 @@ export function ViewerMesh({ stlData, stlUrl, onGeometryLoaded }: ViewerMeshProp
     return new THREE.EdgesGeometry(geometry, 30);
   }, [geometry]);
 
-  // Get clipping planes from renderer
-  const clippingPlanes = (gl.clippingPlanes || []) as THREE.Plane[];
+  // Get clipping planes from renderer — only when cross-section is active
+  const clippingPlanes = crossSectionEnabled ? (gl.clippingPlanes || []) as THREE.Plane[] : [];
 
   // Material props from preset
   const preset = MATERIAL_PRESETS[materialPreset] || MATERIAL_PRESETS.default;

@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, status, Request, Response
 from sqlalchemy.orm import Session
 from pydantic import BaseModel, EmailStr
 from typing import Optional
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 import hashlib
 
 from app.core.database import get_db
@@ -88,7 +88,7 @@ async def register(user_data: UserRegister, background_tasks: BackgroundTasks, r
     try:
         code = generate_verification_code()
         new_user.verification_code = code
-        new_user.verification_code_expires = datetime.utcnow() + timedelta(hours=settings.VERIFICATION_TOKEN_EXPIRE_HOURS)
+        new_user.verification_code_expires = datetime.now(timezone.utc) + timedelta(hours=settings.VERIFICATION_TOKEN_EXPIRE_HOURS)
         db.commit()
 
         token = create_verification_token(str(new_user.id))
@@ -133,7 +133,7 @@ async def login(credentials: UserLogin, request: Request, response: Response, db
         try:
             code = generate_verification_code()
             user.verification_code = code
-            user.verification_code_expires = datetime.utcnow() + timedelta(hours=settings.VERIFICATION_TOKEN_EXPIRE_HOURS)
+            user.verification_code_expires = datetime.now(timezone.utc) + timedelta(hours=settings.VERIFICATION_TOKEN_EXPIRE_HOURS)
             db.commit()
 
             token = create_verification_token(str(user.id))
@@ -149,7 +149,7 @@ async def login(credentials: UserLogin, request: Request, response: Response, db
         )
 
     # Update last login
-    user.last_login = datetime.utcnow()
+    user.last_login = datetime.now(timezone.utc)
     db.commit()
 
     # Create tokens
@@ -161,7 +161,7 @@ async def login(credentials: UserLogin, request: Request, response: Response, db
     refresh_token_entry = RefreshToken(
         user_id=user.id,
         token_hash=token_hash,
-        expires_at=datetime.utcnow() + timedelta(days=settings.REFRESH_TOKEN_EXPIRE_DAYS)
+        expires_at=datetime.now(timezone.utc) + timedelta(days=settings.REFRESH_TOKEN_EXPIRE_DAYS)
     )
     db.add(refresh_token_entry)
     db.commit()
@@ -240,7 +240,7 @@ def refresh_token(
             )
 
         # Check if token is expired
-        if stored_token.expires_at < datetime.utcnow():
+        if stored_token.expires_at < datetime.now(timezone.utc):
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Refresh token expired"
@@ -266,7 +266,7 @@ def refresh_token(
         new_refresh_token_entry = RefreshToken(
             user_id=user.id,
             token_hash=new_token_hash,
-            expires_at=datetime.utcnow() + timedelta(days=settings.REFRESH_TOKEN_EXPIRE_DAYS)
+            expires_at=datetime.now(timezone.utc) + timedelta(days=settings.REFRESH_TOKEN_EXPIRE_DAYS)
         )
         db.add(new_refresh_token_entry)
         db.commit()
@@ -418,7 +418,7 @@ def verify_code(body: VerifyCodeRequest, db: Session = Depends(get_db)):
     if not user.verification_code:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="No verification code found. Please click 'Resend verification email' to get a new code.")
 
-    if user.verification_code_expires and user.verification_code_expires < datetime.utcnow():
+    if user.verification_code_expires and user.verification_code_expires < datetime.now(timezone.utc):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Verification code has expired. Please request a new one.")
 
     if user.verification_code != body.code.strip():
@@ -445,7 +445,7 @@ async def resend_verification(body: ResendVerificationRequest, request: Request,
     if user and not user.is_verified:
         code = generate_verification_code()
         user.verification_code = code
-        user.verification_code_expires = datetime.utcnow() + timedelta(hours=settings.VERIFICATION_TOKEN_EXPIRE_HOURS)
+        user.verification_code_expires = datetime.now(timezone.utc) + timedelta(hours=settings.VERIFICATION_TOKEN_EXPIRE_HOURS)
         db.commit()
 
         token = create_verification_token(str(user.id))

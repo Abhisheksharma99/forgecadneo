@@ -11,6 +11,7 @@ import {
   Palette,
   Scissors,
   Ruler,
+  Scaling,
   Camera,
   RotateCw,
   Maximize2,
@@ -39,6 +40,8 @@ export function ViewerToolbar() {
   const measurementEnabled = useViewerState((s) => s.measurementEnabled);
   const toggleMeasurement = useViewerState((s) => s.toggleMeasurement);
   const clearMeasurements = useViewerState((s) => s.clearMeasurements);
+  const dimensionsEnabled = useViewerState((s) => s.dimensionsEnabled);
+  const toggleDimensions = useViewerState((s) => s.toggleDimensions);
   const autoRotate = useViewerState((s) => s.autoRotate);
   const toggleAutoRotate = useViewerState((s) => s.toggleAutoRotate);
   const isOrthographic = useViewerState((s) => s.isOrthographic);
@@ -84,12 +87,12 @@ export function ViewerToolbar() {
     }
   };
 
-  const btnBase = 'p-1.5 rounded-md transition-all duration-150 relative group';
+  const btnBase = 'p-2 md:p-1.5 rounded-md transition-all duration-150 relative group';
   const btnActive = 'bg-[var(--accent-muted)] text-[var(--accent)]';
   const btnInactive = 'text-[var(--text-muted)] hover:text-[var(--text-secondary)] hover:bg-white/[0.05]';
 
   return (
-    <div className="absolute top-3 left-3 flex items-center gap-0.5 px-1.5 py-1 rounded-xl glass border border-[var(--border-subtle)] z-10">
+    <div className="absolute top-3 left-3 flex items-center gap-0.5 px-1.5 py-1 rounded-xl glass border border-[var(--border-subtle)] z-10 overflow-x-auto md:overflow-x-visible max-w-[calc(100%-24px)]">
       {/* View modes */}
       {VIEW_MODES.map(({ mode, icon: Icon, label }) => (
         <button
@@ -98,7 +101,7 @@ export function ViewerToolbar() {
           className={`${btnBase} ${viewMode === mode ? btnActive : btnInactive}`}
           title={label}
         >
-          <Icon className="w-4 h-4" />
+          <Icon className="w-5 h-5 md:w-4 md:h-4" />
         </button>
       ))}
 
@@ -111,10 +114,10 @@ export function ViewerToolbar() {
           className={`${btnBase} ${showMaterials ? btnActive : btnInactive}`}
           title="Material"
         >
-          <Palette className="w-4 h-4" />
+          <Palette className="w-5 h-5 md:w-4 md:h-4" />
         </button>
         {showMaterials && (
-          <div className="absolute top-full left-0 mt-2 p-2 rounded-xl glass-strong border border-[var(--border-subtle)] w-48 z-50">
+          <div className="absolute top-full left-0 mt-2 p-2 rounded-xl glass-strong border border-[var(--border-subtle)] w-56 md:w-48 z-50">
             <p className="text-[10px] text-[var(--text-subtle)] uppercase tracking-wider mb-2 px-1" style={{ fontFamily: 'var(--font-mono)' }}>
               Material
             </p>
@@ -123,7 +126,7 @@ export function ViewerToolbar() {
                 <button
                   key={key}
                   onClick={() => { setMaterialPreset(key); setShowMaterials(false); }}
-                  className={`w-9 h-9 rounded-lg border-2 transition-all ${
+                  className={`w-11 h-11 md:w-9 md:h-9 rounded-lg border-2 transition-all ${
                     materialPreset === key
                       ? 'border-[var(--accent)] scale-110 shadow-lg'
                       : 'border-transparent hover:border-[var(--border-strong)]'
@@ -148,7 +151,7 @@ export function ViewerToolbar() {
         className={`${btnBase} ${crossSectionEnabled ? btnActive : btnInactive}`}
         title="Cross-Section (X)"
       >
-        <Scissors className="w-4 h-4" />
+        <Scissors className="w-5 h-5 md:w-4 md:h-4" />
       </button>
 
       {/* Measurement */}
@@ -157,7 +160,7 @@ export function ViewerToolbar() {
         className={`${btnBase} ${measurementEnabled ? btnActive : btnInactive}`}
         title="Measure (M)"
       >
-        <Ruler className="w-4 h-4" />
+        <Ruler className="w-5 h-5 md:w-4 md:h-4" />
       </button>
 
       {measurementEnabled && (
@@ -170,6 +173,15 @@ export function ViewerToolbar() {
         </button>
       )}
 
+      {/* Dimensions */}
+      <button
+        onClick={toggleDimensions}
+        className={`${btnBase} ${dimensionsEnabled ? btnActive : btnInactive}`}
+        title="Dimensions (D)"
+      >
+        <Scaling className="w-5 h-5 md:w-4 md:h-4" />
+      </button>
+
       <Divider />
 
       {/* Screenshot */}
@@ -178,7 +190,7 @@ export function ViewerToolbar() {
         className={`${btnBase} ${btnInactive}`}
         title="Screenshot (S)"
       >
-        <Camera className="w-4 h-4" />
+        <Camera className="w-5 h-5 md:w-4 md:h-4" />
       </button>
 
       {/* Auto-rotate */}
@@ -187,7 +199,7 @@ export function ViewerToolbar() {
         className={`${btnBase} ${autoRotate ? btnActive : btnInactive}`}
         title="Auto-Rotate (R)"
       >
-        <RotateCw className="w-4 h-4" />
+        <RotateCw className="w-5 h-5 md:w-4 md:h-4" />
       </button>
 
       {/* Fullscreen */}
@@ -196,7 +208,7 @@ export function ViewerToolbar() {
         className={`${btnBase} ${btnInactive}`}
         title="Fullscreen (F)"
       >
-        <Maximize2 className="w-4 h-4" />
+        <Maximize2 className="w-5 h-5 md:w-4 md:h-4" />
       </button>
 
       <Divider />
@@ -207,7 +219,7 @@ export function ViewerToolbar() {
         className={`${btnBase} flex items-center gap-1 px-2 ${btnInactive}`}
         title={isOrthographic ? 'Switch to Perspective' : 'Switch to Orthographic'}
       >
-        {isOrthographic ? <Box className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+        {isOrthographic ? <Box className="w-5 h-5 md:w-4 md:h-4" /> : <Eye className="w-5 h-5 md:w-4 md:h-4" />}
         <span className="text-[10px] font-medium" style={{ fontFamily: 'var(--font-mono)' }}>
           {isOrthographic ? 'Ortho' : 'Persp'}
         </span>

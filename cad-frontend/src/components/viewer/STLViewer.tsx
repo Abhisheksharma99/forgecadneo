@@ -11,7 +11,9 @@ import { ViewerMesh } from './ViewerMesh';
 import { ViewerToolbar } from './ViewerToolbar';
 import { CrossSectionPlane, CrossSectionSlider } from './CrossSectionPlane';
 import { MeasurementTool } from './MeasurementTool';
+import { DimensionAnnotations } from './DimensionAnnotations';
 import { useViewerState } from './useViewerState';
+import type { HybridParameter } from '../../api/hybridAPI';
 
 interface STLViewerProps {
   stlData?: ArrayBuffer;
@@ -19,6 +21,7 @@ interface STLViewerProps {
   showGrid?: boolean;
   showAxes?: boolean;
   onGeometryLoaded?: (geo: THREE.BufferGeometry) => void;
+  parameters?: HybridParameter[];
 }
 
 // Global camera state that persists across re-renders
@@ -125,6 +128,7 @@ function SceneContent({
   isOrthographic,
   onGeometryLoaded,
   boundingBox,
+  parameters,
 }: {
   stlData?: ArrayBuffer;
   stlUrl?: string;
@@ -133,9 +137,11 @@ function SceneContent({
   isOrthographic: boolean;
   onGeometryLoaded?: (geo: THREE.BufferGeometry) => void;
   boundingBox: THREE.Box3 | null;
+  parameters?: HybridParameter[];
 }) {
   const crossSectionEnabled = useViewerState((s) => s.crossSectionEnabled);
   const measurementEnabled = useViewerState((s) => s.measurementEnabled);
+  const dimensionsEnabled = useViewerState((s) => s.dimensionsEnabled);
 
   return (
     <>
@@ -147,6 +153,9 @@ function SceneContent({
 
       {crossSectionEnabled && <CrossSectionPlane boundingBox={boundingBox} />}
       {measurementEnabled && <MeasurementTool />}
+      {dimensionsEnabled && boundingBox && (
+        <DimensionAnnotations boundingBox={boundingBox} parameters={parameters} />
+      )}
 
       <CameraController isOrthographic={isOrthographic} />
 
@@ -184,7 +193,7 @@ function SceneContent({
   );
 }
 
-export function STLViewer({ stlData, stlUrl, showGrid = true, showAxes = true, onGeometryLoaded }: STLViewerProps) {
+export function STLViewer({ stlData, stlUrl, showGrid = true, showAxes = true, onGeometryLoaded, parameters }: STLViewerProps) {
   const isOrthographic = useViewerState((s) => s.isOrthographic);
   const crossSectionEnabled = useViewerState((s) => s.crossSectionEnabled);
   const [boundingBox, setBoundingBox] = useState<THREE.Box3 | null>(null);
@@ -234,6 +243,7 @@ export function STLViewer({ stlData, stlUrl, showGrid = true, showAxes = true, o
           isOrthographic={isOrthographic}
           onGeometryLoaded={handleGeometryLoaded}
           boundingBox={boundingBox}
+          parameters={parameters}
         />
       </Canvas>
 

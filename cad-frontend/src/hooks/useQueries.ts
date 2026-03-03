@@ -234,6 +234,21 @@ export function useCreditHistory(limit: number = 20) {
 }
 
 /**
+ * Update session description/title mutation
+ */
+export function useUpdateSessionDescription() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: ({ sessionId, description }: { sessionId: string; description: string }) =>
+      hybridAPI.updateSessionDescription(sessionId, description),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: queryKeys.sessions.all });
+    },
+  });
+}
+
+/**
  * Delete session mutation
  */
 export function useDeleteSession() {

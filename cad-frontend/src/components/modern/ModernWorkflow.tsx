@@ -2,6 +2,7 @@
  * Modern 7-Step Workflow with Beautiful UI
  */
 import { useState, useEffect, lazy, Suspense } from 'react';
+import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
@@ -27,14 +28,24 @@ import {
   ImagePlus,
   X,
   Crop,
+  MessageSquare,
+  Sliders,
+  Undo2,
+  Code2,
+  BarChart3,
+  PanelRightClose,
+  PanelRightOpen,
+  Image,
 } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import toast from 'react-hot-toast';
+import type * as THREE from 'three';
 import { useWorkflowStore, useWorkflowHydrated } from '../../store/workflowStore';
 import { correctFlowAPI, ViewIdentification } from '../../api/correctFlowAPI';
 import * as hybridAPI from '../../api/hybridAPI';
 import type { ChatMessage, HybridParameter, AIModel, ReferenceCrop } from '../../api/hybridAPI';
 import { useOpenSCAD } from '../../hooks/useOpenSCAD';
+import { Logo } from '../Logo';
 import { StepProgress } from '../ui/StepProgress';
 import { Button } from '../ui/Button';
 import { Card } from '../ui/Card';
@@ -44,6 +55,10 @@ import { GenerationLoader } from '../GenerationLoader';
 import ParameterSliders from './ParameterSliders';
 import ChatRefinement from './ChatRefinement';
 import ImageMagnifier from '../ImageMagnifier';
+import { CodeEditor } from '../CodeEditor';
+import { ModelAnalysis } from '../ModelAnalysis';
+import { VersionTimeline } from '../VersionTimeline';
+import { useIsMobile } from '../../hooks/useIsMobile';
 
 // Lazy-load DrawingUploader to defer opencv-ts (~8MB) until upload step
 const ModernDrawingUploader = lazy(() =>
@@ -65,6 +80,19 @@ export const ModernWorkflow: React.FC = () => {
   const hasHydrated = useWorkflowHydrated();
   const { user, logout } = useAuth();
   const navigate = useNavigate();
+  const [mobilePanel, setMobilePanel] = useState<'chat' | 'params' | 'code' | 'analysis'>('chat');
+  const [mobileChatOpen, setMobileChatOpen] = useState(false);
+
+  // Tabbed side panel state (for hybrid_preview)
+  const [sidePanel, setSidePanel] = useState<'chat' | 'params' | 'code' | 'analysis' | 'reference'>('chat');
+  const [sidePanelOpen, setSidePanelOpen] = useState(true);
+  const [currentGeometry, setCurrentGeometry] = useState<THREE.BufferGeometry | null>(null);
+  const isMobile = useIsMobile();
+
+  // Version timeline snapshots from store
+  const snapshots = useWorkflowStore((s) => s.snapshots);
+  const currentSnapshotIndex = useWorkflowStore((s) => s.currentSnapshotIndex);
+  const restoreSnapshot = useWorkflowStore((s) => s.restoreSnapshot);
 
   // OpenSCAD WASM hook for compiling code to STL
   const { compileScad: rawCompileScad, isCompiling, output: scadOutput, error: scadError } = useOpenSCAD();
@@ -623,16 +651,6 @@ export const ModernWorkflow: React.FC = () => {
   };
 
   // Handle direct code editing
-  const handleStartCodeEdit = () => {
-    setEditableCode(store.scadCode || '');
-    setIsCodeEditing(true);
-  };
-
-  const handleCancelCodeEdit = () => {
-    setIsCodeEditing(false);
-    setEditableCode('');
-  };
-
   const handleCompileEditedCode = async () => {
     if (!editableCode.trim()) {
       toast.error('Code cannot be empty');
@@ -1320,31 +1338,40 @@ export const ModernWorkflow: React.FC = () => {
     <div className="min-h-screen bg-[var(--bg-root)]">
       {/* Header */}
       <div className="glass sticky top-0 z-50">
-        <div className="max-w-7xl mx-auto px-6 py-4">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center space-x-3">
+        <div className="max-w-7xl mx-auto px-3 md:px-6 py-3 md:py-4">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center space-x-2 md:space-x-3 min-w-0">
               <button
                 onClick={() => navigate('/dashboard')}
-                className="p-2 rounded-lg hover:bg-[var(--bg-elevated)] transition-colors text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                className="p-2 rounded-lg hover:bg-[var(--bg-elevated)] transition-colors text-[var(--text-muted)] hover:text-[var(--text-primary)] flex-shrink-0"
                 title="Back to Dashboard"
               >
                 <ArrowLeft className="w-5 h-5" />
               </button>
-              <div className="w-10 h-10 bg-[var(--accent-muted)] rounded-xl flex items-center justify-center">
+              <div className="hidden md:flex w-10 h-10 bg-[var(--accent-muted)] rounded-xl items-center justify-center flex-shrink-0">
                 <Sparkles className="w-5 h-5 text-[var(--accent)]" />
               </div>
-              <div>
-                <h1 className="text-xl font-bold text-gradient-amber" style={{ fontFamily: 'var(--font-heading)' }}>
+              <div className="min-w-0">
+                <h1 className="text-base md:text-xl font-bold text-gradient-amber truncate" style={{ fontFamily: 'var(--font-heading)' }}>
                   ForgeCadNeo
                 </h1>
-                <p className="text-xs text-[var(--text-muted)]">
+                <p className="hidden md:block text-xs text-[var(--text-muted)]">
                   AI-Assisted CAD Reconstruction
                 </p>
               </div>
             </div>
-            <div className="flex items-center gap-3">
+            <div className="flex items-center gap-1.5 md:gap-3 flex-shrink-0">
               {store.currentStep !== 'upload' && (
-                <Button variant="ghost" size="sm" onClick={handleReset}>
+                <button
+                  onClick={handleReset}
+                  className="p-2 rounded-lg hover:bg-[var(--bg-elevated)] transition-colors text-[var(--text-muted)] hover:text-[var(--text-primary)] md:hidden"
+                  title="Reset Workflow"
+                >
+                  <Undo2 className="w-4 h-4" />
+                </button>
+              )}
+              {store.currentStep !== 'upload' && (
+                <Button variant="ghost" size="sm" onClick={handleReset} className="hidden md:flex">
                   Reset Workflow
                 </Button>
               )}
@@ -1353,9 +1380,9 @@ export const ModernWorkflow: React.FC = () => {
                 className="p-2 rounded-lg hover:bg-[var(--bg-elevated)] transition-colors text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                 title="Settings"
               >
-                <Settings className="w-5 h-5" />
+                <Settings className="w-4 h-4 md:w-5 md:h-5" />
               </button>
-              <div className="flex items-center gap-3 pl-3 border-l border-[var(--border-subtle)]">
+              <div className="hidden md:flex items-center gap-3 pl-3 border-l border-[var(--border-subtle)]">
                 <div className="flex items-center gap-2 text-sm">
                   <User className="w-4 h-4 text-[var(--text-muted)]" />
                   <span className="text-[var(--text-secondary)] font-medium">{user?.username || user?.email}</span>
@@ -1370,12 +1397,20 @@ export const ModernWorkflow: React.FC = () => {
                   Logout
                 </Button>
               </div>
+              {/* Mobile logout — icon only */}
+              <button
+                onClick={handleLogout}
+                className="md:hidden p-2 rounded-lg hover:bg-[var(--error)]/10 transition-colors text-[var(--text-muted)] hover:text-[var(--error)]"
+                title="Logout"
+              >
+                <LogOut className="w-4 h-4" />
+              </button>
             </div>
           </div>
         </div>
       </div>
 
-      <div className="max-w-7xl mx-auto px-6 py-8">
+      <div className="max-w-7xl mx-auto px-3 md:px-6 py-4 md:py-8">
         {/* Step Progress */}
         {store.currentStep !== 'upload' && (
           <StepProgress steps={workflowSteps} currentStep={getCurrentStepNumber()} />
@@ -1539,344 +1574,311 @@ export const ModernWorkflow: React.FC = () => {
             </motion.div>
           )}
 
-          {/* HYBRID: Preview & Edit - NeoCad-Style Layout with Reference Drawing */}
+          {/* HYBRID: Preview & Edit - Tabbed Side Panel Layout */}
           {store.currentStep === 'hybrid_preview' && (
             <motion.div
               key="hybrid-preview"
               initial={{ opacity: 0, y: 20 }}
               animate={{ opacity: 1, y: 0 }}
-              className="h-[calc(100vh-140px)] min-h-[600px] flex flex-col"
+              className="h-[calc(100vh-140px)] md:min-h-[600px] flex flex-col relative"
             >
               {/* Header */}
-              <div className="flex items-center justify-between mb-4 px-1">
-                <div className="flex items-center space-x-3">
-                  <div className="w-10 h-10 bg-[var(--accent-muted)] rounded-xl flex items-center justify-center">
+              <div className="flex items-center justify-between mb-2 md:mb-3 px-1 gap-2 flex-shrink-0">
+                <div className="flex items-center space-x-2 md:space-x-3 min-w-0">
+                  <div className="hidden md:flex w-10 h-10 bg-[var(--accent-muted)] rounded-xl items-center justify-center flex-shrink-0">
                     <Sparkles className="w-5 h-5 text-[var(--accent)]" />
                   </div>
-                  <div>
-                    <h3 className="text-xl font-bold text-[var(--text-primary)]" style={{ fontFamily: 'var(--font-heading)' }}>
+                  <div className="min-w-0">
+                    <h3 className="text-base md:text-xl font-bold text-[var(--text-primary)] truncate" style={{ fontFamily: 'var(--font-heading)' }}>
                       Model Editor
                     </h3>
-                    <p className="text-sm text-[var(--text-muted)]">
-                      Compare with reference & adjust parameters
+                    <p className="text-sm text-[var(--text-muted)] hidden md:block">
+                      Refine, analyze & export your 3D model
                     </p>
                   </div>
                 </div>
-                <div className="flex gap-2">
+                <div className="flex gap-1.5 md:gap-2 flex-shrink-0 items-center">
+                  {/* Panel toggle (desktop only) */}
+                  <button
+                    onClick={() => setSidePanelOpen(!sidePanelOpen)}
+                    className="hidden md:flex p-2 text-[var(--text-muted)] hover:text-[var(--text-secondary)] hover:bg-white/[0.05] rounded-lg transition-colors"
+                    title={sidePanelOpen ? 'Hide panel' : 'Show panel'}
+                  >
+                    {sidePanelOpen ? <PanelRightClose className="w-4 h-4" /> : <PanelRightOpen className="w-4 h-4" />}
+                  </button>
+
                   <Button variant="ghost" size="sm" onClick={handleReset}>
-                    New Project
+                    <span className="hidden md:inline">New Project</span>
+                    <span className="md:hidden text-xs">New</span>
                   </Button>
-                  <Button
-                    variant="secondary"
-                    size="sm"
+
+                  {/* SCAD download */}
+                  {store.hybridSessionId && (
+                    <a
+                      href={hybridAPI.getScadUrl(store.hybridSessionId)}
+                      download
+                      className="hidden md:flex px-3 py-2 bg-[var(--bg-elevated)] hover:bg-[var(--bg-card)] border border-[var(--border-subtle)] rounded-xl text-sm text-[var(--text-secondary)] items-center gap-2 transition-colors"
+                    >
+                      <Code2 className="w-3.5 h-3.5" />
+                      .scad
+                    </a>
+                  )}
+
+                  {/* STEP export */}
+                  <button
                     onClick={handleHybridExportStep}
+                    className="hidden md:flex px-3 py-2 bg-[var(--bg-elevated)] hover:bg-[var(--bg-card)] border border-[var(--border-subtle)] rounded-xl text-sm text-[var(--text-secondary)] items-center gap-2 transition-colors"
                   >
                     Export STEP
-                  </Button>
+                  </button>
+                  <button
+                    onClick={handleHybridExportStep}
+                    className="md:hidden p-2 bg-[var(--bg-elevated)] hover:bg-[var(--bg-card)] border border-[var(--border-subtle)] rounded-lg text-[var(--text-secondary)] transition-colors"
+                    title="Export STEP"
+                  >
+                    <Download className="w-4 h-4" />
+                  </button>
+
+                  {/* STL download */}
                   {stlBlobUrl && (
                     <a
                       href={stlBlobUrl}
                       download="model.stl"
-                      className="px-4 py-2 bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--bg-root)] rounded-xl text-sm font-semibold hover:shadow-lg shadow-[var(--accent-glow)]/40 transition-all flex items-center gap-2"
+                      className="p-2 md:px-4 md:py-2 bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--bg-root)] rounded-lg md:rounded-xl text-sm font-semibold hover:shadow-lg shadow-[var(--accent-glow)]/40 transition-all flex items-center gap-2"
                       style={{ fontFamily: 'var(--font-heading)' }}
                     >
                       <Download className="w-4 h-4" />
-                      Download STL
+                      <span className="hidden md:inline">Download STL</span>
                     </a>
                   )}
                 </div>
               </div>
 
-              {/* Main 3-Panel Layout */}
-              <div className="grid grid-cols-12 gap-4 flex-1 min-h-0">
-                {/* Left Panel: Chat Refinement + Reference Drawing */}
-                <div className="col-span-3 flex flex-col gap-3">
-                  {/* Reference Drawing (collapsible, closed by default) */}
-                  {store.uploadedImagePreview && (
-                    <details className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl overflow-hidden flex-shrink-0">
-                      <summary className="p-2.5 cursor-pointer flex items-center justify-between hover:bg-[var(--bg-elevated)] transition-colors">
-                        <div className="flex items-center gap-2">
-                          <Scan className="w-4 h-4 text-[var(--text-muted)]" />
-                          <span className="text-sm font-medium text-[var(--text-secondary)]" style={{ fontFamily: 'var(--font-heading)' }}>Reference Drawing</span>
-                        </div>
-                        <span className="text-xs text-[var(--text-subtle)]">▶</span>
-                      </summary>
-                      <div className="p-2 pt-0">
-                        <div className="bg-[var(--bg-elevated)] rounded-lg p-2 border border-[var(--border-subtle)] relative">
-                          <ImageMagnifier
-                            src={store.uploadedImagePreview}
-                            alt="Reference drawing"
-                            magnifierHeight={250}
-                            magnifierWidth={250}
-                            zoomLevel={3}
-                            className="max-h-48 w-full"
-                          />
-                        </div>
+              {/* Main layout: Viewer + Side Panel */}
+              <div className="flex-1 flex overflow-hidden relative min-h-0 rounded-xl border border-[var(--border-subtle)]">
+                {/* 3D Viewer — takes remaining space */}
+                <div className="flex-1 relative bg-gradient-to-br from-gray-900 to-gray-800">
+                  {isCompiling ? (
+                    <div className="absolute inset-0 flex items-center justify-center text-gray-400">
+                      <div className="text-center">
+                        <div className="animate-spin w-10 h-10 border-4 border-green-500 border-t-transparent rounded-full mx-auto mb-3"></div>
+                        <p>Compiling 3D model...</p>
                       </div>
-                    </details>
-                  )}
-
-                  {/* Reference Crops Section */}
-                  <details open className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl overflow-hidden flex-shrink-0">
-                    <summary className="p-2.5 cursor-pointer flex items-center justify-between hover:bg-[var(--bg-elevated)] transition-colors">
-                      <div className="flex items-center gap-2">
-                        <Crop className="w-4 h-4 text-[var(--text-muted)]" />
-                        <span className="text-sm font-medium text-[var(--text-secondary)]" style={{ fontFamily: 'var(--font-heading)' }}>
-                          Reference Crops {referenceCrops.length > 0 && `(${referenceCrops.length})`}
-                        </span>
-                      </div>
-                      <span className="text-xs text-[var(--text-subtle)]">▼</span>
-                    </summary>
-                    <div className="p-2 pt-0">
-                      {/* Crop Grid */}
-                      {referenceCrops.length > 0 ? (
-                        <div className="grid grid-cols-3 gap-1.5 mb-2">
-                          {referenceCrops.map((crop) => (
-                            <div
-                              key={crop.id}
-                              className="relative group aspect-square bg-[var(--bg-elevated)] rounded-lg border border-[var(--border-default)] overflow-hidden"
-                            >
-                              <img
-                                src={hybridAPI.getCropUrl(store.hybridSessionId || '', crop.id)}
-                                alt={crop.name}
-                                className="w-full h-full object-cover"
-                              />
-                              <button
-                                onClick={() => handleCropDelete(crop.id)}
-                                className="absolute top-0.5 right-0.5 p-0.5 bg-red-500 text-white rounded-full opacity-0 group-hover:opacity-100 transition-opacity"
-                                title="Remove crop"
-                              >
-                                <X className="w-3 h-3" />
-                              </button>
-                              <div className="absolute bottom-0 left-0 right-0 bg-black/60 px-1 py-0.5 text-xs text-white truncate">
-                                {crop.name}
-                              </div>
-                            </div>
-                          ))}
-                        </div>
-                      ) : (
-                        <p className="text-xs text-[var(--text-muted)] mb-2">
-                          No crops yet. Upload detail images to reference in chat.
-                        </p>
-                      )}
-
-                      {/* Upload Button */}
-                      <label className="flex items-center justify-center gap-1.5 px-2 py-1.5 bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--bg-root)] text-xs font-medium rounded-lg cursor-pointer transition-colors">
-                        <ImagePlus className="w-3.5 h-3.5" />
-                        Add Reference Images
-                        <input
-                          type="file"
-                          accept="image/*"
-                          multiple
-                          className="hidden"
-                          onChange={(e) => handleCropUpload(e.target.files)}
-                        />
-                      </label>
                     </div>
-                  </details>
-
-                  {/* Chat Refinement - Fixed height, scrollable */}
-                  <div className="bg-[var(--bg-surface)] rounded-xl overflow-hidden flex flex-col" style={{ maxHeight: '400px', minHeight: '300px' }}>
-                    <ChatRefinement
-                      chatHistory={chatHistory}
-                      onSendMessage={handleChatMessage}
-                      onUndo={handleUndo}
-                      canUndo={canUndo}
-                      isLoading={isChatLoading}
-                      disabled={isCompiling}
-                      availableCrops={referenceCrops.map(crop => ({
-                        id: crop.id,
-                        type: crop.name,
-                        url: hybridAPI.getCropUrl(store.hybridSessionId || '', crop.id),
-                      }))}
-                      errorMessage={scadError?.message}
+                  ) : stlBlobUrl ? (
+                    <STLViewer
+                      stlUrl={stlBlobUrl}
+                      showGrid={true}
+                      showAxes={true}
+                      onGeometryLoaded={setCurrentGeometry}
+                      parameters={localParameters}
                     />
-                  </div>
-                </div>
-
-                {/* Center Panel: 3D Preview - LARGER */}
-                <div className="col-span-6 bg-gradient-to-br from-gray-900 to-gray-800 rounded-xl overflow-hidden flex flex-col shadow-xl">
-                  <div className="p-3 border-b border-[var(--border-default)] flex items-center justify-between flex-shrink-0">
-                    <h4 className="font-medium text-white flex items-center gap-2">
-                      <Box className="w-4 h-4" />
-                      3D Preview
-                    </h4>
-                    {isCompiling && (
-                      <span className="text-xs text-yellow-400 flex items-center gap-1">
-                        <div className="animate-spin w-3 h-3 border-2 border-yellow-400 border-t-transparent rounded-full"></div>
-                        Compiling...
-                      </span>
-                    )}
-                  </div>
-                  <div className="flex-1 relative" style={{ minHeight: '450px' }}>
-                    {isCompiling ? (
-                      <div className="absolute inset-0 flex items-center justify-center text-gray-400">
-                        <div className="text-center">
-                          <div className="animate-spin w-10 h-10 border-4 border-green-500 border-t-transparent rounded-full mx-auto mb-3"></div>
-                          <p>Compiling 3D model...</p>
+                  ) : scadError ? (
+                    <div className="absolute inset-0 flex items-center justify-center text-gray-400 p-6">
+                      <div className="text-center max-w-md">
+                        <AlertCircle className="w-12 h-12 mx-auto mb-3 text-[var(--error)]" />
+                        <h4 className="text-lg font-medium text-[var(--error)] mb-2">OpenSCAD Error</h4>
+                        <div className="bg-black/50 text-red-300 p-3 rounded-lg text-xs font-mono text-left mb-4 max-h-32 overflow-auto">
+                          {scadError.message || 'Unknown compilation error'}
                         </div>
-                      </div>
-                    ) : stlBlobUrl ? (
-                      <STLViewer
-                        stlUrl={stlBlobUrl}
-                        showGrid={true}
-                        showAxes={true}
-                      />
-                    ) : scadError ? (
-                      // NeoCad-style "Fix with AI" error display
-                      <div className="absolute inset-0 flex items-center justify-center text-gray-400 p-6">
-                        <div className="text-center max-w-md">
-                          <AlertCircle className="w-12 h-12 mx-auto mb-3 text-[var(--error)]" />
-                          <h4 className="text-lg font-medium text-[var(--error)] mb-2">OpenSCAD Error</h4>
-                          <div className="bg-black/50 text-red-300 p-3 rounded-lg text-xs font-mono text-left mb-4 max-h-32 overflow-auto">
-                            {scadError.message || 'Unknown compilation error'}
-                          </div>
-                          <button
-                            onClick={() => {
-                              handleChatMessage('Fix this error and regenerate the model', {
-                                errorMessage: scadError.message
-                              });
-                            }}
-                            disabled={isChatLoading}
-                            className="px-4 py-2 bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--bg-root)] rounded-lg text-sm font-medium hover:shadow-lg transition-all flex items-center gap-2 mx-auto disabled:opacity-50"
-                          >
-                            {isChatLoading ? (
-                              <>
-                                <div className="animate-spin w-4 h-4 border-2 border-white border-t-transparent rounded-full" />
-                                Fixing...
-                              </>
-                            ) : (
-                              <>
-                                <Sparkles className="w-4 h-4" />
-                                Fix with AI
-                              </>
-                            )}
-                          </button>
-                          <p className="text-xs text-[var(--text-muted)] mt-3">
-                            AI will analyze the error and try to fix the code
-                          </p>
-                        </div>
-                      </div>
-                    ) : (
-                      <div className="absolute inset-0 flex items-center justify-center text-gray-400">
-                        <div className="text-center">
-                          <AlertCircle className="w-10 h-10 mx-auto mb-2 opacity-50" />
-                          <p>No preview available</p>
-                          <p className="text-xs text-[var(--text-muted)] mt-1">Generate a model first</p>
-                        </div>
-                      </div>
-                    )}
-                  </div>
-
-                  {/* OpenSCAD Code (collapsible & editable) */}
-                  <details className="border-t border-[var(--border-default)]">
-                    <summary className="p-3 cursor-pointer text-sm text-[var(--text-muted)] hover:text-white transition-colors">
-                      {isCodeEditing ? '✏️ Editing Code' : 'View/Edit OpenSCAD Code'}
-                    </summary>
-                    <div className="p-3 pt-0">
-                      <div className="flex justify-between items-center mb-2">
-                        <div className="flex gap-2">
-                          {!isCodeEditing ? (
-                            <button
-                              onClick={handleStartCodeEdit}
-                              className="text-xs px-2 py-1 bg-blue-600 hover:bg-blue-500 text-white rounded transition-colors"
-                            >
-                              Edit Code
-                            </button>
+                        <button
+                          onClick={() => {
+                            handleChatMessage('Fix this error and regenerate the model', {
+                              errorMessage: scadError.message
+                            });
+                          }}
+                          disabled={isChatLoading}
+                          className="px-4 py-2 bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--bg-root)] rounded-lg text-sm font-medium hover:shadow-lg transition-all flex items-center gap-2 mx-auto disabled:opacity-50"
+                        >
+                          {isChatLoading ? (
+                            <>
+                              <div className="animate-spin w-4 h-4 border-2 border-white border-t-transparent rounded-full" />
+                              Fixing...
+                            </>
                           ) : (
                             <>
-                              <button
-                                onClick={handleCompileEditedCode}
-                                disabled={isCompiling}
-                                className="text-xs px-2 py-1 bg-green-600 hover:bg-[var(--success)] text-white rounded transition-colors disabled:opacity-50"
-                              >
-                                Compile & Apply
-                              </button>
-                              <button
-                                onClick={handleCancelCodeEdit}
-                                className="text-xs px-2 py-1 bg-[var(--bg-card)] hover:bg-[var(--bg-elevated)] text-[var(--text-secondary)] rounded transition-colors"
-                              >
-                                Cancel
-                              </button>
+                              <Sparkles className="w-4 h-4" />
+                              Fix with AI
                             </>
                           )}
-                        </div>
-                        {store.hybridSessionId && !isCodeEditing && (
-                          <a
-                            href={hybridAPI.getScadUrl(store.hybridSessionId)}
-                            download
-                            className="text-xs text-blue-400 hover:underline"
-                          >
-                            Download .scad
-                          </a>
-                        )}
+                        </button>
                       </div>
-                      {isCodeEditing ? (
-                        <textarea
-                          value={editableCode}
-                          onChange={(e) => setEditableCode(e.target.value)}
-                          className="w-full h-48 bg-black/80 text-green-400 p-3 rounded-lg text-xs font-mono resize-y border border-[var(--border-strong)] focus:border-blue-500 focus:outline-none"
-                          spellCheck={false}
+                    </div>
+                  ) : (
+                    <div className="absolute inset-0 flex items-center justify-center text-gray-400">
+                      <div className="text-center">
+                        <AlertCircle className="w-10 h-10 mx-auto mb-2 opacity-50" />
+                        <p>No preview available</p>
+                        <p className="text-xs text-[var(--text-muted)] mt-1">Generate a model first</p>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* VersionTimeline overlay at bottom of viewer */}
+                  {snapshots.length > 0 && (
+                    <div className="absolute bottom-0 left-0 right-0 z-10">
+                      <VersionTimeline snapshots={snapshots} currentIndex={currentSnapshotIndex} onRestore={restoreSnapshot} />
+                    </div>
+                  )}
+                </div>
+
+                {/* Side panel (desktop only) — 380px, toggleable */}
+                {sidePanelOpen && !isMobile && (
+                  <div className="w-[380px] border-l border-[var(--border-subtle)] flex flex-col overflow-hidden bg-[var(--bg-root)]">
+                    {/* Tab bar */}
+                    <div className="flex border-b border-[var(--border-subtle)] flex-shrink-0">
+                      {[
+                        { id: 'chat' as const, label: 'Chat', icon: MessageSquare },
+                        { id: 'params' as const, label: 'Params', icon: Sliders },
+                        { id: 'code' as const, label: 'Code', icon: Code2 },
+                        { id: 'analysis' as const, label: 'Analysis', icon: BarChart3 },
+                        ...(store.uploadedImagePreview ? [{ id: 'reference' as const, label: 'Ref', icon: Image }] : []),
+                      ].map((tab) => (
+                        <button
+                          key={tab.id}
+                          onClick={() => setSidePanel(tab.id)}
+                          className={`flex-1 flex items-center justify-center gap-1 px-2 py-2.5 text-[11px] font-medium transition-all ${
+                            sidePanel === tab.id
+                              ? 'text-[var(--accent)] border-b-2 border-[var(--accent)] bg-[var(--accent-subtle)]'
+                              : 'text-[var(--text-muted)] hover:text-[var(--text-secondary)]'
+                          }`}
+                          style={{ fontFamily: 'var(--font-heading)' }}
+                        >
+                          <tab.icon className="w-3.5 h-3.5" />
+                          {tab.label}
+                        </button>
+                      ))}
+                    </div>
+
+                    {/* Tab content */}
+                    <div className="flex-1 overflow-hidden flex flex-col min-h-0">
+                      {sidePanel === 'chat' && (
+                        <div className="flex-1 flex flex-col min-h-0">
+                          {/* Reference Crops Section (collapsible) */}
+                          {referenceCrops.length > 0 && (
+                            <details className="border-b border-[var(--border-subtle)] flex-shrink-0">
+                              <summary className="p-2.5 cursor-pointer flex items-center gap-2 hover:bg-[var(--bg-elevated)] transition-colors text-xs text-[var(--text-muted)]">
+                                <Crop className="w-3.5 h-3.5" />
+                                Reference Crops ({referenceCrops.length})
+                              </summary>
+                              <div className="p-2 pt-0 grid grid-cols-4 gap-1.5">
+                                {referenceCrops.map((crop) => (
+                                  <div
+                                    key={crop.id}
+                                    className="relative group aspect-square bg-[var(--bg-elevated)] rounded-lg border border-[var(--border-default)] overflow-hidden"
+                                  >
+                                    <img
+                                      src={hybridAPI.getCropUrl(store.hybridSessionId || '', crop.id)}
+                                      alt={crop.name}
+                                      className="w-full h-full object-cover"
+                                    />
+                                    <button
+                                      onClick={() => handleCropDelete(crop.id)}
+                                      className="absolute top-0.5 right-0.5 p-0.5 bg-red-500 text-white rounded-full opacity-0 group-hover:opacity-100 transition-opacity"
+                                      title="Remove crop"
+                                    >
+                                      <X className="w-3 h-3" />
+                                    </button>
+                                    <div className="absolute bottom-0 left-0 right-0 bg-black/60 px-1 py-0.5 text-[10px] text-white truncate">
+                                      {crop.name}
+                                    </div>
+                                  </div>
+                                ))}
+                              </div>
+                            </details>
+                          )}
+
+                          {/* Upload Crops Button */}
+                          <div className="flex-shrink-0 px-2.5 py-2 border-b border-[var(--border-subtle)]">
+                            <label className="flex items-center justify-center gap-1.5 px-2 py-1.5 bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--bg-root)] text-xs font-medium rounded-lg cursor-pointer transition-colors">
+                              <ImagePlus className="w-3.5 h-3.5" />
+                              Add Reference Images
+                              <input
+                                type="file"
+                                accept="image/*"
+                                multiple
+                                className="hidden"
+                                onChange={(e) => handleCropUpload(e.target.files)}
+                              />
+                            </label>
+                          </div>
+
+                          {/* Chat */}
+                          <div className="flex-1 min-h-0">
+                            <ChatRefinement
+                              chatHistory={chatHistory}
+                              onSendMessage={handleChatMessage}
+                              onUndo={handleUndo}
+                              canUndo={canUndo}
+                              isLoading={isChatLoading}
+                              disabled={isCompiling}
+                              availableCrops={referenceCrops.map(crop => ({
+                                id: crop.id,
+                                type: crop.name,
+                                url: hybridAPI.getCropUrl(store.hybridSessionId || '', crop.id),
+                              }))}
+                              errorMessage={scadError?.message}
+                            />
+                          </div>
+                        </div>
+                      )}
+
+                      {sidePanel === 'params' && (
+                        <ParameterSliders
+                          parameters={localParameters}
+                          onChange={handleParameterChange}
+                          onCommit={handleParameterCommit}
+                          onReset={handleResetParameters}
+                          disabled={false}
                         />
-                      ) : (
-                        <pre className="bg-black/50 text-green-400 p-3 rounded-lg text-xs overflow-auto max-h-40 font-mono">
-                          {store.scadCode || '// No code generated'}
-                        </pre>
                       )}
-                      {isCodeEditing && (
-                        <p className="text-xs text-[var(--text-muted)] mt-2">
-                          💡 Tip: Parameters with format <code className="text-green-400">name = value; // [min:max:step]</code> will become adjustable sliders
-                        </p>
-                      )}
-                    </div>
-                  </details>
-                </div>
 
-                {/* Right Panel: Parameters - ALWAYS ENABLED */}
-                <div className="col-span-3 bg-[var(--bg-surface)] rounded-xl overflow-hidden flex flex-col">
-                  <ParameterSliders
-                    parameters={localParameters}
-                    onChange={handleParameterChange}
-                    onCommit={handleParameterCommit}
-                    onReset={handleResetParameters}
-                    disabled={false}
-                  />
-                </div>
-              </div>
-
-              {/* Download Banners */}
-              {(store.hybridStepUrl || stlBlobUrl) && (
-                <div className="mt-4 bg-green-900/30 border border-green-700 rounded-xl p-3">
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-2">
-                      <CheckCircle className="w-5 h-5 text-green-400" />
-                      <span className="text-sm font-medium text-green-300">
-                        {store.hybridStepUrl ? 'Export files ready!' : 'STL ready!'}
-                      </span>
-                    </div>
-                    <div className="flex gap-2">
-                      {stlBlobUrl && (
-                        <a
-                          href={stlBlobUrl}
-                          download="model.stl"
-                          className="px-3 py-1.5 bg-[var(--accent)] text-[var(--bg-root)] rounded-lg text-sm font-medium hover:bg-[var(--accent-hover)] transition"
-                        >
-                          Download STL
-                        </a>
+                      {sidePanel === 'code' && (
+                        <div className="flex-1 overflow-hidden flex flex-col min-h-0">
+                          <CodeEditor
+                            code={isCodeEditing ? editableCode : (store.scadCode || '')}
+                            onCodeChange={(code) => {
+                              setEditableCode(code);
+                              setIsCodeEditing(true);
+                            }}
+                            onCompile={async (code) => {
+                              setEditableCode(code);
+                              setIsCodeEditing(true);
+                              await compileScad(code);
+                              store.setScadCode(code);
+                              setIsCodeEditing(false);
+                            }}
+                            error={scadError ? { message: scadError.message } : undefined}
+                          />
+                        </div>
                       )}
-                      {store.hybridStepUrl && (
-                        <a
-                          href={store.hybridStepUrl}
-                          download
-                          className="px-3 py-1.5 bg-green-600 text-white rounded-lg text-sm font-medium hover:bg-[var(--success)] transition"
-                        >
-                          Download STEP
-                        </a>
+
+                      {sidePanel === 'analysis' && (
+                        <div className="flex-1 overflow-auto">
+                          <ModelAnalysis geometry={currentGeometry} />
+                        </div>
+                      )}
+
+                      {sidePanel === 'reference' && store.uploadedImagePreview && (
+                        <div className="flex-1 overflow-auto p-3">
+                          <div className="bg-[var(--bg-elevated)] rounded-lg p-2 border border-[var(--border-subtle)]">
+                            <ImageMagnifier
+                              src={store.uploadedImagePreview}
+                              alt="Reference drawing"
+                              magnifierHeight={250}
+                              magnifierWidth={250}
+                              zoomLevel={3}
+                              className="w-full"
+                            />
+                          </div>
+                        </div>
                       )}
                     </div>
                   </div>
-                </div>
-              )}
+                )}
+              </div>
+
+              {/* mobile FAB moved outside this motion.div — see below */}
             </motion.div>
           )}
 
@@ -3014,6 +3016,174 @@ export const ModernWorkflow: React.FC = () => {
           )}
         </AnimatePresence>
       </div>
+
+      {/* ═══ Mobile FAB + Chatbot Dialog — portaled to document.body to bypass CSS containment ═══ */}
+      {store.currentStep === 'hybrid_preview' && createPortal(
+        <>
+          {/* Floating Action Button */}
+          {!mobileChatOpen && (
+            <button
+              onClick={() => setMobileChatOpen(true)}
+              className="md:hidden flex w-14 h-14 rounded-full bg-[var(--accent)] shadow-xl shadow-[var(--accent-glow)] items-center justify-center active:scale-90 transition-transform"
+              style={{ position: 'fixed', bottom: 20, right: 16, zIndex: 99999 }}
+            >
+              <Logo size={24} className="text-[var(--bg-root)]" />
+              {isChatLoading && (
+                <span className="absolute top-0 right-0 w-3.5 h-3.5 bg-[var(--success)] rounded-full border-2 border-[var(--bg-root)] animate-pulse" />
+              )}
+            </button>
+          )}
+
+          {/* Chatbot Dialog */}
+          {mobileChatOpen && (
+            <div
+              className="md:hidden flex flex-col rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-root)] shadow-2xl overflow-hidden"
+              style={{ position: 'fixed', bottom: 16, right: 12, left: 12, zIndex: 99999, height: '65vh', maxHeight: 'calc(100vh - 120px)' }}
+            >
+              {/* Header */}
+              <div className="flex items-center justify-between px-4 py-3 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] flex-shrink-0">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-8 h-8 rounded-lg bg-[var(--accent-muted)] flex items-center justify-center">
+                    <Logo size={16} className="text-[var(--accent)]" />
+                  </div>
+                  <div>
+                    <p className="text-sm font-semibold text-[var(--text-primary)]" style={{ fontFamily: 'var(--font-heading)' }}>
+                      ForgeCadNeo
+                    </p>
+                    <p className="text-[10px] text-[var(--text-muted)]" style={{ fontFamily: 'var(--font-mono)' }}>
+                      {isChatLoading ? 'Refining model...' : 'Model assistant'}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  onClick={() => setMobileChatOpen(false)}
+                  className="p-1.5 text-[var(--text-muted)] hover:text-[var(--text-secondary)] hover:bg-white/[0.05] rounded-lg transition-colors"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              {/* Tab bar */}
+              <div className="flex border-b border-[var(--border-subtle)] flex-shrink-0">
+                {[
+                  { id: 'chat' as const, label: 'Chat', icon: MessageSquare },
+                  { id: 'params' as const, label: 'Params', icon: Sliders },
+                  { id: 'code' as const, label: 'Code', icon: Code2 },
+                  { id: 'analysis' as const, label: 'Analysis', icon: BarChart3 },
+                ].map((tab) => (
+                  <button
+                    key={tab.id}
+                    onClick={() => setMobilePanel(tab.id)}
+                    className={`flex-1 flex items-center justify-center gap-1 px-2 py-2.5 text-[11px] font-medium transition-all ${
+                      mobilePanel === tab.id
+                        ? 'text-[var(--accent)] border-b-2 border-[var(--accent)] bg-[var(--accent-subtle)]'
+                        : 'text-[var(--text-muted)] hover:text-[var(--text-secondary)]'
+                    }`}
+                    style={{ fontFamily: 'var(--font-heading)' }}
+                  >
+                    <tab.icon className="w-3.5 h-3.5" />
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+
+              {/* Panel content */}
+              <div className="flex-1 overflow-hidden flex flex-col min-h-0">
+                {mobilePanel === 'chat' && (
+                  <div className="flex-1 flex flex-col min-h-0 overflow-y-auto">
+                    {/* Reference Drawing (collapsible) */}
+                    {store.uploadedImagePreview && (
+                      <details className="border-b border-[var(--border-subtle)] flex-shrink-0">
+                        <summary className="p-2.5 cursor-pointer flex items-center gap-2 hover:bg-[var(--bg-elevated)] transition-colors text-xs text-[var(--text-muted)]">
+                          <Scan className="w-3.5 h-3.5" />
+                          Reference Drawing
+                        </summary>
+                        <div className="p-2 pt-0">
+                          <img src={store.uploadedImagePreview} alt="Reference" className="max-h-32 w-full object-contain rounded-lg border border-[var(--border-subtle)]" />
+                        </div>
+                      </details>
+                    )}
+
+                    {/* Reference Crops (collapsible) */}
+                    {referenceCrops.length > 0 && (
+                      <details className="border-b border-[var(--border-subtle)] flex-shrink-0">
+                        <summary className="p-2.5 cursor-pointer flex items-center gap-2 hover:bg-[var(--bg-elevated)] transition-colors text-xs text-[var(--text-muted)]">
+                          <Crop className="w-3.5 h-3.5" />
+                          Crops ({referenceCrops.length})
+                        </summary>
+                        <div className="p-2 pt-0 grid grid-cols-4 gap-1">
+                          {referenceCrops.map((crop) => (
+                            <div key={crop.id} className="aspect-square rounded-md overflow-hidden border border-[var(--border-subtle)]">
+                              <img
+                                src={hybridAPI.getCropUrl(store.hybridSessionId || '', crop.id)}
+                                alt={crop.name}
+                                className="w-full h-full object-cover"
+                              />
+                            </div>
+                          ))}
+                        </div>
+                      </details>
+                    )}
+
+                    {/* Chat */}
+                    <div className="flex-1">
+                      <ChatRefinement
+                        chatHistory={chatHistory}
+                        onSendMessage={handleChatMessage}
+                        onUndo={handleUndo}
+                        canUndo={canUndo}
+                        isLoading={isChatLoading}
+                        disabled={isCompiling}
+                        availableCrops={referenceCrops.map(crop => ({
+                          id: crop.id,
+                          type: crop.name,
+                          url: hybridAPI.getCropUrl(store.hybridSessionId || '', crop.id),
+                        }))}
+                        errorMessage={scadError?.message}
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {mobilePanel === 'params' && (
+                  <ParameterSliders
+                    parameters={localParameters}
+                    onChange={handleParameterChange}
+                    onCommit={handleParameterCommit}
+                    onReset={handleResetParameters}
+                    disabled={false}
+                  />
+                )}
+
+                {mobilePanel === 'code' && (
+                  <div className="flex-1 overflow-hidden flex flex-col min-h-0">
+                    <CodeEditor
+                      code={isCodeEditing ? editableCode : (store.scadCode || '')}
+                      onCodeChange={(code) => {
+                        setEditableCode(code);
+                        setIsCodeEditing(true);
+                      }}
+                      onCompile={(code) => {
+                        setEditableCode(code);
+                        setIsCodeEditing(true);
+                        handleCompileEditedCode();
+                      }}
+                      error={scadError ? { message: scadError.message } : undefined}
+                    />
+                  </div>
+                )}
+
+                {mobilePanel === 'analysis' && (
+                  <div className="flex-1 overflow-auto">
+                    <ModelAnalysis geometry={currentGeometry} />
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+        </>,
+        document.body
+      )}
     </div>
   );
 };

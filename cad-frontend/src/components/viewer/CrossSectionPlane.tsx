@@ -44,6 +44,7 @@ export function CrossSectionPlane({ boundingBox }: CrossSectionPlaneProps) {
     gl.localClippingEnabled = true;
     return () => {
       gl.clippingPlanes = [];
+      gl.localClippingEnabled = false;
     };
   }, [clippingPlane, gl]);
 
@@ -114,8 +115,8 @@ export function CrossSectionSlider() {
   const axes: CrossSectionAxis[] = ['x', 'y', 'z'];
 
   return (
-    <div className="absolute bottom-14 left-4 right-4 z-10">
-      <div className="glass rounded-xl border border-[var(--border-subtle)] px-4 py-3">
+    <div className="absolute bottom-16 md:bottom-14 left-2 right-2 md:left-4 md:right-4 z-10">
+      <div className="glass rounded-xl border border-[var(--border-subtle)] px-3 py-2.5 md:px-4 md:py-3">
         <div className="flex items-center gap-3 mb-2">
           <span className="text-[10px] text-[var(--text-subtle)] uppercase tracking-wider" style={{ fontFamily: 'var(--font-mono)' }}>
             Cross-Section
@@ -125,7 +126,7 @@ export function CrossSectionSlider() {
               <button
                 key={a}
                 onClick={() => setCrossSectionAxis(a)}
-                className={`px-2 py-0.5 text-[10px] font-bold rounded transition-all ${
+                className={`px-3 py-1 md:px-2 md:py-0.5 text-[10px] font-bold rounded transition-all ${
                   axis === a
                     ? 'bg-[var(--accent-muted)] text-[var(--accent)]'
                     : 'text-[var(--text-muted)] hover:text-[var(--text-secondary)]'
@@ -138,7 +139,7 @@ export function CrossSectionSlider() {
           </div>
           <button
             onClick={toggleFlip}
-            className={`px-2 py-0.5 text-[10px] rounded transition-all ${
+            className={`px-3 py-1 md:px-2 md:py-0.5 text-[10px] rounded transition-all ${
               flipped
                 ? 'bg-[var(--accent-muted)] text-[var(--accent)]'
                 : 'text-[var(--text-muted)] hover:text-[var(--text-secondary)]'

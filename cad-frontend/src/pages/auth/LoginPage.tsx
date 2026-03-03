@@ -284,24 +284,6 @@ export default function LoginPage() {
           </div>
         </div>
 
-        {/* Demo hint */}
-        <motion.div
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          transition={{ delay: 0.5 }}
-          className="mt-5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/40 p-4"
-        >
-          <p
-            className="text-[10px] font-semibold text-[var(--text-subtle)] uppercase tracking-wider mb-1"
-            style={{ fontFamily: 'var(--font-mono)' }}
-          >
-            Demo credentials
-          </p>
-          <p className="text-xs text-[var(--text-muted)]" style={{ fontFamily: 'var(--font-mono)' }}>
-            admin@gmail.com / admin123
-          </p>
-        </motion.div>
-
         <p className="text-center text-[10px] text-[var(--text-subtle)] mt-6">
           By signing in, you agree to our Terms of Service
         </p>

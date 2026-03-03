@@ -28,6 +28,7 @@ interface Phase {
 
 export type LoaderVariant =
   | 'hybrid'
+  | 'prompt-to-3d'
   | 'extracting-dimensions'
   | 'extracting-sketches'
   | 'building-feature-tree'
@@ -152,6 +153,65 @@ const HYBRID_PHASES: Phase[] = [
       'Computing CSG difference operations...',
       'Tessellating curved surfaces: 32 segments',
       'Generating triangle mesh: ~2,400 faces',
+      'Computing vertex normals for smooth shading...',
+      'Encoding STL binary output...',
+      'Compilation complete — mesh ready for preview',
+    ],
+  },
+];
+
+const PROMPT_TO_3D_PHASES: Phase[] = [
+  {
+    id: 'understanding',
+    title: 'Understanding Prompt',
+    subtitle: 'AI analyzing your description...',
+    icon: Brain,
+    duration: 25,
+    color: '#34d399',
+    logMessages: [
+      'Parsing natural language description...',
+      'Identifying geometric primitives from prompt...',
+      'Detecting dimensional constraints...',
+      'Analyzing spatial relationships...',
+      'Resolving feature hierarchy...',
+      'Mapping functional requirements...',
+      'Classifying model complexity...',
+      'Prompt analysis complete — building plan',
+    ],
+  },
+  {
+    id: 'codegen',
+    title: 'Generating Code',
+    subtitle: 'Writing parametric OpenSCAD source code...',
+    icon: Code2,
+    duration: 45,
+    color: '#f472b6',
+    logMessages: [
+      'Initializing code generation from prompt...',
+      'Defining parametric variables with ranges...',
+      'Writing base geometry module...',
+      'Adding boolean operations for features...',
+      'Composing difference() tree structure...',
+      'Adding parameter annotations: [min:max:step]',
+      'Validating code syntax and structure...',
+      'Generating preview render directives...',
+      'OpenSCAD source generated successfully',
+    ],
+  },
+  {
+    id: 'compiling',
+    title: 'Compiling Model',
+    subtitle: 'Building solid 3D mesh via WASM...',
+    icon: Cpu,
+    duration: 30,
+    color: '#e8a23e',
+    logMessages: [
+      'Initializing OpenSCAD WASM runtime...',
+      'Parsing CSG tree from generated code...',
+      'Evaluating parametric expressions...',
+      'Computing CSG boolean operations...',
+      'Tessellating curved surfaces: 64 segments',
+      'Generating triangle mesh...',
       'Computing vertex normals for smooth shading...',
       'Encoding STL binary output...',
       'Compilation complete — mesh ready for preview',
@@ -415,6 +475,7 @@ const GENERATING_3D_PHASES: Phase[] = [
 
 const PHASE_PRESETS: Record<LoaderVariant, Phase[]> = {
   'hybrid': HYBRID_PHASES,
+  'prompt-to-3d': PROMPT_TO_3D_PHASES,
   'extracting-dimensions': EXTRACTING_DIMENSIONS_PHASES,
   'extracting-sketches': EXTRACTING_SKETCHES_PHASES,
   'building-feature-tree': BUILDING_FEATURE_TREE_PHASES,

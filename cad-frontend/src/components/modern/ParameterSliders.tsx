@@ -1,76 +1,104 @@
 /**
- * Parameter Sliders - Explicit save/reset parameter adjustment
+ * Parameter Sliders - Live preview with explicit save/revert
  *
  * Displays sliders for all numeric parameters extracted from OpenSCAD code.
- * Users adjust values locally and must explicitly click "Apply" to commit,
- * or "Reset" to restore LLM-generated defaults.
+ * Slider changes trigger a debounced live preview on the 3D model.
+ * Users must explicitly click "Apply" to commit or "Revert" to discard.
  */
 
-import { useState, useEffect, useRef, useCallback } from 'react';
-import { Sliders, RotateCcw, Save, Loader2 } from 'lucide-react';
+import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
+import { Sliders, RotateCcw, Save, Loader2, Undo2 } from 'lucide-react';
 import type { HybridParameter } from '@/api/hybridAPI';
 
 interface ParameterSlidersProps {
   parameters: HybridParameter[];
-  onChange: (name: string, value: number | boolean) => void;
+  onChange?: (name: string, value: number | boolean) => void;
+  onPreview?: (allValues: Record<string, number | boolean>) => void;
   onCommit: (parameters: Record<string, number | boolean>) => void;
+  onRevert?: () => void;
   onReset: () => void;
   disabled?: boolean;
+  isPreviewing?: boolean;
 }
 
 export default function ParameterSliders({
   parameters,
-  onChange,
+  onChange: _onChange,
+  onPreview,
   onCommit,
+  onRevert,
   onReset,
   disabled = false,
+  isPreviewing = false,
 }: ParameterSlidersProps) {
-  // Local draft values — only sent to backend on explicit "Apply"
+  // Local draft values — only committed on explicit "Apply"
   const [localValues, setLocalValues] = useState<Record<string, number | boolean>>({});
   const [isSaving, setIsSaving] = useState(false);
-  const prevParamKeyRef = useRef('');
+  const previewTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // Derive a stable key from parameter names to detect when a new model is loaded
-  const paramKey = parameters.map((p) => p.name).join(',');
+  // Stable key derived from parameter names AND their committed values.
+  // This ensures localValues syncs whenever committed state changes
+  // (new model loaded, post-commit update, chat refinement, session restore).
+  const paramIdentity = useMemo(
+    () => parameters.map((p) => `${p.name}:${p.value}`).join(','),
+    [parameters],
+  );
 
-  // Initialize local values when a new model / parameter set arrives
+  // Sync local values whenever committed parameter values change
   useEffect(() => {
-    if (paramKey !== prevParamKeyRef.current) {
-      const values: Record<string, number | boolean> = {};
-      parameters.forEach((p) => {
-        values[p.name] = p.value;
-      });
-      setLocalValues(values);
-      prevParamKeyRef.current = paramKey;
-    }
-  }, [paramKey, parameters]);
+    const values: Record<string, number | boolean> = {};
+    parameters.forEach((p) => {
+      values[p.name] = p.value;
+    });
+    setLocalValues(values);
+  }, [paramIdentity]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Check which values differ from the current (committed) values
+  // Cleanup debounce timer on unmount
+  useEffect(() => {
+    return () => {
+      if (previewTimerRef.current) clearTimeout(previewTimerRef.current);
+    };
+  }, []);
+
+  // Check which values differ from the committed values
   const hasChanges = parameters.some((p) => {
     const local = localValues[p.name];
     return local !== undefined && local !== p.value;
   });
 
+  // Debounced preview trigger
+  const schedulePreview = useCallback((updatedValues: Record<string, number | boolean>) => {
+    if (!onPreview) return;
+    if (previewTimerRef.current) clearTimeout(previewTimerRef.current);
+    previewTimerRef.current = setTimeout(() => {
+      onPreview(updatedValues);
+    }, 400);
+  }, [onPreview]);
+
   const handleSliderChange = (name: string, value: number) => {
-    setLocalValues((prev) => ({ ...prev, [name]: value }));
-    onChange(name, value); // notify parent for potential preview (no commit)
+    const next = { ...localValues, [name]: value };
+    setLocalValues(next);
+    schedulePreview(next);
   };
 
   const handleInputChange = (name: string, raw: string) => {
     const numValue = parseFloat(raw);
     if (!isNaN(numValue)) {
-      setLocalValues((prev) => ({ ...prev, [name]: numValue }));
-      onChange(name, numValue);
+      const next = { ...localValues, [name]: numValue };
+      setLocalValues(next);
+      schedulePreview(next);
     }
   };
 
   const handleToggleChange = (name: string, checked: boolean) => {
-    setLocalValues((prev) => ({ ...prev, [name]: checked }));
-    onChange(name, checked);
+    const next = { ...localValues, [name]: checked };
+    setLocalValues(next);
+    schedulePreview(next);
   };
 
-  // Explicit apply — collects all changed values and sends to backend
+  // Explicit apply — collects all changed values and commits
   const handleApply = useCallback(async () => {
+    if (previewTimerRef.current) clearTimeout(previewTimerRef.current);
     const changed: Record<string, number | boolean> = {};
     parameters.forEach((p) => {
       const local = localValues[p.name];
@@ -88,14 +116,25 @@ export default function ParameterSliders({
     }
   }, [parameters, localValues, onCommit]);
 
+  // Revert — discard slider changes and restore committed values
+  const handleRevert = useCallback(() => {
+    if (previewTimerRef.current) clearTimeout(previewTimerRef.current);
+    const values: Record<string, number | boolean> = {};
+    parameters.forEach((p) => {
+      values[p.name] = p.value;
+    });
+    setLocalValues(values);
+    onRevert?.();
+  }, [parameters, onRevert]);
+
   // Reset — restore LLM-generated defaults
   const handleReset = useCallback(() => {
+    if (previewTimerRef.current) clearTimeout(previewTimerRef.current);
     const defaults: Record<string, number | boolean> = {};
     parameters.forEach((p) => {
       defaults[p.name] = p.defaultValue;
     });
     setLocalValues(defaults);
-    // Also immediately apply the reset to the backend
     onReset();
   }, [parameters, onReset]);
 
@@ -117,6 +156,12 @@ export default function ParameterSliders({
           <span className="text-sm font-medium text-[var(--text-secondary)]">Parameters</span>
           <span className="text-xs text-[var(--text-muted)]">({parameters.length})</span>
         </div>
+        {isPreviewing && (
+          <div className="flex items-center gap-1.5">
+            <Loader2 className="w-3 h-3 text-[var(--accent)] animate-spin" />
+            <span className="text-[10px] text-[var(--accent)]" style={{ fontFamily: 'var(--font-mono)' }}>previewing</span>
+          </div>
+        )}
       </div>
 
       {/* Parameter list */}
@@ -158,7 +203,7 @@ export default function ParameterSliders({
               {/* Default value hint */}
               {param.type === 'number' && isModified && (
                 <p className="text-[10px] text-[var(--text-subtle)]" style={{ fontFamily: 'var(--font-mono)' }}>
-                  default: {String(param.value)}
+                  default: {String(param.defaultValue)}
                 </p>
               )}
 
@@ -230,7 +275,7 @@ export default function ParameterSliders({
           {isSaving ? (
             <>
               <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              Applying...
+              Saving...
             </>
           ) : (
             <>
@@ -239,6 +284,16 @@ export default function ParameterSliders({
             </>
           )}
         </button>
+        {hasChanges && onRevert && (
+          <button
+            onClick={handleRevert}
+            disabled={disabled || isSaving}
+            className="w-full flex items-center justify-center gap-2 py-2 text-xs text-[var(--text-muted)] hover:text-[var(--warning)] bg-[var(--bg-elevated)] hover:bg-[var(--warning)]/10 border border-[var(--border-subtle)] hover:border-[var(--warning)]/30 rounded-xl transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+          >
+            <Undo2 className="w-3.5 h-3.5" />
+            Revert Changes
+          </button>
+        )}
         <button
           onClick={handleReset}
           disabled={disabled || isSaving}
@@ -249,7 +304,7 @@ export default function ParameterSliders({
         </button>
         {hasChanges && (
           <p className="text-[10px] text-[var(--accent)] text-center" style={{ fontFamily: 'var(--font-mono)' }}>
-            Unsaved changes
+            Unsaved changes — preview active
           </p>
         )}
       </div>

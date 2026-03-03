@@ -88,19 +88,21 @@ export function VersionTimeline({ snapshots, currentIndex, onRestore }: VersionT
                 </motion.div>
               )}
 
-              {/* Dot */}
+              {/* Dot — wrapped in 32x32 touch target */}
               <button
                 onClick={() => onRestore(i)}
                 onMouseEnter={() => setHoveredIndex(i)}
                 onMouseLeave={() => setHoveredIndex(null)}
-                className={`rounded-full transition-all duration-150 ${
+                className="w-8 h-8 flex items-center justify-center"
+              >
+                <span className={`block rounded-full transition-all duration-150 ${
                   isCurrent
                     ? 'w-3.5 h-3.5 bg-[var(--accent)] shadow-lg shadow-[var(--accent-glow)]'
                     : isPast
                       ? 'w-2.5 h-2.5 bg-[var(--text-muted)] hover:bg-[var(--text-secondary)]'
                       : 'w-2.5 h-2.5 border-2 border-[var(--text-subtle)] bg-transparent hover:border-[var(--text-muted)]'
-                }`}
-              />
+                }`} />
+              </button>
             </div>
           );
         })}

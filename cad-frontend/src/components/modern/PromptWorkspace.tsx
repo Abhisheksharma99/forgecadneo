@@ -12,6 +12,7 @@
  */
 
 import { useState, useEffect, useCallback, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
@@ -34,9 +35,11 @@ import {
   Image,
   X,
   BarChart3,
+  Edit3,
 } from 'lucide-react';
 import type * as THREE from 'three';
 import { useOpenSCAD } from '../../hooks/useOpenSCAD';
+import { useIsMobile } from '../../hooks/useIsMobile';
 import { Logo } from '../Logo';
 import { STLViewer } from '../STLViewer';
 import { GenerationLoader } from '../GenerationLoader';
@@ -54,13 +57,14 @@ import {
   getScadUrl,
   getAvailableModels,
   exportStepWithFallback,
+  updateSessionDescription,
   type HybridParameter,
   type ChatMessage,
   type AIModel,
 } from '../../api/hybridAPI';
 import toast from 'react-hot-toast';
 
-type WorkspacePhase = 'prompt' | 'generating' | 'workspace';
+type WorkspacePhase = 'prompt' | 'generating' | 'recovering' | 'workspace';
 type SidePanel = 'chat' | 'params' | 'code' | 'reference' | 'analysis';
 
 // Fallback model list if API is unavailable
@@ -85,6 +89,7 @@ const EXAMPLE_PROMPTS = [
 export function PromptWorkspace() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
+  const isMobile = useIsMobile();
 
   // Phase management
   const [phase, setPhase] = useState<WorkspacePhase>('prompt');
@@ -105,14 +110,20 @@ export function PromptWorkspace() {
   // UI state
   const [sidePanel, setSidePanel] = useState<SidePanel>('chat');
   const [sidePanelOpen, setSidePanelOpen] = useState(true);
+  const [mobileChatOpen, setMobileChatOpen] = useState(false);
   const [chatMessage, setChatMessage] = useState('');
   const [isExporting, setIsExporting] = useState(false);
   const [attachedFile, setAttachedFile] = useState<File | null>(null);
   const [filePreview, setFilePreview] = useState<string | null>(null);
   const [referenceImageUrl, setReferenceImageUrl] = useState<string | null>(null);
+  const [isEditingTitle, setIsEditingTitle] = useState(false);
+  const [editTitleValue, setEditTitleValue] = useState('');
 
   // Geometry state (for analysis)
   const [currentGeometry, setCurrentGeometry] = useState<THREE.BufferGeometry | null>(null);
+
+  // Track whether generation includes an image (for loader variant)
+  const [generatingWithImage, setGeneratingWithImage] = useState(false);
 
   // Version timeline
   const addSnapshot = useWorkflowStore((s) => s.addSnapshot);
@@ -207,15 +218,22 @@ export function PromptWorkspace() {
   }, [filePreview]);
 
   const recoverSession = async (sid: string) => {
+    setPhase('recovering');
     try {
       const session = await getSession(sid);
       setSessionId(sid);
       setScadCode(session.scad_code);
       setParameters(session.parameters);
       setChatHistory(session.chat_history || []);
+      // Restore prompt/title from description (e.g. "Created from prompt: A bracket...")
+      if (session.description) {
+        const cleaned = session.description.replace(/^Created from prompt:\s*/i, '');
+        setPrompt(cleaned);
+      }
       setPhase('workspace');
     } catch {
       toast.error('Failed to recover session');
+      setPhase('prompt');
     }
   };
 
@@ -223,6 +241,7 @@ export function PromptWorkspace() {
   const handleCreate = async () => {
     if (!prompt.trim()) return;
 
+    setGeneratingWithImage(!!attachedFile);
     setPhase('generating');
 
     try {
@@ -313,10 +332,37 @@ export function PromptWorkspace() {
   }, [snapshots, restoreSnapshotStore]);
 
   // === PARAMETERS ===
+  // Pre-edit state for revert support
+  const [preEditScadCode, setPreEditScadCode] = useState<string | null>(null);
+  const [preEditParameters, setPreEditParameters] = useState<HybridParameter[] | null>(null);
+  const [isParamPreviewing, setIsParamPreviewing] = useState(false);
+
   const handleParamChange = useCallback((_name: string, _value: number | boolean) => {
     // Local update handled by ParameterSliders
   }, []);
 
+  // Live preview — called on debounced slider changes
+  const handleParamPreview = useCallback(async (allValues: Record<string, number | boolean>) => {
+    if (!sessionId) return;
+    // Save pre-edit state on first preview
+    if (preEditScadCode === null) {
+      setPreEditScadCode(scadCode);
+      setPreEditParameters(parameters);
+    }
+    setIsParamPreviewing(true);
+    try {
+      const result = await applyParameters(sessionId, allValues);
+      setScadCode(result.scad_code);
+      // Don't update parameters state (keeps committed values for diff tracking)
+      // Don't create snapshot — this is just a preview
+    } catch (err: any) {
+      toast.error('Preview failed');
+    } finally {
+      setIsParamPreviewing(false);
+    }
+  }, [sessionId, scadCode, parameters, preEditScadCode]);
+
+  // Commit — persist changes and create snapshot
   const handleParamCommit = useCallback(async (params: Record<string, number | boolean>) => {
     if (!sessionId) return;
     try {
@@ -324,10 +370,27 @@ export function PromptWorkspace() {
       setScadCode(result.scad_code);
       setParameters(result.parameters);
       createSnapshot('parameter', 'Parameter update', result.scad_code, result.parameters);
+      // Clear pre-edit state
+      setPreEditScadCode(null);
+      setPreEditParameters(null);
     } catch (err: any) {
       toast.error('Parameter update failed');
     }
   }, [sessionId, createSnapshot]);
+
+  // Revert — restore model to pre-edit state
+  const handleParamRevert = useCallback(() => {
+    if (preEditScadCode !== null && preEditParameters !== null && sessionId) {
+      setScadCode(preEditScadCode);
+      setParameters(preEditParameters);
+      // Re-apply original values to backend
+      const origValues: Record<string, number | boolean> = {};
+      preEditParameters.forEach(p => { origValues[p.name] = p.value; });
+      applyParameters(sessionId, origValues).catch(() => {});
+    }
+    setPreEditScadCode(null);
+    setPreEditParameters(null);
+  }, [preEditScadCode, preEditParameters, sessionId]);
 
   const handleParamReset = useCallback(() => {
     const defaults: Record<string, number | boolean> = {};
@@ -373,6 +436,43 @@ export function PromptWorkspace() {
   };
 
   // === GENERATING PHASE (Cinematic Loader) ===
+  // === RECOVERING PHASE (loading session from API) ===
+  if (phase === 'recovering') {
+    return (
+      <div className="min-h-screen bg-[var(--bg-root)] flex flex-col grain-overlay">
+        <div className="fixed inset-0 dot-grid pointer-events-none" />
+        <header className="relative z-10 flex items-center justify-between px-6 py-4 border-b border-[var(--border-subtle)]">
+          <button
+            onClick={() => navigate('/dashboard')}
+            className="flex items-center gap-2 text-[var(--text-muted)] hover:text-[var(--text-secondary)] transition-colors"
+          >
+            <ArrowLeft className="w-4 h-4" />
+            <span className="text-sm">Dashboard</span>
+          </button>
+          <div className="flex items-center gap-2">
+            <Wand2 className="w-4 h-4 text-[var(--accent)]" />
+            <span className="text-sm font-medium text-[var(--text-secondary)]" style={{ fontFamily: 'var(--font-heading)' }}>
+              Loading Session
+            </span>
+          </div>
+          <div className="w-20" />
+        </header>
+        <div className="flex-1 flex items-center justify-center">
+          <motion.div
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            className="text-center"
+          >
+            <Loader2 className="w-10 h-10 text-[var(--accent)] animate-spin mx-auto mb-4" />
+            <p className="text-sm text-[var(--text-muted)]" style={{ fontFamily: 'var(--font-heading)' }}>
+              Recovering session...
+            </p>
+          </motion.div>
+        </div>
+      </div>
+    );
+  }
+
   if (phase === 'generating') {
     return (
       <div className="min-h-screen bg-[var(--bg-root)] flex flex-col grain-overlay">
@@ -399,7 +499,7 @@ export function PromptWorkspace() {
             animate={{ opacity: 1, y: 0 }}
             className="w-full"
           >
-            <GenerationLoader />
+            <GenerationLoader variant={generatingWithImage ? 'hybrid' : 'prompt-to-3d'} />
           </motion.div>
         </div>
       </div>
@@ -617,15 +717,62 @@ export function PromptWorkspace() {
             <ArrowLeft className="w-4 h-4" />
           </button>
           <Logo size={16} className="text-[var(--accent)]" />
-          <div className="h-5 w-px bg-[var(--border-subtle)]" />
-          <div className="flex items-center gap-2">
+          <div className="hidden md:block h-5 w-px bg-[var(--border-subtle)]" />
+          <div className="hidden md:flex items-center gap-2">
             <Wand2 className="w-4 h-4 text-[var(--accent)]" />
-            <span
-              className="text-sm font-medium text-[var(--text-secondary)] max-w-[300px] truncate"
-              style={{ fontFamily: 'var(--font-heading)' }}
-            >
-              {prompt || 'Untitled Model'}
-            </span>
+            {isEditingTitle ? (
+              <input
+                autoFocus
+                value={editTitleValue}
+                onChange={(e) => setEditTitleValue(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    const trimmed = editTitleValue.trim();
+                    if (trimmed && sessionId) {
+                      updateSessionDescription(sessionId, trimmed).then(() => setPrompt(trimmed)).catch(() => {});
+                    }
+                    setIsEditingTitle(false);
+                  } else if (e.key === 'Escape') {
+                    setIsEditingTitle(false);
+                  }
+                }}
+                onBlur={() => {
+                  const trimmed = editTitleValue.trim();
+                  if (trimmed && sessionId) {
+                    updateSessionDescription(sessionId, trimmed).then(() => setPrompt(trimmed)).catch(() => {});
+                  }
+                  setIsEditingTitle(false);
+                }}
+                className="text-sm font-medium text-[var(--text-primary)] bg-[var(--bg-elevated)] border border-[var(--accent)]/40 rounded-md px-2 py-0.5 max-w-[300px] outline-none focus:border-[var(--accent)] transition-colors"
+                style={{ fontFamily: 'var(--font-heading)' }}
+              />
+            ) : (
+              <span
+                className={`text-sm font-medium text-[var(--text-secondary)] max-w-[300px] truncate ${sessionId ? 'cursor-pointer hover:text-[var(--accent)] transition-colors' : ''}`}
+                style={{ fontFamily: 'var(--font-heading)' }}
+                onClick={() => {
+                  if (sessionId) {
+                    setEditTitleValue(prompt || '');
+                    setIsEditingTitle(true);
+                  }
+                }}
+                title={sessionId ? 'Click to rename' : undefined}
+              >
+                {prompt || 'Untitled Model'}
+              </span>
+            )}
+            {sessionId && !isEditingTitle && (
+              <button
+                onClick={() => {
+                  setEditTitleValue(prompt || '');
+                  setIsEditingTitle(true);
+                }}
+                className="p-1 text-[var(--text-subtle)] hover:text-[var(--accent)] rounded transition-colors"
+                title="Rename"
+              >
+                <Edit3 className="w-3 h-3" />
+              </button>
+            )}
           </div>
           {isCompiling && (
             <div className="flex items-center gap-1.5 px-2.5 py-1.5 bg-[var(--accent-subtle)] border border-[var(--accent)]/20 rounded-lg">
@@ -641,40 +788,40 @@ export function PromptWorkspace() {
           {canUndo && (
             <button
               onClick={handleUndo}
-              className="flex items-center gap-1.5 px-3 py-2 text-xs text-[var(--text-muted)] hover:text-[var(--text-secondary)] bg-[var(--bg-elevated)] hover:bg-[var(--bg-card)] border border-[var(--border-subtle)] rounded-lg transition-colors"
+              className="flex items-center gap-1.5 px-2 md:px-3 py-2 text-xs text-[var(--text-muted)] hover:text-[var(--text-secondary)] bg-[var(--bg-elevated)] hover:bg-[var(--bg-card)] border border-[var(--border-subtle)] rounded-lg transition-colors"
             >
               <Undo2 className="w-3.5 h-3.5" />
-              Undo
+              <span className="hidden md:inline">Undo</span>
             </button>
           )}
 
           <button
             onClick={handleExportSTEP}
             disabled={isExporting || !scadCode}
-            className="flex items-center gap-1.5 px-3 py-2 text-xs text-[var(--text-muted)] hover:text-[var(--text-secondary)] bg-[var(--bg-elevated)] hover:bg-[var(--bg-card)] border border-[var(--border-subtle)] rounded-lg transition-colors disabled:opacity-40"
+            className="flex items-center gap-1.5 px-2 md:px-3 py-2 text-xs text-[var(--text-muted)] hover:text-[var(--text-secondary)] bg-[var(--bg-elevated)] hover:bg-[var(--bg-card)] border border-[var(--border-subtle)] rounded-lg transition-colors disabled:opacity-40"
           >
             {isExporting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
-            STEP
+            <span className="hidden md:inline">STEP</span>
           </button>
 
           {stlBlob && (
             <a
               href={URL.createObjectURL(stlBlob)}
               download="model.stl"
-              className="flex items-center gap-1.5 px-3 py-2 text-xs text-[var(--text-muted)] hover:text-[var(--text-secondary)] bg-[var(--bg-elevated)] hover:bg-[var(--bg-card)] border border-[var(--border-subtle)] rounded-lg transition-colors"
+              className="flex items-center gap-1.5 px-2 md:px-3 py-2 text-xs text-[var(--text-muted)] hover:text-[var(--text-secondary)] bg-[var(--bg-elevated)] hover:bg-[var(--bg-card)] border border-[var(--border-subtle)] rounded-lg transition-colors"
             >
               <Download className="w-3.5 h-3.5" />
-              STL
+              <span className="hidden md:inline">STL</span>
             </a>
           )}
 
           <button
             onClick={handleDownloadSCAD}
             disabled={!sessionId}
-            className="flex items-center gap-1.5 px-3 py-2 text-xs text-[var(--text-muted)] hover:text-[var(--text-secondary)] bg-[var(--bg-elevated)] hover:bg-[var(--bg-card)] border border-[var(--border-subtle)] rounded-lg transition-colors disabled:opacity-40"
+            className="flex items-center gap-1.5 px-2 md:px-3 py-2 text-xs text-[var(--text-muted)] hover:text-[var(--text-secondary)] bg-[var(--bg-elevated)] hover:bg-[var(--bg-card)] border border-[var(--border-subtle)] rounded-lg transition-colors disabled:opacity-40"
           >
             <Code2 className="w-3.5 h-3.5" />
-            SCAD
+            <span className="hidden md:inline">SCAD</span>
           </button>
 
           <button
@@ -693,16 +840,16 @@ export function PromptWorkspace() {
                 setReferenceImageUrl(null);
               }
             }}
-            className="flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-[var(--bg-root)] bg-[var(--accent)] hover:bg-[var(--accent-hover)] rounded-lg transition-all shadow-sm shadow-[var(--accent-glow)]/30"
+            className="flex items-center gap-1.5 px-2 md:px-3 py-2 text-xs font-medium text-[var(--bg-root)] bg-[var(--accent)] hover:bg-[var(--accent-hover)] rounded-lg transition-all shadow-sm shadow-[var(--accent-glow)]/30"
             style={{ fontFamily: 'var(--font-heading)' }}
           >
             <Sparkles className="w-3.5 h-3.5" />
-            New
+            <span className="hidden md:inline">New</span>
           </button>
 
           <button
             onClick={() => setSidePanelOpen(!sidePanelOpen)}
-            className="p-2 text-[var(--text-muted)] hover:text-[var(--text-secondary)] hover:bg-white/[0.03] rounded-lg transition-colors"
+            className="hidden md:block p-2 text-[var(--text-muted)] hover:text-[var(--text-secondary)] hover:bg-white/[0.03] rounded-lg transition-colors"
           >
             {sidePanelOpen ? <PanelRightClose className="w-4 h-4" /> : <PanelRightOpen className="w-4 h-4" />}
           </button>
@@ -710,11 +857,11 @@ export function PromptWorkspace() {
       </header>
 
       {/* Main workspace */}
-      <div className="flex-1 flex overflow-hidden">
-        {/* 3D Viewer */}
+      <div className="flex-1 flex overflow-hidden relative">
+        {/* 3D Viewer — takes full space */}
         <div className="flex-1 relative bg-[var(--bg-surface)]">
           {stlData ? (
-            <STLViewer stlData={stlData} onGeometryLoaded={setCurrentGeometry} />
+            <STLViewer stlData={stlData} onGeometryLoaded={setCurrentGeometry} parameters={parameters} />
           ) : (
             <div className="absolute inset-0 flex items-center justify-center">
               <div className="text-center">
@@ -757,9 +904,9 @@ export function PromptWorkspace() {
           )}
         </div>
 
-        {/* Side panel */}
+        {/* Desktop side panel — unchanged */}
         <AnimatePresence>
-          {sidePanelOpen && (
+          {sidePanelOpen && !isMobile && (
             <motion.div
               initial={{ width: 0, opacity: 0 }}
               animate={{ width: 380, opacity: 1 }}
@@ -930,9 +1077,12 @@ export function PromptWorkspace() {
                   <ParameterSliders
                     parameters={parameters}
                     onChange={handleParamChange}
+                    onPreview={handleParamPreview}
                     onCommit={handleParamCommit}
+                    onRevert={handleParamRevert}
                     onReset={handleParamReset}
                     disabled={isRefining}
+                    isPreviewing={isParamPreviewing}
                   />
                 )}
 
@@ -994,7 +1144,240 @@ export function PromptWorkspace() {
             </motion.div>
           )}
         </AnimatePresence>
+
       </div>
+
+      {/* ═══ Mobile FAB + Chatbot Dialog — portaled to document.body to bypass all CSS containment ═══ */}
+      {createPortal(
+        <>
+          {/* Floating Action Button */}
+          {!mobileChatOpen && (
+            <button
+              onClick={() => setMobileChatOpen(true)}
+              className="md:hidden flex w-14 h-14 rounded-full bg-[var(--accent)] shadow-xl shadow-[var(--accent-glow)] items-center justify-center active:scale-90 transition-transform"
+              style={{ position: 'fixed', bottom: 20, right: 16, zIndex: 99999 }}
+            >
+              <Logo size={24} className="text-[var(--bg-root)]" />
+              {isRefining && (
+                <span className="absolute top-0 right-0 w-3.5 h-3.5 bg-[var(--success)] rounded-full border-2 border-[var(--bg-root)] animate-pulse" />
+              )}
+            </button>
+          )}
+
+          {/* Chatbot Dialog */}
+          {mobileChatOpen && (
+            <div
+              className="md:hidden flex flex-col rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-root)] shadow-2xl overflow-hidden"
+              style={{ position: 'fixed', bottom: 16, right: 12, left: 12, zIndex: 99999, height: '65vh', maxHeight: 'calc(100vh - 120px)' }}
+            >
+              {/* Chatbot header */}
+              <div className="flex items-center justify-between px-4 py-3 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] flex-shrink-0">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-8 h-8 rounded-lg bg-[var(--accent-muted)] flex items-center justify-center">
+                    <Logo size={16} className="text-[var(--accent)]" />
+                  </div>
+                  <div>
+                    <p className="text-sm font-semibold text-[var(--text-primary)]" style={{ fontFamily: 'var(--font-heading)' }}>
+                      ForgeCadNeo
+                    </p>
+                    <p className="text-[10px] text-[var(--text-muted)]" style={{ fontFamily: 'var(--font-mono)' }}>
+                      {isRefining ? 'Refining model...' : 'Model assistant'}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  onClick={() => setMobileChatOpen(false)}
+                  className="p-1.5 text-[var(--text-muted)] hover:text-[var(--text-secondary)] hover:bg-white/[0.05] rounded-lg transition-colors"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              {/* Panel tabs */}
+              <div className="flex border-b border-[var(--border-subtle)] flex-shrink-0">
+                {[
+                  { id: 'chat' as SidePanel, label: 'Chat', icon: MessageSquare },
+                  { id: 'params' as SidePanel, label: 'Params', icon: Sliders },
+                  { id: 'code' as SidePanel, label: 'Code', icon: Code2 },
+                  { id: 'analysis' as SidePanel, label: 'Analysis', icon: BarChart3 },
+                  ...(referenceImageUrl ? [{ id: 'reference' as SidePanel, label: 'Ref', icon: Image }] : []),
+                ].map((tab) => (
+                  <button
+                    key={tab.id}
+                    onClick={() => setSidePanel(tab.id)}
+                    className={`flex-1 flex items-center justify-center gap-1 px-2 py-2.5 text-[11px] font-medium transition-all ${
+                      sidePanel === tab.id
+                        ? 'text-[var(--accent)] border-b-2 border-[var(--accent)] bg-[var(--accent-subtle)]'
+                        : 'text-[var(--text-muted)] hover:text-[var(--text-secondary)]'
+                    }`}
+                    style={{ fontFamily: 'var(--font-heading)' }}
+                  >
+                    <tab.icon className="w-3.5 h-3.5" />
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+
+              {/* Panel content */}
+              <div className="flex-1 overflow-hidden flex flex-col min-h-0">
+                {sidePanel === 'chat' && (
+                  <div className="flex-1 flex flex-col min-h-0">
+                    <div className="flex-1 overflow-y-auto p-3 space-y-3 min-h-0">
+                      {chatHistory.length === 0 ? (
+                        <div className="text-center py-8">
+                          <Bot className="w-7 h-7 mx-auto mb-2 text-[var(--text-subtle)]" />
+                          <p className="text-xs text-[var(--text-muted)] mb-4">
+                            Describe changes to refine your model
+                          </p>
+                          <div className="flex flex-wrap gap-1.5 justify-center">
+                            {['Make it taller', 'Add more holes', 'Round the corners', 'Make walls thicker'].map((s) => (
+                              <button
+                                key={s}
+                                onClick={() => setChatMessage(s)}
+                                className="px-2.5 py-1 text-[11px] text-[var(--text-muted)] hover:text-[var(--text-secondary)] bg-[var(--bg-surface)] hover:bg-[var(--bg-elevated)] border border-[var(--border-subtle)] rounded-full transition-colors"
+                              >
+                                {s}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      ) : (
+                        chatHistory.map((msg, i) => (
+                          <div
+                            key={i}
+                            className={`flex gap-2 ${msg.role === 'user' ? 'flex-row-reverse' : ''}`}
+                          >
+                            <div
+                              className={`flex-shrink-0 w-6 h-6 rounded-md flex items-center justify-center ${
+                                msg.role === 'user' ? 'bg-[var(--accent-muted)]' : 'bg-[var(--bg-elevated)]'
+                              }`}
+                            >
+                              {msg.role === 'user' ? (
+                                <User className="w-3 h-3 text-[var(--accent)]" />
+                              ) : (
+                                <Bot className="w-3 h-3 text-[var(--text-secondary)]" />
+                              )}
+                            </div>
+                            <div
+                              className={`max-w-[80%] px-3 py-2 rounded-xl text-xs leading-relaxed ${
+                                msg.role === 'user'
+                                  ? 'bg-[var(--accent-muted)] text-[var(--text-primary)] border border-[var(--accent)]/15'
+                                  : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)] border border-[var(--border-subtle)]'
+                              }`}
+                            >
+                              {msg.role === 'assistant' && msg.content.includes('module ') ? (
+                                <span className="text-[11px] text-[var(--success)]">Model updated successfully</span>
+                              ) : (
+                                msg.content
+                              )}
+                            </div>
+                          </div>
+                        ))
+                      )}
+                      {isRefining && (
+                        <div className="flex gap-2">
+                          <div className="w-6 h-6 rounded-md bg-[var(--bg-elevated)] flex items-center justify-center">
+                            <Bot className="w-3 h-3 text-[var(--text-secondary)]" />
+                          </div>
+                          <div className="px-3 py-2 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)]">
+                            <div className="flex gap-1">
+                              <div className="w-1.5 h-1.5 bg-[var(--accent)] rounded-full animate-bounce" style={{ animationDelay: '0ms' }} />
+                              <div className="w-1.5 h-1.5 bg-[var(--accent)] rounded-full animate-bounce" style={{ animationDelay: '150ms' }} />
+                              <div className="w-1.5 h-1.5 bg-[var(--accent)] rounded-full animate-bounce" style={{ animationDelay: '300ms' }} />
+                            </div>
+                          </div>
+                        </div>
+                      )}
+                      <div ref={chatEndRef} />
+                    </div>
+
+                    {compileError && (
+                      <div className="flex-shrink-0 mx-3 mb-2 px-3 py-2 rounded-lg bg-[var(--error)]/10 border border-[var(--error)]/20">
+                        <button
+                          onClick={() => setChatMessage('Fix the OpenSCAD compilation error')}
+                          className="text-[11px] text-[var(--error)] hover:underline"
+                        >
+                          Compilation error — tap to fix
+                        </button>
+                      </div>
+                    )}
+
+                    <div className="flex-shrink-0 p-3 border-t border-[var(--border-subtle)]">
+                      <div className="flex gap-2">
+                        <textarea
+                          value={chatMessage}
+                          onChange={(e) => setChatMessage(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' && !e.shiftKey) {
+                              e.preventDefault();
+                              handleSendMessage();
+                            }
+                          }}
+                          placeholder="Describe changes..."
+                          disabled={isRefining}
+                          rows={1}
+                          className="flex-1 px-3 py-2 text-sm bg-[var(--bg-input)] border border-[var(--border-subtle)] rounded-xl text-[var(--text-primary)] placeholder-[var(--text-subtle)] resize-none focus:outline-none focus:border-[var(--border-focus)] disabled:opacity-50"
+                        />
+                        <button
+                          onClick={handleSendMessage}
+                          disabled={!chatMessage.trim() || isRefining}
+                          className="px-3 py-2 bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--bg-root)] rounded-xl transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+                        >
+                          {isRefining ? (
+                            <Loader2 className="w-4 h-4 animate-spin" />
+                          ) : (
+                            <Send className="w-4 h-4" />
+                          )}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {sidePanel === 'params' && (
+                  <ParameterSliders
+                    parameters={parameters}
+                    onChange={handleParamChange}
+                    onPreview={handleParamPreview}
+                    onCommit={handleParamCommit}
+                    onRevert={handleParamRevert}
+                    onReset={handleParamReset}
+                    disabled={isRefining}
+                    isPreviewing={isParamPreviewing}
+                  />
+                )}
+
+                {sidePanel === 'code' && (
+                  <CodeEditor
+                    code={scadCode || '// No code generated yet'}
+                    onCodeChange={setScadCode}
+                    onCompile={(code) => {
+                      compileScad(code);
+                      createSnapshot('code_edit', 'Code edit', code, parameters);
+                    }}
+                    error={compileError ? { message: compileError.message, line: extractErrorLine(compileError) } : undefined}
+                  />
+                )}
+
+                {sidePanel === 'analysis' && (
+                  <ModelAnalysis geometry={currentGeometry} />
+                )}
+
+                {sidePanel === 'reference' && referenceImageUrl && (
+                  <div className="flex-1 overflow-auto p-3">
+                    <img
+                      src={referenceImageUrl}
+                      alt="Reference drawing"
+                      className="w-full rounded-xl border border-[var(--border-subtle)] bg-white"
+                    />
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+        </>,
+        document.body
+      )}
     </div>
   );
 }

@@ -57,6 +57,10 @@ interface ViewerState {
   addMeasurementPoint: (pt: { x: number; y: number; z: number }) => void;
   clearMeasurements: () => void;
 
+  // Dimensions
+  dimensionsEnabled: boolean;
+  toggleDimensions: () => void;
+
   // Auto-rotate
   autoRotate: boolean;
   toggleAutoRotate: () => void;
@@ -89,6 +93,9 @@ export const useViewerState = create<ViewerState>()((set) => ({
   toggleMeasurement: () => set((s) => ({ measurementEnabled: !s.measurementEnabled })),
   addMeasurementPoint: (pt) => set((s) => ({ measurementPoints: [...s.measurementPoints, pt] })),
   clearMeasurements: () => set({ measurementPoints: [] }),
+
+  dimensionsEnabled: false,
+  toggleDimensions: () => set((s) => ({ dimensionsEnabled: !s.dimensionsEnabled })),
 
   autoRotate: false,
   toggleAutoRotate: () => set((s) => ({ autoRotate: !s.autoRotate })),

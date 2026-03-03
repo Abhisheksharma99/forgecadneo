@@ -1,5 +1,7 @@
 /**
  * Step Progress — Obsidian Forge design system
+ * Responsive: on mobile shows compact circles with title only for current step,
+ * on desktop shows full labels beneath each step.
  */
 import { motion } from 'framer-motion';
 import { Check } from 'lucide-react';
@@ -18,10 +20,10 @@ interface StepProgressProps {
 
 export const StepProgress: React.FC<StepProgressProps> = ({ steps, currentStep }) => {
   return (
-    <div className="w-full py-8">
+    <div className="w-full py-4 md:py-8">
       <div className="relative flex justify-between items-center">
         {/* Progress Line */}
-        <div className="absolute top-5 left-0 right-0 h-[2px] bg-[var(--border-subtle)]">
+        <div className="absolute top-3.5 md:top-5 left-0 right-0 h-[2px] bg-[var(--border-subtle)]">
           <motion.div
             className="h-full bg-gradient-to-r from-[var(--accent)] to-[var(--accent-hover)]"
             initial={{ width: 0 }}
@@ -44,10 +46,10 @@ export const StepProgress: React.FC<StepProgressProps> = ({ steps, currentStep }
               animate={{ opacity: 1, y: 0 }}
               transition={{ delay: index * 0.08 }}
             >
-              {/* Circle */}
+              {/* Circle — smaller on mobile */}
               <motion.div
                 className={clsx(
-                  'w-10 h-10 rounded-xl flex items-center justify-center font-semibold transition-all duration-300',
+                  'w-7 h-7 md:w-10 md:h-10 rounded-lg md:rounded-xl flex items-center justify-center font-semibold transition-all duration-300',
                   {
                     'bg-[var(--accent)] text-[var(--bg-root)] shadow-lg shadow-[var(--accent-glow)]':
                       isCurrent,
@@ -66,15 +68,15 @@ export const StepProgress: React.FC<StepProgressProps> = ({ steps, currentStep }
                     animate={{ scale: 1, rotate: 0 }}
                     transition={{ type: 'spring', stiffness: 200 }}
                   >
-                    <Check className="w-4.5 h-4.5" />
+                    <Check className="w-3 h-3 md:w-4.5 md:h-4.5" />
                   </motion.div>
                 ) : (
-                  <span className="text-xs">{step.number}</span>
+                  <span className="text-[10px] md:text-xs">{step.number}</span>
                 )}
               </motion.div>
 
-              {/* Step Info */}
-              <div className="absolute top-14 flex flex-col items-center w-28">
+              {/* Step Info — hidden on mobile, shown on md+ */}
+              <div className="hidden md:flex absolute top-14 flex-col items-center w-28">
                 <p
                   className={clsx(
                     'text-xs font-semibold text-center transition-colors duration-300',
@@ -95,6 +97,18 @@ export const StepProgress: React.FC<StepProgressProps> = ({ steps, currentStep }
                   {step.description}
                 </p>
               </div>
+
+              {/* Mobile: show short title only for current step */}
+              {isCurrent && (
+                <div className="md:hidden absolute top-9 flex flex-col items-center w-16">
+                  <p
+                    className="text-[10px] font-semibold text-center text-[var(--accent)] truncate w-full"
+                    style={{ fontFamily: 'var(--font-heading)' }}
+                  >
+                    {step.title}
+                  </p>
+                </div>
+              )}
             </motion.div>
           );
         })}

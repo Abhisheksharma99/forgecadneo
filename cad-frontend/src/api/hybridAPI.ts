@@ -255,6 +255,7 @@ export async function getSession(sessionId: string): Promise<{
   parameters: HybridParameter[];
   chat_history: ChatMessage[];
   drawing_path: string | null;
+  description: string | null;
   reference_crops: ReferenceCrop[];
   has_stl: boolean;
   has_step: boolean;
@@ -535,6 +536,27 @@ export async function refineModel(
   if (!response.ok) {
     const error = await response.json();
     throw new Error(error.detail || 'Refinement failed');
+  }
+
+  return response.json();
+}
+
+/**
+ * Update session description/title
+ */
+export async function updateSessionDescription(
+  sessionId: string,
+  description: string
+): Promise<{ success: boolean; description: string }> {
+  const response = await authFetch(`${API_BASE}/api/hybrid/session/${sessionId}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ description }),
+  });
+
+  if (!response.ok) {
+    const error = await response.json();
+    throw new Error(error.detail || 'Update failed');
   }
 
   return response.json();

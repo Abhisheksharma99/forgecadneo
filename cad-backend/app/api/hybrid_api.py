@@ -37,9 +37,21 @@ from app.models.user import User
 
 router = APIRouter(prefix="/api/hybrid", tags=["hybrid"])
 
-# PERSISTENT STORAGE using SQLite (like NeoCad uses Supabase)
+# PERSISTENT STORAGE using PostgreSQL
 # Replaces in-memory sessions dict - survives server restarts!
 from app.db.session_store import get_session_store
+
+# Persistent file storage directory (mapped to Docker volume in production)
+# Falls back to a temp directory for local development
+_default_sessions_dir = "/data/sessions" if os.path.isdir("/data") else os.path.join(tempfile.gettempdir(), "forgecad_sessions")
+SESSIONS_DIR = Path(os.environ.get("SESSIONS_DIR", _default_sessions_dir))
+
+
+def get_session_dir(session_id: str) -> Path:
+    """Get (and create) the persistent directory for a session's files."""
+    d = SESSIONS_DIR / session_id
+    d.mkdir(parents=True, exist_ok=True)
+    return d
 
 
 # ============================================================================
@@ -75,8 +87,7 @@ async def generate_from_drawing(
 
     try:
         # Save uploaded file
-        temp_dir = Path(tempfile.gettempdir()) / "hybrid_sessions" / session_id
-        temp_dir.mkdir(parents=True, exist_ok=True)
+        temp_dir = get_session_dir(session_id)
 
         drawing_path = temp_dir / f"drawing{Path(file.filename).suffix}"
         with open(drawing_path, "wb") as f:
@@ -170,7 +181,7 @@ async def generate_from_drawing(
         # Store session in database (PERSISTENT!)
         print(f"[generate-from-drawing] About to create session: {session_id}")
         store = get_session_store()
-        print(f"[generate-from-drawing] Store database path: {store.db_path}")
+        print(f"[generate-from-drawing] Store: PostgreSQL")
 
         store.create_session(
             session_id=session_id,
@@ -644,8 +655,7 @@ async def chat_refine(
         # If user attached an image, save it and use it instead
         if image_data:
             try:
-                temp_dir = Path(tempfile.gettempdir()) / "hybrid_sessions" / session_id
-                temp_dir.mkdir(parents=True, exist_ok=True)
+                temp_dir = get_session_dir(session_id)
                 user_image_path = temp_dir / f"user_image_{uuid.uuid4()}.png"
 
                 # Handle data URL format (data:image/png;base64,...)
@@ -1194,6 +1204,7 @@ async def get_session_details(session_id: str, current_user: User = Depends(get_
         "parameters": session.get("parameters", []),
         "chat_history": session.get("chat_history", []),
         "drawing_path": session.get("drawing_path"),
+        "description": session.get("description"),
         "reference_crops": session.get("reference_crops", []),
         "has_stl": session.get("stl_path") is not None and os.path.exists(session.get("stl_path", "")),
         "has_step": session.get("step_path") is not None and os.path.exists(session.get("step_path", "")),
@@ -1212,6 +1223,27 @@ async def get_recent_sessions(limit: int = 10, current_user: User = Depends(get_
         "success": True,
         "sessions": sessions
     }
+
+
+@router.patch("/session/{session_id}")
+async def update_session_metadata(
+    session_id: str,
+    body: dict = Body(...),
+    current_user: User = Depends(get_current_user),
+):
+    """Update session metadata (e.g. description/title)"""
+    store = get_session_store()
+    session = store.get_session(session_id)
+    if not session:
+        raise HTTPException(404, "Session not found")
+    if session.get("user_id") and session["user_id"] != str(current_user.id):
+        raise HTTPException(403, "Access denied")
+
+    description = body.get("description")
+    if description is not None:
+        store.update_session(session_id=session_id, description=description)
+
+    return {"success": True, "description": description}
 
 
 @router.delete("/session/{session_id}")
@@ -1285,7 +1317,7 @@ async def upload_crops(
         raise HTTPException(404, "Session not found")
 
     # Create crops directory
-    temp_dir = Path(tempfile.gettempdir()) / "hybrid_sessions" / session_id / "crops"
+    temp_dir = get_session_dir(session_id) / "crops"
     temp_dir.mkdir(parents=True, exist_ok=True)
 
     # Get existing crops

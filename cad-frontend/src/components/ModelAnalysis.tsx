@@ -72,7 +72,7 @@ export function ModelAnalysis({ geometry }: ModelAnalysisProps) {
             </p>
           </div>
         ) : isAnalyzing ? (
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             {Array.from({ length: 6 }).map((_, i) => (
               <div key={i} className="p-3 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)]">
                 <div className="h-3 w-16 bg-[var(--bg-card)] rounded animate-shimmer mb-2" />
@@ -81,7 +81,7 @@ export function ModelAnalysis({ geometry }: ModelAnalysisProps) {
             ))}
           </div>
         ) : analysis ? (
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             {/* Volume */}
             <MetricCard
               icon={<Box className="w-3.5 h-3.5" />}

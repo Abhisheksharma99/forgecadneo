@@ -11,10 +11,6 @@ import LoginPage from './pages/auth/LoginPage';
 import SignupPage from './pages/auth/SignupPage';
 import VerificationPendingPage from './pages/auth/VerificationPendingPage';
 import VerifyEmailPage from './pages/auth/VerifyEmailPage';
-import { LandingPage } from './components/LandingPage';
-import { Dashboard } from './components/Dashboard';
-import { ModernWorkflow } from './components/modern/ModernWorkflow';
-import { PromptWorkspace } from './components/modern/PromptWorkspace';
 import AdminRoute from './components/AdminRoute';
 import { lazy, Suspense, useState, useEffect } from 'react';
 import { CreditsExhaustedModal } from './components/CreditsExhaustedModal';
@@ -22,6 +18,11 @@ import { CommandPalette } from './components/CommandPalette';
 import { KeyboardShortcutsHelp } from './components/KeyboardShortcutsHelp';
 import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts';
 
+// Lazy-load heavy pages (opencv-ts, three.js, openscad stay out of initial bundle)
+const LandingPage = lazy(() => import('./components/LandingPage').then(m => ({ default: m.LandingPage })));
+const Dashboard = lazy(() => import('./components/Dashboard').then(m => ({ default: m.Dashboard })));
+const ModernWorkflow = lazy(() => import('./components/modern/ModernWorkflow').then(m => ({ default: m.ModernWorkflow })));
+const PromptWorkspace = lazy(() => import('./components/modern/PromptWorkspace').then(m => ({ default: m.PromptWorkspace })));
 const ProfilePage = lazy(() => import('./pages/profile/ProfilePage'));
 const AdminLayout = lazy(() => import('./pages/admin/AdminLayout'));
 const AdminDashboard = lazy(() => import('./pages/admin/AdminDashboard'));
@@ -88,7 +89,7 @@ function AppShell() {
             path="/"
             element={
               <AuthRedirect>
-                <LandingPage />
+                <Suspense fallback={<LazyFallback />}><LandingPage /></Suspense>
               </AuthRedirect>
             }
           />
@@ -118,7 +119,7 @@ function AppShell() {
             path="/dashboard"
             element={
               <ProtectedRoute>
-                <Dashboard />
+                <Suspense fallback={<LazyFallback />}><Dashboard /></Suspense>
               </ProtectedRoute>
             }
           />
@@ -126,7 +127,7 @@ function AppShell() {
             path="/app"
             element={
               <ProtectedRoute>
-                <ModernWorkflow />
+                <Suspense fallback={<LazyFallback />}><ModernWorkflow /></Suspense>
               </ProtectedRoute>
             }
           />
@@ -134,7 +135,7 @@ function AppShell() {
             path="/create"
             element={
               <ProtectedRoute>
-                <PromptWorkspace />
+                <Suspense fallback={<LazyFallback />}><PromptWorkspace /></Suspense>
               </ProtectedRoute>
             }
           />

@@ -32,6 +32,7 @@ export default defineConfig({
           'three-vendor': ['three', '@react-three/fiber', '@react-three/drei'],
           'ui-vendor': ['framer-motion', 'lucide-react', 'zustand', 'react-hot-toast'],
           'query-vendor': ['@tanstack/react-query'],
+          'opencv-vendor': ['opencv-ts'],
         },
       },
     },

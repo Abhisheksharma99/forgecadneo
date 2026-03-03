@@ -11,6 +11,7 @@ sse-starlette>=1.6.0            # Server-Sent Events for streaming
 # Data Validation
 pydantic>=2.5.0
 pydantic-settings>=2.1.0
+email-validator>=2.1.0          # Required by Pydantic's EmailStr
 
 # Database
 sqlalchemy>=2.0.0

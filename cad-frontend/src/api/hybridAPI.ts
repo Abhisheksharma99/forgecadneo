@@ -105,7 +105,7 @@ export async function generateFromDrawing(
   formData.append('file', file);
 
   // Build URL with model query param if provided
-  const url = new URL(`${API_BASE}/api/hybrid/generate-from-drawing`);
+  const url = new URL(`${API_BASE}/api/hybrid/generate-from-drawing`, window.location.origin);
   if (model) {
     url.searchParams.set('model', model);
   }
@@ -483,7 +483,7 @@ export async function createFromPrompt(
   model?: string,
   file?: File
 ): Promise<HybridGenerationResult & { chat_history: ChatMessage[] }> {
-  const url = new URL(`${API_BASE}/api/hybrid/create-from-prompt`);
+  const url = new URL(`${API_BASE}/api/hybrid/create-from-prompt`, window.location.origin);
   if (model) {
     url.searchParams.set('model', model);
   }

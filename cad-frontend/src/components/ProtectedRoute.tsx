@@ -3,7 +3,7 @@
  * Redirects to login if user is not authenticated
  */
 
-import { Navigate } from 'react-router-dom';
+import { Navigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 
 interface ProtectedRouteProps {
@@ -12,6 +12,7 @@ interface ProtectedRouteProps {
 
 export default function ProtectedRoute({ children }: ProtectedRouteProps) {
   const { user, isAuthenticated, isLoading } = useAuth();
+  const location = useLocation();
 
   if (isLoading) {
     return (
@@ -30,6 +31,11 @@ export default function ProtectedRoute({ children }: ProtectedRouteProps) {
 
   if (user && !user.is_verified) {
     return <Navigate to="/verification-pending" state={{ email: user.email }} replace />;
+  }
+
+  // Force password change for admin-created accounts (except on the change page itself)
+  if (user && user.must_change_password && location.pathname !== '/force-change-password') {
+    return <Navigate to="/force-change-password" replace />;
   }
 
   return <>{children}</>;

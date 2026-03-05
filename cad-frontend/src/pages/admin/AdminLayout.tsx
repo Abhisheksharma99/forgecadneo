@@ -2,21 +2,30 @@
  * Admin panel layout with responsive sidebar navigation.
  * Desktop: fixed sidebar. Mobile: hamburger toggle with slide-over overlay.
  */
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { NavLink, Outlet, useNavigate } from 'react-router-dom';
-import { LayoutDashboard, Users, Coins, ScrollText, ArrowLeft, Menu, X } from 'lucide-react';
+import { LayoutDashboard, Users, Coins, ScrollText, ArrowLeft, Menu, X, Building2 } from 'lucide-react';
 import { Logo } from '../../components/Logo';
+import { useAuth } from '../../contexts/AuthContext';
 
-const navItems = [
-  { to: '/admin', icon: LayoutDashboard, label: 'Dashboard', end: true },
-  { to: '/admin/users', icon: Users, label: 'Users', end: false },
-  { to: '/admin/credits', icon: Coins, label: 'Credits', end: false },
-  { to: '/admin/logs', icon: ScrollText, label: 'Activity Logs', end: false },
+const allNavItems = [
+  { to: '/admin', icon: LayoutDashboard, label: 'Dashboard', end: true, superAdminOnly: false },
+  { to: '/admin/users', icon: Users, label: 'Users', end: false, superAdminOnly: true },
+  { to: '/admin/organizations', icon: Building2, label: 'Organizations', end: false, superAdminOnly: false },
+  { to: '/admin/credits', icon: Coins, label: 'Credits', end: false, superAdminOnly: true },
+  { to: '/admin/logs', icon: ScrollText, label: 'Activity Logs', end: false, superAdminOnly: false },
 ];
 
 export default function AdminLayout() {
   const navigate = useNavigate();
+  const { user } = useAuth();
   const [sidebarOpen, setSidebarOpen] = useState(false);
+
+  const isSuperAdmin = user?.role === 'super_admin';
+  const navItems = useMemo(
+    () => allNavItems.filter((item) => !item.superAdminOnly || isSuperAdmin),
+    [isSuperAdmin],
+  );
 
   const sidebarContent = (
     <>

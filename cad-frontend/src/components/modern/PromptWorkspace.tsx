@@ -63,6 +63,7 @@ import {
   type AIModel,
 } from '../../api/hybridAPI';
 import toast from 'react-hot-toast';
+import { useCreditGuard } from '../../hooks/useCreditGuard';
 
 type WorkspacePhase = 'prompt' | 'generating' | 'recovering' | 'workspace';
 type SidePanel = 'chat' | 'params' | 'code' | 'reference' | 'analysis';
@@ -90,6 +91,7 @@ export function PromptWorkspace() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const isMobile = useIsMobile();
+  const { assertCreditsAvailable } = useCreditGuard();
 
   // Phase management
   const [phase, setPhase] = useState<WorkspacePhase>('prompt');
@@ -241,6 +243,9 @@ export function PromptWorkspace() {
   const handleCreate = async () => {
     if (!prompt.trim()) return;
 
+    // Pre-flight credit check
+    if (!(await assertCreditsAvailable())) return;
+
     setGeneratingWithImage(!!attachedFile);
     setPhase('generating');
 
@@ -276,6 +281,9 @@ export function PromptWorkspace() {
   // === REFINEMENT ===
   const handleSendMessage = async () => {
     if (!chatMessage.trim() || !sessionId || isRefining) return;
+
+    // Pre-flight credit check (chat_refine action, tier-aware)
+    if (!(await assertCreditsAvailable('chat_refine', sessionId))) return;
 
     const msg = chatMessage.trim();
     setChatMessage('');

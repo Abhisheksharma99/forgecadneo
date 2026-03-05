@@ -23,16 +23,26 @@ from app.core.security import (
 )
 from app.core.config import settings
 from app.models.user import User, RefreshToken
+from app.models.login_attempt import LoginAttempt
 from app.schemas.auth import (
     UserRegister,
     UserLogin,
     TokenResponse,
     TokenRefresh,
     UserResponse,
-    PasswordChange
+    UpdateProfileRequest,
+    PasswordChange,
+    PasswordReset,
+    PasswordResetConfirm,
+    PasswordResetCodeConfirm,
 )
-from app.services.email_service import create_verification_token, send_verification_email, decode_verification_token, generate_verification_code
+from app.services.email_service import (
+    create_verification_token, send_verification_email, decode_verification_token,
+    generate_verification_code, create_password_reset_token, decode_password_reset_token,
+    send_password_reset_email,
+)
 from app.services.activity_service import log_activity
+from app.middleware.rate_limit import limiter
 
 logger = logging.getLogger(__name__)
 
@@ -40,7 +50,8 @@ router = APIRouter(prefix="/api/auth", tags=["authentication"])
 
 
 @router.post("/register", response_model=UserResponse, status_code=status.HTTP_201_CREATED)
-async def register(user_data: UserRegister, background_tasks: BackgroundTasks, request: Request, db: Session = Depends(get_db)):
+@limiter.limit(settings.RATE_LIMIT_AUTH)
+async def register(request: Request, user_data: UserRegister, background_tasks: BackgroundTasks, db: Session = Depends(get_db)):
     """
     Register a new user and send verification email.
     """
@@ -66,6 +77,9 @@ async def register(user_data: UserRegister, background_tasks: BackgroundTasks, r
         username=user_data.username,
         password_hash=hash_password(user_data.password),
         full_name=user_data.full_name,
+        phone=user_data.phone,
+        company=user_data.company,
+        job_title=user_data.job_title,
         is_active=True,
         is_verified=False
     )
@@ -105,17 +119,43 @@ async def register(user_data: UserRegister, background_tasks: BackgroundTasks, r
 
 
 @router.post("/login", response_model=TokenResponse)
-async def login(credentials: UserLogin, request: Request, response: Response, db: Session = Depends(get_db)):
+@limiter.limit(settings.RATE_LIMIT_AUTH)
+async def login(request: Request, credentials: UserLogin, response: Response, db: Session = Depends(get_db)):
     """
     Login with email and password
 
     Returns access token and refresh token.
     Also sets HTTP-only cookies for secure token storage.
+    Includes account lockout after too many failed attempts.
     """
+    client_ip = request.client.host if request.client else None
+
     # Find user by email
     user = db.query(User).filter(User.email == credentials.email).first()
 
+    # Check account lockout
+    if user and user.locked_until and user.locked_until > datetime.now(timezone.utc):
+        remaining = int((user.locked_until - datetime.now(timezone.utc)).total_seconds() / 60) + 1
+        raise HTTPException(
+            status_code=status.HTTP_423_LOCKED,
+            detail=f"Account locked due to too many failed attempts. Try again in {remaining} minutes.",
+        )
+
     if not user or not verify_password(credentials.password, user.password_hash):
+        # Record failed attempt
+        db.add(LoginAttempt(email=credentials.email, ip_address=client_ip, success=False))
+
+        if user:
+            user.failed_login_attempts = (user.failed_login_attempts or 0) + 1
+            if user.failed_login_attempts >= settings.ACCOUNT_LOCKOUT_THRESHOLD:
+                user.locked_until = datetime.now(timezone.utc) + timedelta(minutes=settings.ACCOUNT_LOCKOUT_DURATION_MINUTES)
+                db.commit()
+                raise HTTPException(
+                    status_code=status.HTTP_423_LOCKED,
+                    detail=f"Account locked due to too many failed attempts. Try again in {settings.ACCOUNT_LOCKOUT_DURATION_MINUTES} minutes.",
+                )
+        db.commit()
+
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Incorrect email or password",
@@ -127,6 +167,13 @@ async def login(credentials: UserLogin, request: Request, response: Response, db
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Account is inactive"
         )
+
+    # Reset lockout on successful login
+    user.failed_login_attempts = 0
+    user.locked_until = None
+
+    # Record successful attempt
+    db.add(LoginAttempt(email=credentials.email, ip_address=client_ip, success=True))
 
     if not user.is_verified:
         # Auto-generate a fresh verification code + send email so user can verify immediately
@@ -176,7 +223,8 @@ async def login(credentials: UserLogin, request: Request, response: Response, db
         "access_token": access_token,
         "refresh_token": refresh_token,
         "token_type": "bearer",
-        "expires_in": settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60
+        "expires_in": settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60,
+        "must_change_password": getattr(user, 'must_change_password', False) or False,
     }
 
 
@@ -329,12 +377,126 @@ def logout(
     return {"message": "Successfully logged out"}
 
 
+@router.post("/logout-all")
+def logout_all(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Revoke ALL refresh tokens for the current user (logout from all devices)."""
+    db.query(RefreshToken).filter(
+        RefreshToken.user_id == current_user.id,
+        RefreshToken.revoked == False,
+    ).update({"revoked": True})
+    db.commit()
+    log_activity(db, current_user.id, "logout_all", "user", current_user.id)
+    return {"message": "Logged out from all devices"}
+
+
 @router.get("/me", response_model=UserResponse)
-def get_current_user_info(current_user: User = Depends(get_current_user)):
+def get_current_user_info(current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     """
-    Get current authenticated user information
+    Get current authenticated user information, enriched with org data.
     """
-    return current_user
+    from app.models.organization import OrganizationMember, Organization
+    from app.schemas.auth import OrgInfo
+
+    # Check if user belongs to an organization
+    membership = db.query(OrganizationMember).filter(
+        OrganizationMember.user_id == current_user.id
+    ).first()
+
+    org_info = None
+    if membership:
+        org = db.query(Organization).filter(Organization.id == membership.org_id).first()
+        if org:
+            org_info = OrgInfo(
+                id=org.id,
+                name=org.name,
+                slug=org.slug,
+                role_in_org=membership.role,
+            )
+
+    return UserResponse(
+        id=current_user.id,
+        email=current_user.email,
+        username=current_user.username,
+        full_name=current_user.full_name,
+        phone=getattr(current_user, 'phone', None),
+        company=getattr(current_user, 'company', None),
+        job_title=getattr(current_user, 'job_title', None),
+        is_active=current_user.is_active,
+        is_verified=current_user.is_verified,
+        is_admin=getattr(current_user, 'is_admin', False),
+        role=getattr(current_user, 'role', 'member'),
+        must_change_password=getattr(current_user, 'must_change_password', False) or False,
+        subscription_tier=current_user.subscription_tier,
+        created_at=current_user.created_at,
+        last_login=current_user.last_login,
+        org=org_info,
+    )
+
+
+@router.patch("/profile", response_model=UserResponse)
+def update_profile(
+    body: UpdateProfileRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Update current user's profile (self-service)."""
+    changes = body.model_dump(exclude_unset=True)
+    for k, v in changes.items():
+        setattr(current_user, k, v)
+    db.commit()
+    db.refresh(current_user)
+
+    # Re-build response with org info
+    from app.models.organization import OrganizationMember, Organization
+    from app.schemas.auth import OrgInfo
+
+    membership = db.query(OrganizationMember).filter(
+        OrganizationMember.user_id == current_user.id
+    ).first()
+    org_info = None
+    if membership:
+        org = db.query(Organization).filter(Organization.id == membership.org_id).first()
+        if org:
+            org_info = OrgInfo(id=org.id, name=org.name, slug=org.slug, role_in_org=membership.role)
+
+    log_activity(db, current_user.id, "update_profile", "user", current_user.id, changes)
+
+    return UserResponse(
+        id=current_user.id, email=current_user.email, username=current_user.username,
+        full_name=current_user.full_name, phone=getattr(current_user, 'phone', None),
+        company=getattr(current_user, 'company', None), job_title=getattr(current_user, 'job_title', None),
+        is_active=current_user.is_active, is_verified=current_user.is_verified,
+        is_admin=getattr(current_user, 'is_admin', False), role=getattr(current_user, 'role', 'member'),
+        must_change_password=getattr(current_user, 'must_change_password', False) or False,
+        subscription_tier=current_user.subscription_tier, created_at=current_user.created_at,
+        last_login=current_user.last_login, org=org_info,
+    )
+
+
+@router.delete("/account")
+def delete_account(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Soft-delete current user's account. Cannot delete super_admin accounts."""
+    if getattr(current_user, 'role', 'member') == 'super_admin':
+        raise HTTPException(status_code=400, detail="Super admin accounts cannot be self-deleted")
+
+    current_user.is_active = False
+    db.commit()
+
+    # Revoke all refresh tokens
+    db.query(RefreshToken).filter(
+        RefreshToken.user_id == current_user.id,
+        RefreshToken.revoked == False,
+    ).update({"revoked": True})
+    db.commit()
+
+    log_activity(db, current_user.id, "delete_account", "user", current_user.id)
+    return {"message": "Account deleted successfully"}
 
 
 @router.post("/change-password")
@@ -353,8 +515,10 @@ def change_password(
             detail="Incorrect current password"
         )
 
-    # Update password
+    # Update password and clear force-change flag
     current_user.password_hash = hash_password(password_data.new_password)
+    if getattr(current_user, 'must_change_password', False):
+        current_user.must_change_password = False
     db.commit()
 
     return {"message": "Password changed successfully"}
@@ -406,7 +570,8 @@ class VerifyCodeRequest(BaseModel):
 
 
 @router.post("/verify-code")
-def verify_code(body: VerifyCodeRequest, db: Session = Depends(get_db)):
+@limiter.limit(settings.RATE_LIMIT_AUTH)
+def verify_code(request: Request, body: VerifyCodeRequest, db: Session = Depends(get_db)):
     """Verify email using the 6-digit code (for cross-device verification)."""
     user = db.query(User).filter(User.email == body.email).first()
     if not user:
@@ -439,7 +604,8 @@ class ResendVerificationRequest(BaseModel):
 
 
 @router.post("/resend-verification")
-async def resend_verification(body: ResendVerificationRequest, request: Request, db: Session = Depends(get_db)):
+@limiter.limit(settings.RATE_LIMIT_AUTH)
+async def resend_verification(request: Request, body: ResendVerificationRequest, db: Session = Depends(get_db)):
     """Resend verification email. Always returns success to prevent email enumeration."""
     user = db.query(User).filter(User.email == body.email).first()
     if user and not user.is_verified:
@@ -456,3 +622,98 @@ async def resend_verification(body: ResendVerificationRequest, request: Request,
         await send_verification_email(user.email, user.username, token, code, frontend_url)
 
     return {"message": "If an account with that email exists and is unverified, a verification email has been sent."}
+
+
+# ─── Password Reset Flow ──────────────────────────────────────────────
+
+@router.post("/forgot-password")
+@limiter.limit("5/minute")
+async def forgot_password(request: Request, body: PasswordReset, background_tasks: BackgroundTasks, db: Session = Depends(get_db)):
+    """Request a password reset email. Always returns success to prevent email enumeration."""
+    user = db.query(User).filter(User.email == body.email).first()
+    if user and user.is_active:
+        # Generate 6-digit code and JWT token
+        code = generate_verification_code()
+        user.password_reset_token = hashlib.sha256(code.encode()).hexdigest()
+        user.password_reset_expires = datetime.now(timezone.utc) + timedelta(hours=1)
+        db.commit()
+
+        reset_token = create_password_reset_token(str(user.id))
+
+        origin = request.headers.get("origin") or request.headers.get("referer")
+        frontend_url = origin.rstrip("/") if origin else None
+
+        background_tasks.add_task(send_password_reset_email, user.email, user.username, reset_token, code, frontend_url)
+
+    return {"message": "If an account with that email exists, a password reset email has been sent."}
+
+
+@router.post("/reset-password")
+@limiter.limit("5/minute")
+def reset_password(request: Request, body: PasswordResetConfirm, db: Session = Depends(get_db)):
+    """Reset password using the JWT token from the reset email."""
+    try:
+        payload = decode_password_reset_token(body.token)
+    except Exception:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid or expired reset link.")
+
+    user_id = payload.get("sub")
+    user = db.query(User).filter(User.id == user_id).first()
+    if not user:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid reset link.")
+
+    # Update password
+    user.password_hash = hash_password(body.new_password)
+    user.must_change_password = False
+    user.password_reset_token = None
+    user.password_reset_expires = None
+    db.commit()
+
+    # Revoke all refresh tokens
+    db.query(RefreshToken).filter(
+        RefreshToken.user_id == user.id,
+        RefreshToken.revoked == False,
+    ).update({"revoked": True})
+    db.commit()
+
+    log_activity(db, user.id, "reset_password", "user", user.id, {"method": "token"})
+
+    return {"message": "Password reset successfully. You can now log in with your new password."}
+
+
+@router.post("/reset-password-code")
+@limiter.limit("5/minute")
+def reset_password_code(request: Request, body: PasswordResetCodeConfirm, db: Session = Depends(get_db)):
+    """Reset password using the 6-digit code from the reset email."""
+    user = db.query(User).filter(User.email == body.email).first()
+    if not user:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid email or code.")
+
+    if not user.password_reset_token:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="No password reset was requested.")
+
+    if user.password_reset_expires and user.password_reset_expires < datetime.now(timezone.utc):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Reset code has expired. Please request a new one.")
+
+    # Verify code (stored as SHA-256 hash)
+    code_hash = hashlib.sha256(body.code.strip().encode()).hexdigest()
+    if user.password_reset_token != code_hash:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid reset code.")
+
+    # Update password
+    user.password_hash = hash_password(body.new_password)
+    user.must_change_password = False
+    user.password_reset_token = None
+    user.password_reset_expires = None
+    db.commit()
+
+    # Revoke all refresh tokens
+    db.query(RefreshToken).filter(
+        RefreshToken.user_id == user.id,
+        RefreshToken.revoked == False,
+    ).update({"revoked": True})
+    db.commit()
+
+    log_activity(db, user.id, "reset_password", "user", user.id, {"method": "code"})
+
+    return {"message": "Password reset successfully. You can now log in with your new password."}

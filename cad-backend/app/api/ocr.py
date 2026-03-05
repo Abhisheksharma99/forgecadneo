@@ -1,8 +1,10 @@
 """
 FastAPI endpoints for OCR dimension extraction from engineering drawings.
 """
-from fastapi import APIRouter, UploadFile, File, HTTPException
+from fastapi import APIRouter, UploadFile, File, HTTPException, Depends
 from fastapi.responses import JSONResponse
+from app.core.security import get_verified_user
+from app.models.user import User
 from pydantic import BaseModel
 from typing import Dict, Any
 import tempfile
@@ -33,7 +35,8 @@ class OCRExtractionResponse(BaseModel):
 
 @router.post("/extract-from-upload", response_model=OCRExtractionResponse)
 async def extract_from_upload(
-    file: UploadFile = File(...)
+    file: UploadFile = File(...),
+    current_user: User = Depends(get_verified_user),
 ) -> OCRExtractionResponse:
     """
     Extract dimensions from uploaded drawing image.
@@ -93,7 +96,7 @@ async def extract_from_upload(
 
 
 @router.post("/extract-from-base64", response_model=OCRExtractionResponse)
-async def extract_from_base64(request: Base64ImageRequest) -> OCRExtractionResponse:
+async def extract_from_base64(request: Base64ImageRequest, current_user: User = Depends(get_verified_user)) -> OCRExtractionResponse:
     """
     Extract dimensions from base64-encoded image (from frontend canvas).
 
@@ -131,7 +134,8 @@ async def extract_from_base64(request: Base64ImageRequest) -> OCRExtractionRespo
 
 @router.post("/generate-part-definition")
 async def generate_part_definition_from_ocr(
-    file: UploadFile = File(...)
+    file: UploadFile = File(...),
+    current_user: User = Depends(get_verified_user),
 ) -> Dict[str, Any]:
     """
     EXPERIMENTAL: Generate PartDefinition from drawing OCR.

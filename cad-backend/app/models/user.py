@@ -1,7 +1,7 @@
 """
 User model
 """
-from sqlalchemy import Column, String, Boolean, DateTime, BigInteger
+from sqlalchemy import Column, String, Boolean, DateTime, BigInteger, Integer, ForeignKey
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.sql import func
 import uuid
@@ -22,12 +22,32 @@ class User(Base):
     is_verified = Column(Boolean, default=False)
     is_admin = Column(Boolean, default=False)
 
+    # RBAC role: 'super_admin', 'org_admin', 'member'
+    role = Column(String(20), default="member", nullable=False)
+
+    # Account lockout
+    failed_login_attempts = Column(Integer, default=0)
+    locked_until = Column(DateTime(timezone=True))
+
     verification_code = Column(String(10))
     verification_code_expires = Column(DateTime(timezone=True))
 
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
     last_login = Column(DateTime(timezone=True))
+
+    # Extended profile
+    phone = Column(String(20))
+    company = Column(String(255))
+    job_title = Column(String(255))
+
+    # Admin-created user flow
+    must_change_password = Column(Boolean, default=False)
+    created_by = Column(UUID(as_uuid=True), ForeignKey("forgecad_users.id", ondelete="SET NULL"))
+
+    # Password reset
+    password_reset_token = Column(String(255))
+    password_reset_expires = Column(DateTime(timezone=True))
 
     subscription_tier = Column(String(50), default='free')
     storage_used_bytes = Column(BigInteger, default=0)

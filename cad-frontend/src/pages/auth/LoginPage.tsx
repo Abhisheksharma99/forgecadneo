@@ -27,14 +27,30 @@ export default function LoginPage() {
     setError('');
     setUnverifiedEmail('');
     setResendMessage('');
+
+    // Client-side validation
+    const trimmedEmail = email.trim();
+    if (!trimmedEmail) {
+      setError('Please enter your email address.');
+      return;
+    }
+    if (!password) {
+      setError('Please enter your password.');
+      return;
+    }
+
     setIsLoading(true);
 
     try {
-      await login(email, password);
+      await login(trimmedEmail, password);
       navigate('/dashboard');
     } catch (err: any) {
+      if (err.code === 'MUST_CHANGE_PASSWORD') {
+        navigate('/force-change-password');
+        return;
+      }
       if (err.code === 'EMAIL_NOT_VERIFIED') {
-        setUnverifiedEmail(err.email || email);
+        setUnverifiedEmail(err.email || trimmedEmail);
       } else {
         setError(err.message || 'Login failed. Please check your credentials.');
       }
@@ -155,6 +171,12 @@ export default function LoginPage() {
                 required
                 disabled={isLoading}
               />
+            </div>
+
+            <div className="flex justify-end">
+              <Link to="/forgot-password" className="text-xs text-[var(--accent)] hover:text-[var(--accent-hover)] transition-colors">
+                Forgot password?
+              </Link>
             </div>
 
             {error && (

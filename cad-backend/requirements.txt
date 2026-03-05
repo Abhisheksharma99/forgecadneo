@@ -32,6 +32,12 @@ Pillow>=10.0.0
 httpx>=0.25.0                   # HTTP client for OpenRouter API calls
 openai>=1.0.0                   # Optional: direct OpenAI fallback
 
+# Rate Limiting
+slowapi>=0.1.9
+
+# Geofencing
+geoip2>=4.0.0
+
 # Utilities
 python-dotenv>=1.0.0
 aiofiles>=23.0.0

@@ -161,6 +161,7 @@ def get_token_from_request(
     2. Authorization header (for API clients)
 
     Returns None if no token found.
+    Note: X-API-Key is handled separately in get_current_user.
     """
     # First, try cookie (preferred for web clients)
     token = request.cookies.get(ACCESS_TOKEN_COOKIE)
@@ -171,6 +172,41 @@ def get_token_from_request(
     if credentials:
         return credentials.credentials
 
+    return None
+
+
+def _get_user_from_api_key(request: Request, db: Session) -> Optional[User]:
+    """
+    Validate X-API-Key header and return the associated User, or None.
+    """
+    api_key_raw = request.headers.get("X-API-Key")
+    if not api_key_raw:
+        return None
+
+    import hashlib
+    from datetime import datetime, timezone
+    from app.models.api_key import ApiKey
+
+    key_hash = hashlib.sha256(api_key_raw.encode()).hexdigest()
+    api_key = db.query(ApiKey).filter(
+        ApiKey.key_hash == key_hash,
+        ApiKey.is_active == True,
+    ).first()
+
+    if not api_key:
+        return None
+
+    # Check expiration
+    if api_key.expires_at and api_key.expires_at < datetime.now(timezone.utc):
+        return None
+
+    # Update last_used
+    api_key.last_used = datetime.now(timezone.utc)
+    db.commit()
+
+    user = db.query(User).filter(User.id == api_key.user_id).first()
+    if user and user.is_active:
+        return user
     return None
 
 
@@ -200,6 +236,10 @@ def get_current_user(
     token = get_token_from_request(request, credentials)
 
     if not token:
+        # Try API key as final fallback
+        api_key_user = _get_user_from_api_key(request, db)
+        if api_key_user:
+            return api_key_user
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Not authenticated",
@@ -298,10 +338,34 @@ def get_verified_user(current_user: User = Depends(get_current_user)) -> User:
 
 
 def get_current_admin_user(current_user: User = Depends(get_current_user)) -> User:
-    """Requires the user to be an admin"""
-    if not getattr(current_user, 'is_admin', False):
+    """Requires the user to be an admin (backward compat: checks both is_admin and role)"""
+    is_admin = getattr(current_user, 'is_admin', False)
+    role = getattr(current_user, 'role', 'member')
+    if not is_admin and role not in ('super_admin', 'org_admin'):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Admin access required",
+        )
+    return current_user
+
+
+def get_super_admin_user(current_user: User = Depends(get_current_user)) -> User:
+    """Requires the user to have super_admin role"""
+    role = getattr(current_user, 'role', 'member')
+    if role != 'super_admin':
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Super admin access required",
+        )
+    return current_user
+
+
+def get_org_admin_user(current_user: User = Depends(get_current_user)) -> User:
+    """Requires the user to be at least an org_admin"""
+    role = getattr(current_user, 'role', 'member')
+    if role not in ('org_admin', 'super_admin'):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Organization admin access required",
         )
     return current_user

@@ -1,14 +1,18 @@
 import { useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { motion } from 'framer-motion';
-import { Loader2, ArrowLeft } from 'lucide-react';
+import { Loader2, ArrowLeft, Check, X } from 'lucide-react';
 import { Logo } from '../../components/Logo';
 import { useAuth } from '../../contexts/AuthContext';
+import { PasswordStrengthIndicator, isPasswordValid } from '../../components/PasswordStrengthIndicator';
 
 export default function SignupPage() {
   const [email, setEmail] = useState('');
   const [username, setUsername] = useState('');
   const [fullName, setFullName] = useState('');
+  const [phone, setPhone] = useState('');
+  const [company, setCompany] = useState('');
+  const [jobTitle, setJobTitle] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [error, setError] = useState('');
@@ -21,21 +25,45 @@ export default function SignupPage() {
     e.preventDefault();
     setError('');
 
-    if (password !== confirmPassword) {
-      setError('Passwords do not match');
+    // Client-side validation
+    const trimmedEmail = email.trim();
+    const trimmedUsername = username.trim();
+    const trimmedFullName = fullName.trim();
+
+    if (!trimmedEmail) {
+      setError('Please enter your email address.');
       return;
     }
-
-    if (password.length < 8) {
-      setError('Password must be at least 8 characters');
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
+      setError('Please enter a valid email address.');
+      return;
+    }
+    if (!trimmedUsername) {
+      setError('Please enter a username.');
+      return;
+    }
+    if (trimmedUsername.length < 3) {
+      setError('Username must be at least 3 characters.');
+      return;
+    }
+    if (!/^[a-zA-Z0-9_-]+$/.test(trimmedUsername)) {
+      setError('Username can only contain letters, numbers, hyphens, and underscores.');
+      return;
+    }
+    if (!isPasswordValid(password)) {
+      setError('Password does not meet all strength requirements.');
+      return;
+    }
+    if (password !== confirmPassword) {
+      setError('Passwords do not match.');
       return;
     }
 
     setIsLoading(true);
 
     try {
-      await register(email, username, password, fullName || undefined);
-      navigate('/verification-pending', { state: { email } });
+      await register(trimmedEmail, trimmedUsername, password, trimmedFullName || undefined, phone.trim() || undefined, company.trim() || undefined, jobTitle.trim() || undefined);
+      navigate('/verification-pending', { state: { email: trimmedEmail } });
     } catch (err: any) {
       setError(err.message || 'Registration failed. Please try again.');
     } finally {
@@ -156,6 +184,58 @@ export default function SignupPage() {
               </div>
             </div>
 
+            {/* Optional fields */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div>
+                <label
+                  className="block text-xs font-semibold text-[var(--text-muted)] uppercase tracking-wider mb-2"
+                  style={{ fontFamily: 'var(--font-mono)' }}
+                >
+                  Phone
+                </label>
+                <input
+                  type="text"
+                  value={phone}
+                  onChange={(e) => setPhone(e.target.value)}
+                  placeholder="Phone number"
+                  className={inputClass}
+                  disabled={isLoading}
+                />
+              </div>
+              <div>
+                <label
+                  className="block text-xs font-semibold text-[var(--text-muted)] uppercase tracking-wider mb-2"
+                  style={{ fontFamily: 'var(--font-mono)' }}
+                >
+                  Company
+                </label>
+                <input
+                  type="text"
+                  value={company}
+                  onChange={(e) => setCompany(e.target.value)}
+                  placeholder="Company name"
+                  className={inputClass}
+                  disabled={isLoading}
+                />
+              </div>
+              <div>
+                <label
+                  className="block text-xs font-semibold text-[var(--text-muted)] uppercase tracking-wider mb-2"
+                  style={{ fontFamily: 'var(--font-mono)' }}
+                >
+                  Job Title
+                </label>
+                <input
+                  type="text"
+                  value={jobTitle}
+                  onChange={(e) => setJobTitle(e.target.value)}
+                  placeholder="Job title"
+                  className={inputClass}
+                  disabled={isLoading}
+                />
+              </div>
+            </div>
+
             <div>
               <label
                 className="block text-xs font-semibold text-[var(--text-muted)] uppercase tracking-wider mb-2"
@@ -173,9 +253,7 @@ export default function SignupPage() {
                 disabled={isLoading}
                 minLength={8}
               />
-              <p className="text-[10px] text-[var(--text-subtle)] mt-1.5" style={{ fontFamily: 'var(--font-mono)' }}>
-                min 8 characters
-              </p>
+              <PasswordStrengthIndicator password={password} />
             </div>
 
             <div>
@@ -195,6 +273,15 @@ export default function SignupPage() {
                 disabled={isLoading}
                 minLength={8}
               />
+              {confirmPassword && (
+                <div className="flex items-center gap-1.5 mt-1.5">
+                  {password === confirmPassword ? (
+                    <><Check className="w-3 h-3 text-[var(--success)]" /><span className="text-[10px] text-[var(--success)]" style={{ fontFamily: 'var(--font-mono)' }}>Passwords match</span></>
+                  ) : (
+                    <><X className="w-3 h-3 text-[var(--error)]" /><span className="text-[10px] text-[var(--error)]" style={{ fontFamily: 'var(--font-mono)' }}>Passwords do not match</span></>
+                  )}
+                </div>
+              )}
             </div>
 
             {error && (

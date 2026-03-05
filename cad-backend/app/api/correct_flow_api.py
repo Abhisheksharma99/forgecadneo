@@ -20,7 +20,7 @@ CRITICAL RULES (NON-NEGOTIABLE):
 5. Skeleton is NOT finished part (must be edited)
 
 """
-from fastapi import APIRouter, File, UploadFile, HTTPException, Body, Query
+from fastapi import APIRouter, File, UploadFile, HTTPException, Body, Query, Depends, Request
 from fastapi.responses import FileResponse, Response
 from typing import Dict, Any, List, Optional
 import os
@@ -30,6 +30,11 @@ from pathlib import Path
 import json
 import base64
 from datetime import datetime
+
+from app.core.security import get_current_user
+from app.dependencies.credits import require_credit, require_credit_chat_refine
+from app.models.user import User
+from app.middleware.rate_limit import limiter, get_tier_limit
 
 router = APIRouter(prefix="/api/correct-flow", tags=["correct_flow"])
 
@@ -55,7 +60,8 @@ def get_openai_client():
 
 @router.post("/step1/identify-views")
 async def step1_identify_views(
-    file: UploadFile = File(..., description="Engineering drawing (PDF/PNG/JPG)")
+    file: UploadFile = File(..., description="Engineering drawing (PDF/PNG/JPG)"),
+    current_user: User = Depends(get_current_user)
 ):
     """
     STEP 1: Identify views using LLM vision.
@@ -136,7 +142,8 @@ async def step1_identify_views(
 
 @router.post("/manual/create-session")
 async def manual_create_session(
-    file: UploadFile = File(..., description="Scanned drawing (PNG/JPG)")
+    file: UploadFile = File(..., description="Scanned drawing (PNG/JPG)"),
+    current_user: User = Depends(get_current_user),
 ):
     """
     Create a manual session without AI view detection.
@@ -223,7 +230,8 @@ async def step2_get_cropped_view(session_id: str, view_id: str):
 @router.post("/step2/confirm-views")
 async def step2_confirm_views(
     session_id: str = Query(...),
-    views: List[Dict[str, Any]] = Body(...)
+    views: List[Dict[str, Any]] = Body(...),
+    current_user: User = Depends(get_current_user),
 ):
     """
     STEP 2b: Confirm views (HUMAN IN THE LOOP - CRITICAL GATE).
@@ -306,7 +314,8 @@ async def step2_confirm_views(
 @router.post("/step3/update-dimensions")
 async def step3_update_dimensions(
     session_id: str = Query(...),
-    dimensions_by_view: Dict[str, Any] = Body(...)
+    dimensions_by_view: Dict[str, Any] = Body(...),
+    current_user: User = Depends(get_current_user),
 ):
     """
     STEP 3b: Update dimensions with user edits and additions.
@@ -350,7 +359,10 @@ async def step3_update_dimensions(
 
 
 @router.post("/step3/extract-dimensions")
-async def step3_extract_dimensions(session_id: str = Query(...)):
+async def step3_extract_dimensions(
+    session_id: str = Query(...),
+    current_user: User = Depends(get_current_user),
+):
     """
     STEP 3: Extract dimensions from CONFIRMED views.
 
@@ -433,7 +445,10 @@ async def step3_extract_dimensions(session_id: str = Query(...)):
 # ============================================================================
 
 @router.post("/step3.5/extract-sketches")
-async def step3_5_extract_sketches(session_id: str = Query(...)):
+async def step3_5_extract_sketches(
+    session_id: str = Query(...),
+    current_user: User = Depends(get_current_user),
+):
     """
     STEP 3.5: Extract 2D vector sketches from confirmed views.
 
@@ -564,7 +579,8 @@ async def step3_5_extract_sketches(session_id: str = Query(...)):
 @router.post("/step3.5/confirm-sketches")
 async def step3_5_confirm_sketches(
     session_id: str = Query(...),
-    confirmations: List[Dict[str, Any]] = Body(...)
+    confirmations: List[Dict[str, Any]] = Body(...),
+    current_user: User = Depends(get_current_user),
 ):
     """
     STEP 3.5b: User confirms sketch intent (CRITICAL).
@@ -631,7 +647,10 @@ async def step3_5_confirm_sketches(
 # ============================================================================
 
 @router.post("/step4/build-feature-tree")
-async def step4_build_feature_tree(session_id: str = Query(...)):
+async def step4_build_feature_tree(
+    session_id: str = Query(...),
+    current_user: User = Depends(get_current_user),
+):
     """
     STEP 4: Build feature tree from confirmed sketch intents.
 
@@ -694,7 +713,10 @@ async def step4_build_feature_tree(session_id: str = Query(...)):
 
 
 @router.post("/step4/interpret-dimensions")
-async def step4_interpret_dimensions(session_id: str = Query(...)):
+async def step4_interpret_dimensions(
+    session_id: str = Query(...),
+    current_user: User = Depends(get_current_user),
+):
     """
     STEP 4 (OLD - DEPRECATED): Interpret dimensions using DETERMINISTIC rules.
 
@@ -829,9 +851,12 @@ def _validate_feature_tree(feature_tree_data: Dict[str, Any]) -> Dict[str, Any]:
 # ============================================================================
 
 @router.post("/step5/generate-openscad")
+@limiter.limit(get_tier_limit)
 async def step5_generate_openscad(
+    request: Request,
     session_id: str = Query(...),
-    model: str = Query(default="gpt-4o", description="AI model to use (e.g., gpt-4o, gemini-2.5-pro)")
+    model: str = Query(default="gpt-4o", description="AI model to use (e.g., gpt-4o, gemini-2.5-pro)"),
+    current_user: User = Depends(require_credit),
 ):
     """
     STEP 5 (OPENSCAD): Generate 3D model using OpenSCAD code generation.
@@ -1207,12 +1232,15 @@ async def step5_validate_model(session_id: str = Query(...)):
 
 
 @router.post("/step5/chat")
+@limiter.limit(get_tier_limit)
 async def step5_chat_refine(
+    request: Request,
     session_id: str = Query(...),
     message: str = Body(..., embed=True),
     error_message: Optional[str] = Body(None, description="OpenSCAD compilation error"),
     image_data: Optional[str] = Body(None, description="Base64 encoded image to attach"),
-    reference_crops: Optional[List[str]] = Body(None, description="List of crop view IDs to include as reference")
+    reference_crops: Optional[List[str]] = Body(None, description="List of crop view IDs to include as reference"),
+    current_user: User = Depends(require_credit_chat_refine),
 ):
     """
     STEP 5 (CHAT): Refine OpenSCAD model via chat with image support.
@@ -1367,7 +1395,10 @@ async def step5_chat_refine(
 
 
 @router.post("/step5/undo")
-async def step5_undo(session_id: str = Query(...)):
+async def step5_undo(
+    session_id: str = Query(...),
+    current_user: User = Depends(get_current_user),
+):
     """Undo last OpenSCAD code change."""
     if session_id not in sessions:
         raise HTTPException(404, "Session not found")
@@ -1402,7 +1433,8 @@ async def step5_undo(session_id: str = Query(...)):
 @router.post("/step5/apply-parameters")
 async def step5_apply_parameters(
     session_id: str = Query(...),
-    parameters: Dict[str, Any] = Body(...)
+    parameters: Dict[str, Any] = Body(...),
+    current_user: User = Depends(get_current_user),
 ):
     """Apply parameter changes without AI - direct regex updates."""
     if session_id not in sessions:
@@ -1495,7 +1527,12 @@ async def step5_get_available_crops(session_id: str):
 # ============================================================================
 
 @router.post("/step5/generate-from-feature-tree")
-async def step5_generate_from_feature_tree(session_id: str = Query(...)):
+@limiter.limit(get_tier_limit)
+async def step5_generate_from_feature_tree(
+    request: Request,
+    session_id: str = Query(...),
+    current_user: User = Depends(require_credit),
+):
     """
     STEP 5 (LEGACY): Generate 3D geometry from feature tree using pythonOCC.
 
@@ -1653,7 +1690,12 @@ async def download_model_stl(model_id: str):
 # ============================================================================
 
 @router.post("/step5/generate-skeleton")
-async def step5_generate_skeleton(session_id: str = Query(...)):
+@limiter.limit(get_tier_limit)
+async def step5_generate_skeleton(
+    request: Request,
+    session_id: str = Query(...),
+    current_user: User = Depends(require_credit),
+):
     """
     STEP 5: Generate parametric SKELETON (NOT finished part).
 
@@ -1767,7 +1809,8 @@ async def step5_generate_skeleton(session_id: str = Query(...)):
 @router.post("/step6/edit")
 async def step6_parametric_edit(
     session_id: str = Query(...),
-    operations: List[Dict[str, Any]] = Body(...)
+    operations: List[Dict[str, Any]] = Body(...),
+    current_user: User = Depends(get_current_user),
 ):
     """
     STEP 6: Apply parametric editing operations.
@@ -1864,7 +1907,8 @@ async def step6_parametric_edit(
 @router.post("/step7/export")
 async def step7_export(
     session_id: str = Query(...),
-    formats: List[str] = Body(["step"], description="Export formats: step, iges, stl")
+    formats: List[str] = Body(["step"], description="Export formats: step, iges, stl"),
+    current_user: User = Depends(get_current_user),
 ):
     """
     STEP 7: Export final model.

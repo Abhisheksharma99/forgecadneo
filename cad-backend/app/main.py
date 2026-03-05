@@ -10,12 +10,16 @@ from contextlib import asynccontextmanager
 # Load environment variables from .env file (if it exists)
 load_dotenv()
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request as FastAPIRequest
 from fastapi.middleware.cors import CORSMiddleware
+from starlette.middleware.base import BaseHTTPMiddleware
+from starlette.responses import Response as StarletteResponse
 
 # Import configuration and database
 from app.core.config import settings
 from app.core.database import init_db, engine
+from app.middleware.rate_limit import limiter, rate_limit_exceeded_handler
+from slowapi.errors import RateLimitExceeded
 
 logger = logging.getLogger(__name__)
 
@@ -28,6 +32,9 @@ from app.api.visualization_api import router as visualization_router
 from app.api.hybrid_api import router as hybrid_router
 from app.api.credits import router as credits_router
 from app.api.admin import router as admin_router
+from app.api.organizations import router as orgs_router
+from app.api.api_keys import router as api_keys_router
+from app.middleware.geofence import GeofenceMiddleware
 
 
 @asynccontextmanager
@@ -60,19 +67,40 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-# CORS configuration from settings
+# Security headers middleware
+class SecurityHeadersMiddleware(BaseHTTPMiddleware):
+    async def dispatch(self, request: FastAPIRequest, call_next):
+        response: StarletteResponse = await call_next(request)
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["X-Frame-Options"] = "DENY"
+        response.headers["X-XSS-Protection"] = "1; mode=block"
+        response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+        if settings.COOKIE_SECURE:
+            response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
+        return response
+
+# Rate limiter
+app.state.limiter = limiter
+app.add_exception_handler(RateLimitExceeded, rate_limit_exceeded_handler)
+
+app.add_middleware(SecurityHeadersMiddleware)
+app.add_middleware(GeofenceMiddleware)
+
+# CORS configuration from settings — hardened
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.BACKEND_CORS_ORIGINS,
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type", "X-API-Key", "X-Request-ID"],
 )
 
 # Register API routes
 app.include_router(auth_router)  # Authentication endpoints
 app.include_router(credits_router)  # Credit system
 app.include_router(admin_router)  # Admin panel
+app.include_router(orgs_router)  # Organization management
+app.include_router(api_keys_router)  # API key management
 app.include_router(hybrid_router)  # NeoCad-style hybrid approach
 app.include_router(correct_flow_router)
 app.include_router(visualization_router)

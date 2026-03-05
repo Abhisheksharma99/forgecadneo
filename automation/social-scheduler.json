@@ -1,0 +1,281 @@
+{
+  "name": "Social Media Content Scheduler — ForgeCadNeo",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 9 * * 1-5"
+            }
+          ]
+        }
+      },
+      "id": "schedule-weekday-9am",
+      "name": "Weekdays 9 AM",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [0, 0],
+      "notes": "Runs Mon-Fri at 9 AM. Adjust timezone in n8n settings (currently Asia/Kolkata)."
+    },
+    {
+      "parameters": {
+        "url": "",
+        "sendBody": false,
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": false,
+              "responseFormat": "text"
+            }
+          }
+        },
+        "headerParameters": {
+          "parameters": []
+        }
+      },
+      "id": "read-queue-file",
+      "name": "Read Content Queue",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [220, 0],
+      "disabled": true,
+      "notes": "OPTION A: If content-queue.md is hosted (e.g. GitHub raw URL), set the URL here.\nOPTION B: Use the 'Read File' node below instead for local files."
+    },
+    {
+      "parameters": {
+        "filePath": "/home/node/.n8n/content-queue.md",
+        "options": {}
+      },
+      "id": "read-local-queue",
+      "name": "Read Local Content Queue",
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1,
+      "position": [220, 200],
+      "notes": "Reads content-queue.md from n8n data volume. Copy the file to your n8n_data folder."
+    },
+    {
+      "parameters": {
+        "functionCode": "// Parse content-queue.md and find the next unposted item\n// Expected format in content-queue.md:\n//\n// ## Post 1\n// - status: pending\n// - platform: twitter,linkedin\n// - scheduled: 2026-03-05\n// - twitter: Your tweet text here (max 280 chars)\n// - linkedin: Your LinkedIn post text here (max 1300 chars)\n// ---\n//\n// ## Post 2\n// - status: posted\n// ...\n\nconst raw = $input.first().json.data || $input.first().json.body || '';\nconst blocks = raw.split('---').map(b => b.trim()).filter(b => b.length > 0);\n\nconst posts = [];\nfor (const block of blocks) {\n  const lines = block.split('\\n').map(l => l.trim());\n  const post = {};\n  \n  for (const line of lines) {\n    if (line.startsWith('## ')) post.title = line.replace('## ', '');\n    if (line.startsWith('- status:')) post.status = line.replace('- status:', '').trim();\n    if (line.startsWith('- platform:')) post.platforms = line.replace('- platform:', '').trim().split(',').map(p => p.trim());\n    if (line.startsWith('- scheduled:')) post.scheduled = line.replace('- scheduled:', '').trim();\n    if (line.startsWith('- twitter:')) post.twitter_text = line.replace('- twitter:', '').trim();\n    if (line.startsWith('- linkedin:')) post.linkedin_text = line.replace('- linkedin:', '').trim();\n    if (line.startsWith('- hashtags:')) post.hashtags = line.replace('- hashtags:', '').trim();\n  }\n  \n  posts.push(post);\n}\n\n// Find next pending post scheduled for today or earlier\nconst today = new Date().toISOString().split('T')[0];\nconst nextPost = posts.find(p => \n  p.status === 'pending' && \n  (!p.scheduled || p.scheduled <= today)\n);\n\nif (!nextPost) {\n  return [{ json: { no_post: true, message: 'No pending posts for today.' } }];\n}\n\nreturn [{ json: { ...nextPost, no_post: false } }];"
+      },
+      "id": "parse-queue",
+      "name": "Parse Content Queue",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [440, 200]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": false,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "has-post-check",
+              "leftValue": "={{ $json.no_post }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "notTrue"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "has-post",
+      "name": "Has Post to Publish?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [660, 200]
+    },
+    {
+      "parameters": {
+        "url": "https://api.twitter.com/2/tweets",
+        "authentication": "oAuth2Api",
+        "requestMethod": "POST",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "text",
+              "value": "={{ $json.twitter_text }} {{ $json.hashtags || '' }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "post-twitter",
+      "name": "Post to Twitter/X",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [880, 100],
+      "notes": "Requires Twitter API v2 OAuth2 credentials.\nFree tier allows 1,500 tweets/month.\nSet up OAuth2 credentials in n8n with your Twitter Developer App.\n\nAlternative free approach: Use the n8n Twitter node directly.",
+      "continueOnFail": true
+    },
+    {
+      "parameters": {
+        "url": "https://api.linkedin.com/v2/ugcPosts",
+        "authentication": "oAuth2Api",
+        "requestMethod": "POST",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "author",
+              "value": "urn:li:person:YOUR_LINKEDIN_ID"
+            },
+            {
+              "name": "lifecycleState",
+              "value": "PUBLISHED"
+            },
+            {
+              "name": "specificContent",
+              "value": "={{ JSON.stringify({ 'com.linkedin.ugc.ShareContent': { shareCommentary: { text: $json.linkedin_text + '\\n\\n' + ($json.hashtags || '') }, shareMediaCategory: 'NONE' } }) }}"
+            },
+            {
+              "name": "visibility",
+              "value": "={{ JSON.stringify({ 'com.linkedin.ugc.MemberNetworkVisibility': 'PUBLIC' }) }}"
+            }
+          ]
+        },
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": false,
+              "responseFormat": "json"
+            }
+          }
+        },
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            },
+            {
+              "name": "X-Restli-Protocol-Version",
+              "value": "2.0.0"
+            }
+          ]
+        }
+      },
+      "id": "post-linkedin",
+      "name": "Post to LinkedIn",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [880, 300],
+      "notes": "Requires LinkedIn OAuth2 credentials.\nGet credentials from LinkedIn Developer portal.\nReplace YOUR_LINKEDIN_ID with your actual LinkedIn member URN.\n\nAlternative: Use Buffer free tier (3 channels, 10 scheduled posts).",
+      "continueOnFail": true
+    },
+    {
+      "parameters": {
+        "functionCode": "// Log the posting result and update the tracking file\nconst twitterResult = $('Post to Twitter/X').first()?.json || { error: 'not attempted' };\nconst linkedinResult = $('Post to LinkedIn').first()?.json || { error: 'not attempted' };\nconst originalPost = $('Parse Content Queue').first().json;\n\nconst logEntry = {\n  posted_at: new Date().toISOString(),\n  title: originalPost.title,\n  twitter_status: twitterResult.error ? 'failed' : 'success',\n  twitter_id: twitterResult.data?.id || null,\n  linkedin_status: linkedinResult.error ? 'failed' : 'success',\n  linkedin_id: linkedinResult.id || null,\n  platforms: originalPost.platforms\n};\n\nreturn [{ json: logEntry }];"
+      },
+      "id": "log-results",
+      "name": "Log Posting Results",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1100, 200]
+    },
+    {
+      "parameters": {
+        "functionCode": "// Build the tracking entry to append to posted-log.json\nconst result = $input.first().json;\n\nlet existing = [];\ntry {\n  // Try to read existing log\n  const fs = require('fs');\n  const data = fs.readFileSync('/home/node/.n8n/posted-log.json', 'utf8');\n  existing = JSON.parse(data);\n} catch (e) {\n  existing = [];\n}\n\nexisting.push(result);\n\nreturn [{ json: { data: JSON.stringify(existing, null, 2) } }];"
+      },
+      "id": "append-tracking",
+      "name": "Append to Tracking Log",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1320, 200]
+    },
+    {
+      "parameters": {
+        "fileName": "/home/node/.n8n/posted-log.json",
+        "dataPropertyName": "data",
+        "options": {}
+      },
+      "id": "save-tracking",
+      "name": "Save Tracking Log",
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1,
+      "position": [1540, 200]
+    },
+    {
+      "parameters": {
+        "functionCode": "return [{ json: { message: 'No content scheduled for today. Queue is empty or all posts have been published.' } }];"
+      },
+      "id": "no-content-log",
+      "name": "No Content Today",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [880, 450]
+    }
+  ],
+  "connections": {
+    "Weekdays 9 AM": {
+      "main": [
+        [{ "node": "Read Local Content Queue", "type": "main", "index": 0 }]
+      ]
+    },
+    "Read Local Content Queue": {
+      "main": [
+        [{ "node": "Parse Content Queue", "type": "main", "index": 0 }]
+      ]
+    },
+    "Parse Content Queue": {
+      "main": [
+        [{ "node": "Has Post to Publish?", "type": "main", "index": 0 }]
+      ]
+    },
+    "Has Post to Publish?": {
+      "main": [
+        [
+          { "node": "Post to Twitter/X", "type": "main", "index": 0 },
+          { "node": "Post to LinkedIn", "type": "main", "index": 0 }
+        ],
+        [{ "node": "No Content Today", "type": "main", "index": 0 }]
+      ]
+    },
+    "Post to Twitter/X": {
+      "main": [
+        [{ "node": "Log Posting Results", "type": "main", "index": 0 }]
+      ]
+    },
+    "Post to LinkedIn": {
+      "main": [
+        [{ "node": "Log Posting Results", "type": "main", "index": 0 }]
+      ]
+    },
+    "Log Posting Results": {
+      "main": [
+        [{ "node": "Append to Tracking Log", "type": "main", "index": 0 }]
+      ]
+    },
+    "Append to Tracking Log": {
+      "main": [
+        [{ "node": "Save Tracking Log", "type": "main", "index": 0 }]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "callerPolicy": "workflowsFromSameOwner"
+  },
+  "staticData": null,
+  "tags": [
+    { "name": "marketing" },
+    { "name": "social-media" },
+    { "name": "forgecadneo" }
+  ],
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false,
+    "instanceId": "forgecadneo-automation"
+  }
+}

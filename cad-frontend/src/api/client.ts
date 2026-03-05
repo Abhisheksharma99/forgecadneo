@@ -8,6 +8,29 @@
 
 export const API_BASE = import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:8000';
 
+/**
+ * Safely extract an error message string from a FastAPI error response.
+ * Handles: plain strings, validation error arrays, and structured error objects.
+ */
+export function extractErrorMessage(error: any, fallback: string): string {
+  const detail = error?.detail;
+  if (!detail) return fallback;
+
+  // FastAPI validation errors: detail is an array of { msg, loc, type }
+  if (Array.isArray(detail)) {
+    const messages = detail.map((err: any) => err.msg || String(err));
+    return messages.join(', ');
+  }
+
+  // Structured error object: { message, code, ... }
+  if (typeof detail === 'object') {
+    return detail.message || detail.msg || fallback;
+  }
+
+  // Plain string
+  return String(detail);
+}
+
 /** Track in-flight refresh so concurrent 401s don't trigger multiple refreshes */
 let refreshPromise: Promise<boolean> | null = null;
 

@@ -8,8 +8,10 @@ This provides all the endpoints needed for frontend to show:
 - Dimension annotations
 - Comparison views
 """
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Depends
 from fastapi.responses import FileResponse
+from app.core.security import get_current_user
+from app.models.user import User
 from pathlib import Path
 from typing import Dict, Any
 import os
@@ -34,7 +36,7 @@ def get_session_data(session_id: str) -> Dict[str, Any]:
 
 
 @router.get("/preprocessing/{session_id}")
-async def visualize_preprocessing(session_id: str):
+async def visualize_preprocessing(session_id: str, current_user: User = Depends(get_current_user)):
     """
     VISUALIZATION 1: Show OpenCV preprocessing steps
 
@@ -87,7 +89,7 @@ async def visualize_preprocessing(session_id: str):
 
 
 @router.get("/detected-views/{session_id}")
-async def visualize_detected_views(session_id: str):
+async def visualize_detected_views(session_id: str, current_user: User = Depends(get_current_user)):
     """
     VISUALIZATION 2: Show detected views with colored bounding boxes
 
@@ -139,7 +141,7 @@ async def visualize_detected_views(session_id: str):
 
 
 @router.get("/dimensions-overlay/{session_id}/{view_id}")
-async def visualize_dimensions_overlay(session_id: str, view_id: str):
+async def visualize_dimensions_overlay(session_id: str, view_id: str, current_user: User = Depends(get_current_user)):
     """
     VISUALIZATION 3: Show extracted dimensions overlaid on cropped view
 
@@ -190,7 +192,7 @@ async def visualize_dimensions_overlay(session_id: str, view_id: str):
 
 
 @router.get("/cropped-gallery/{session_id}")
-async def get_cropped_gallery(session_id: str):
+async def get_cropped_gallery(session_id: str, current_user: User = Depends(get_current_user)):
     """
     VISUALIZATION 4: Gallery of all cropped views
 
@@ -228,7 +230,7 @@ async def get_cropped_gallery(session_id: str):
 
 
 @router.get("/comparison/{session_id}")
-async def get_full_comparison(session_id: str):
+async def get_full_comparison(session_id: str, current_user: User = Depends(get_current_user)):
     """
     VISUALIZATION 5: Complete comparison view
 
@@ -278,7 +280,7 @@ async def get_full_comparison(session_id: str):
 
 
 @router.get("/image/{session_id}/{path:path}")
-async def get_visualization_image(session_id: str, path: str):
+async def get_visualization_image(session_id: str, path: str, current_user: User = Depends(get_current_user)):
     """
     Serve visualization images
 

@@ -22,6 +22,8 @@ import {
   Wand2,
   Shield,
   Edit3,
+  Building2,
+  Search,
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useRecentSessions, useAPIHealth, useDeleteSession, useUpdateSessionDescription } from '../hooks/useQueries';
@@ -160,6 +162,7 @@ export function Dashboard() {
   const [loadingSessionId, setLoadingSessionId] = useState<string | null>(null);
   const [editingSessionId, setEditingSessionId] = useState<string | null>(null);
   const [editTitle, setEditTitle] = useState('');
+  const [searchQuery, setSearchQuery] = useState('');
 
   const handleForceRefresh = async () => {
     queryClient.removeQueries({ queryKey: queryKeys.sessions.all });
@@ -233,7 +236,12 @@ export function Dashboard() {
     setEditingSessionId(null);
   };
 
-  const displayedSessions = showAllSessions ? sessions : sessions?.slice(0, 6);
+  const filteredSessions = searchQuery.trim()
+    ? sessions?.filter((s) =>
+        (s.description || '').toLowerCase().includes(searchQuery.toLowerCase()),
+      )
+    : sessions;
+  const displayedSessions = showAllSessions ? filteredSessions : filteredSessions?.slice(0, 6);
 
   return (
     <div className="min-h-screen bg-[var(--bg-root)] relative grain-overlay">
@@ -279,6 +287,18 @@ export function Dashboard() {
               {/* Credits badge */}
               <CreditBadge />
 
+              {/* Org badge */}
+              {user?.org && (
+                <div
+                  className="hidden sm:flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border bg-purple-500/5 border-purple-500/15 text-[11px] font-semibold text-purple-400"
+                  style={{ fontFamily: 'var(--font-mono)' }}
+                  title={`Organization: ${user.org.name} (${user.org.role_in_org})`}
+                >
+                  <Building2 className="w-3 h-3" />
+                  {user.org.name}
+                </div>
+              )}
+
               <div className="h-5 w-px bg-[var(--border-subtle)] mx-1" />
 
               {/* User */}
@@ -293,7 +313,7 @@ export function Dashboard() {
                 </span>
               </div>
 
-              {user?.is_admin && (
+              {(user?.is_admin || user?.role === 'super_admin' || user?.role === 'org_admin') && (
                 <button
                   onClick={() => navigate('/admin')}
                   className="p-2 text-[var(--text-subtle)] hover:text-[var(--accent)] hover:bg-[var(--accent)]/10 rounded-lg transition-colors"
@@ -407,7 +427,7 @@ export function Dashboard() {
           animate={{ opacity: 1, y: 0 }}
           transition={{ delay: 0.15, duration: 0.5 }}
         >
-          <div className="flex items-center justify-between mb-5">
+          <div className="flex items-center justify-between mb-5 gap-3">
             <div className="flex items-center gap-2.5">
               <History className="w-4 h-4 text-[var(--text-subtle)]" />
               <h3
@@ -417,14 +437,27 @@ export function Dashboard() {
                 Recent Sessions
               </h3>
             </div>
-            <button
-              onClick={handleForceRefresh}
-              className="flex items-center gap-1.5 px-3 py-1.5 text-[11px] font-medium text-[var(--text-muted)] hover:text-[var(--text-secondary)] bg-[var(--bg-elevated)] hover:bg-[var(--bg-card)] border border-[var(--border-subtle)] hover:border-[var(--border-default)] rounded-lg transition-all"
-              style={{ fontFamily: 'var(--font-mono)' }}
-            >
-              <RefreshCw className="w-3 h-3" />
-              refresh
-            </button>
+            <div className="flex items-center gap-2 flex-1 max-w-xs ml-auto">
+              <div className="relative flex-1">
+                <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-[var(--text-subtle)]" />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Search projects..."
+                  className="w-full pl-8 pr-3 py-1.5 bg-[var(--bg-elevated)] border border-[var(--border-subtle)] rounded-lg text-xs text-[var(--text-primary)] placeholder-[var(--text-subtle)] focus:outline-none focus:border-[var(--border-focus)] transition-all"
+                  style={{ fontFamily: 'var(--font-mono)' }}
+                />
+              </div>
+              <button
+                onClick={handleForceRefresh}
+                className="flex items-center gap-1.5 px-3 py-1.5 text-[11px] font-medium text-[var(--text-muted)] hover:text-[var(--text-secondary)] bg-[var(--bg-elevated)] hover:bg-[var(--bg-card)] border border-[var(--border-subtle)] hover:border-[var(--border-default)] rounded-lg transition-all shrink-0"
+                style={{ fontFamily: 'var(--font-mono)' }}
+              >
+                <RefreshCw className="w-3 h-3" />
+                refresh
+              </button>
+            </div>
           </div>
 
           {sessionsLoading ? (
@@ -502,15 +535,20 @@ export function Dashboard() {
                 ))}
               </div>
 
-              {sessions.length > 6 && (
+              {(filteredSessions?.length || 0) > 6 && (
                 <div className="mt-5 text-center">
                   <button
                     onClick={() => setShowAllSessions(!showAllSessions)}
                     className="text-xs font-medium text-[var(--text-muted)] hover:text-[var(--text-secondary)] transition-colors"
                     style={{ fontFamily: 'var(--font-mono)' }}
                   >
-                    {showAllSessions ? '- show less' : `+ show all (${sessions.length})`}
+                    {showAllSessions ? '- show less' : `+ show all (${filteredSessions?.length})`}
                   </button>
+                </div>
+              )}
+              {searchQuery && filteredSessions?.length === 0 && (
+                <div className="text-center py-8">
+                  <p className="text-sm text-[var(--text-muted)]">No projects match "{searchQuery}"</p>
                 </div>
               )}
             </>

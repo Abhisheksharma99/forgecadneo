@@ -134,9 +134,11 @@ class OpenSCADWrapper {
     });
 
     parameters.push('--export-format=binstl');
-    parameters.push(`--enable=manifold`);
-    parameters.push(`--enable=fast-csg`);
-    parameters.push(`--enable=lazy-union`);
+    if (!data.safeMode) {
+      parameters.push(`--enable=manifold`);
+      parameters.push(`--enable=fast-csg`);
+      parameters.push(`--enable=lazy-union`);
+    }
 
     return await this.executeOpenscad(data.code, data.fileType, parameters);
   }
@@ -168,19 +170,31 @@ class OpenSCADWrapper {
       })
       .filter((x) => !!x);
 
-    const exportParams = [
-      '--export-format=binstl',
-      '--enable=manifold',
-      '--enable=fast-csg',
-      '--enable=lazy-union',
-      '--enable=roof',
-    ];
+    const exportParams = data.safeMode
+      ? ['--export-format=binstl']
+      : [
+          '--export-format=binstl',
+          '--enable=manifold',
+          '--enable=fast-csg',
+          '--enable=lazy-union',
+          '--enable=roof',
+        ];
 
-    const render = await this.executeOpenscad(
-      data.code,
-      data.fileType,
-      parameters.concat(exportParams),
-    );
+    let render: OpenSCADWorkerResponseData;
+
+    try {
+      render = await this.executeOpenscad(
+        data.code,
+        data.fileType,
+        parameters.concat(exportParams),
+      );
+    } catch (error) {
+      // "function signature mismatch" is a WASM error triggered by experimental
+      // features (manifold, roof) on certain OpenSCAD code.
+      // In safe mode we already stripped them — just rethrow.
+      // Otherwise rethrow so the hook can terminate the worker and retry with safeMode.
+      throw error;
+    }
 
     // Check `render.log.stdErr` for "Current top level object is not a 3d object."
     // and if it is, rerun it with exporting the preview as a SVG.
@@ -188,16 +202,19 @@ class OpenSCADWrapper {
       render.log.stdErr.includes('Current top level object is not a 3D object.')
     ) {
       // Create the SVG, which will internally be saved as out.svg
+      const svgParams = data.safeMode
+        ? ['--export-format=svg']
+        : [
+            '--export-format=svg',
+            '--enable=manifold',
+            '--enable=fast-csg',
+            '--enable=lazy-union',
+            '--enable=roof',
+          ];
       const svgExport = await this.executeOpenscad(
         data.code,
         'svg',
-        parameters.concat([
-          '--export-format=svg',
-          '--enable=manifold',
-          '--enable=fast-csg',
-          '--enable=lazy-union',
-          '--enable=roof',
-        ]),
+        parameters.concat(svgParams),
       );
 
       if (svgExport.exitCode === 0) {

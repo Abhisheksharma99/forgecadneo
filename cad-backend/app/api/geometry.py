@@ -2,8 +2,10 @@
 FastAPI endpoints for geometry generation and export.
 Orchestrates validation, geometry building, and file export.
 """
-from fastapi import APIRouter, HTTPException, BackgroundTasks
+from fastapi import APIRouter, HTTPException, BackgroundTasks, Depends
 from fastapi.responses import FileResponse
+from app.core.security import get_current_user
+from app.models.user import User
 from pathlib import Path
 import tempfile
 import uuid
@@ -32,7 +34,7 @@ OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
 
 @router.post("/validate", response_model=ValidationResult)
-async def validate_part(part_def: PartDefinition) -> ValidationResult:
+async def validate_part(part_def: PartDefinition, current_user: User = Depends(get_current_user)) -> ValidationResult:
     """
     Validate part definition without generating geometry.
     Fast pre-check before expensive CAD operations.
@@ -51,7 +53,7 @@ async def validate_part(part_def: PartDefinition) -> ValidationResult:
 
 
 @router.post("/generate", response_model=GeometryGenerationResponse)
-async def generate_geometry(request: GeometryGenerationRequest) -> GeometryGenerationResponse:
+async def generate_geometry(request: GeometryGenerationRequest, current_user: User = Depends(get_current_user)) -> GeometryGenerationResponse:
     """
     Generate B-Rep geometry and export to STEP/IGES/STL.
 
@@ -169,7 +171,7 @@ async def health_check():
 
 
 @router.get("/files/{part_folder}/{filename}")
-async def download_file(part_folder: str, filename: str):
+async def download_file(part_folder: str, filename: str, current_user: User = Depends(get_current_user)):
     """
     Serve generated files (STL, STEP, IGES) for download/preview.
 
@@ -209,7 +211,7 @@ async def download_file(part_folder: str, filename: str):
         filename=filename
     )
 @router.post("/generate-sample")
-async def generate_sample_model():
+async def generate_sample_model(current_user: User = Depends(get_current_user)):
     """
     Generate the Con Rod Cap sample model (User Request).
     """

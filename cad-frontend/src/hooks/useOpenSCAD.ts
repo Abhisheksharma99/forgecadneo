@@ -18,15 +18,41 @@ export function useOpenSCAD() {
   const writtenFilesRef = useRef<Set<string>>(new Set());
   // Track pending requests waiting for worker responses
   const pendingRequestsRef = useRef<Map<string, PendingRequest>>(new Map());
+  // Track whether we're currently doing a safeMode retry (to avoid infinite loops)
+  const retryingRef = useRef(false);
+  // Track the last code compiled so we can retry on WASM crash
+  const lastCodeRef = useRef<string>('');
+
+  const createWorker = useCallback(() => {
+    return new Worker(
+      new URL('../worker/worker.ts', import.meta.url),
+      { type: 'module' },
+    );
+  }, []);
 
   const getWorker = useCallback(() => {
     if (!workerRef.current) {
-      workerRef.current = new Worker(
-        new URL('../worker/worker.ts', import.meta.url),
-        { type: 'module' },
-      );
+      workerRef.current = createWorker();
     }
     return workerRef.current;
+  }, [createWorker]);
+
+  /**
+   * Terminate the current worker and create a fresh one.
+   * This is necessary after WASM crashes (function signature mismatch)
+   * because the WASM module state is corrupted and cannot be recovered
+   * by simply creating a new Emscripten instance within the same worker.
+   */
+  const resetWorker = useCallback(() => {
+    if (workerRef.current) {
+      workerRef.current.terminate();
+      workerRef.current = null;
+    }
+    writtenFilesRef.current.clear();
+    pendingRequestsRef.current.forEach((pending) => {
+      pending.reject(new Error('Worker reset'));
+    });
+    pendingRequestsRef.current.clear();
   }, []);
 
   const eventHandler = useCallback((event: MessageEvent) => {
@@ -53,11 +79,49 @@ export function useOpenSCAD() {
       type === WorkerMessageType.EXPORT
     ) {
       if (err) {
+        const errMsg = err.message || '';
+
+        // Detect WASM crash — the module state is corrupted after this error.
+        // Terminate the worker, create a fresh one, and retry in safe mode
+        // (without experimental features like manifold/fast-csg/roof).
+        if (
+          !retryingRef.current &&
+          lastCodeRef.current &&
+          (errMsg.includes('function signature mismatch') || errMsg.includes('RuntimeError'))
+        ) {
+          console.warn('[useOpenSCAD] WASM crash detected, terminating worker and retrying in safe mode...');
+          retryingRef.current = true;
+
+          // Terminate corrupted worker and create fresh one
+          resetWorker();
+          const freshWorker = createWorker();
+          workerRef.current = freshWorker;
+          freshWorker.addEventListener('message', eventHandler);
+
+          // Retry with safeMode flag
+          const retryMessage: WorkerMessage = {
+            type: WorkerMessageType.PREVIEW,
+            data: {
+              code: lastCodeRef.current,
+              params: [],
+              fileType: 'stl',
+              safeMode: true,
+            },
+          };
+
+          console.log('[useOpenSCAD] Sending safe-mode retry to fresh worker');
+          freshWorker.postMessage(retryMessage);
+          return; // Don't set error/output yet — wait for retry result
+        }
+
+        // If we're here, either the retry also failed or it's a non-WASM error
+        retryingRef.current = false;
         console.error('[useOpenSCAD] Worker error:', err);
         setError(err);
         setIsError(true);
         setOutput(undefined);
       } else if (event.data.data?.output) {
+        retryingRef.current = false;
         console.log('[useOpenSCAD] Worker output received, size:', event.data.data.output.byteLength, 'bytes');
         const blob = new Blob([event.data.data.output], {
           type:
@@ -66,11 +130,12 @@ export function useOpenSCAD() {
         console.log('[useOpenSCAD] Created blob, size:', blob.size);
         setOutput(blob);
       } else {
+        retryingRef.current = false;
         console.warn('[useOpenSCAD] Worker response has no output!');
       }
       setIsCompiling(false);
     }
-  }, []);
+  }, [resetWorker, createWorker]);
 
   useEffect(() => {
     const worker = getWorker();
@@ -163,6 +228,8 @@ export function useOpenSCAD() {
       setIsCompiling(true);
       setError(undefined);
       setIsError(false);
+      retryingRef.current = false;
+      lastCodeRef.current = code;
       // DON'T clear output - keeps previous model visible during compilation
       // setOutput(undefined);
 

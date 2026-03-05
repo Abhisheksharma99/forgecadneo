@@ -14,6 +14,7 @@ class Project(Base):
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     user_id = Column(UUID(as_uuid=True), ForeignKey('forgecad_users.id', ondelete='CASCADE'), nullable=False, index=True)
+    org_id = Column(UUID(as_uuid=True), ForeignKey('forgecad_organizations.id', ondelete='SET NULL'), index=True)
 
     name = Column(String(255), nullable=False)
     description = Column(Text)

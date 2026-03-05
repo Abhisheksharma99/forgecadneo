@@ -30,4 +30,5 @@ class CreditTransaction(Base):
     description = Column(String(500))
     session_id = Column(String(100))  # CAD session that used the credit
     admin_user_id = Column(UUID(as_uuid=True), ForeignKey('forgecad_users.id', ondelete='SET NULL'))
+    org_id = Column(UUID(as_uuid=True), ForeignKey('forgecad_organizations.id', ondelete='SET NULL'), index=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now(), index=True)

@@ -13,8 +13,9 @@
  */
 
 import { useState, useRef, useEffect, useCallback } from 'react';
-import { Send, Loader2, Undo2, MessageSquare, User, Bot, Image, X, ChevronDown, ChevronUp } from 'lucide-react';
+import { Send, Loader2, Undo2, MessageSquare, User, Bot, Image, X, ChevronDown, ChevronUp, Sparkles } from 'lucide-react';
 import type { ChatMessage } from '@/api/hybridAPI';
+import { useRefinementInfo } from '@/hooks/useQueries';
 
 export interface CropReference {
   id: string;
@@ -35,6 +36,7 @@ interface ChatRefinementProps {
   disabled?: boolean;
   availableCrops?: CropReference[];  // Available crops from previous steps
   errorMessage?: string;  // OpenSCAD compilation error to pass
+  sessionId?: string;  // For refinement info tracking
 }
 
 export default function ChatRefinement({
@@ -46,7 +48,9 @@ export default function ChatRefinement({
   disabled = false,
   availableCrops = [],
   errorMessage,
+  sessionId,
 }: ChatRefinementProps) {
+  const { data: refinementInfo } = useRefinementInfo(sessionId ?? null);
   const [message, setMessage] = useState('');
   const [attachedImage, setAttachedImage] = useState<string | null>(null);
   const [attachedImagePreview, setAttachedImagePreview] = useState<string | null>(null);
@@ -150,6 +154,23 @@ export default function ChatRefinement({
         <div className="flex items-center gap-2">
           <MessageSquare className="w-4 h-4 text-[var(--success)]" />
           <span className="text-sm font-medium text-[var(--text-secondary)]">Refine with AI</span>
+          {refinementInfo && (
+            refinementInfo.free_limit === -1 ? (
+              <span className="flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-semibold rounded bg-[var(--success)]/15 text-[var(--success)]">
+                <Sparkles className="w-2.5 h-2.5" />Free
+              </span>
+            ) : refinementInfo.free_limit > 0 && (
+              refinementInfo.remaining > 0 ? (
+                <span className="px-1.5 py-0.5 text-[10px] font-semibold rounded bg-[var(--accent)]/15 text-[var(--accent)]" style={{ fontFamily: 'var(--font-mono)' }}>
+                  {refinementInfo.remaining} free left
+                </span>
+              ) : (
+                <span className="px-1.5 py-0.5 text-[10px] font-semibold rounded bg-[var(--warning)]/15 text-[var(--warning)]" style={{ fontFamily: 'var(--font-mono)' }}>
+                  1 credit/msg
+                </span>
+              )
+            )
+          )}
         </div>
         {canUndo && (
           <button

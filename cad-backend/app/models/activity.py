@@ -14,6 +14,7 @@ class ActivityLog(Base):
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     user_id = Column(UUID(as_uuid=True), ForeignKey('forgecad_users.id', ondelete='SET NULL'), index=True)
+    org_id = Column(UUID(as_uuid=True), ForeignKey('forgecad_organizations.id', ondelete='SET NULL'), index=True)
 
     action = Column(String(100), nullable=False, index=True)
     resource_type = Column(String(50))

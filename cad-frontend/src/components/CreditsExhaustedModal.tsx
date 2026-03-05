@@ -1,8 +1,10 @@
 /**
  * Modal shown when a user runs out of credits (402 response)
+ * Tier-aware: Free-tier users see an upgrade suggestion.
  */
 import { motion, AnimatePresence } from 'framer-motion';
-import { AlertTriangle, X, Mail } from 'lucide-react';
+import { AlertTriangle, X, Mail, Sparkles } from 'lucide-react';
+import { useCreditBalance } from '../hooks/useQueries';
 
 interface Props {
   open: boolean;
@@ -10,6 +12,9 @@ interface Props {
 }
 
 export function CreditsExhaustedModal({ open, onClose }: Props) {
+  const { data: balance } = useCreditBalance();
+  const isFree = !balance || balance.subscription_tier === 'free';
+
   return (
     <AnimatePresence>
       {open && (
@@ -45,9 +50,31 @@ export function CreditsExhaustedModal({ open, onClose }: Props) {
               >
                 Credits Exhausted
               </h2>
-              <p className="text-sm text-[var(--text-muted)] leading-relaxed mb-6">
-                You've used all your AI generation credits. Contact your administrator to get more credits and continue creating 3D models.
-              </p>
+
+              {isFree ? (
+                <>
+                  <p className="text-sm text-[var(--text-muted)] leading-relaxed mb-4">
+                    You've used all your free credits. Upgrade to <strong className="text-[var(--accent)]">Pro</strong> for 50 credits and 5 free chat refinements per session.
+                  </p>
+                  <div className="rounded-xl border border-[var(--accent)]/20 bg-[var(--accent)]/5 p-4 mb-5">
+                    <div className="flex items-center justify-center gap-2 mb-2">
+                      <Sparkles className="w-4 h-4 text-[var(--accent)]" />
+                      <span className="text-sm font-semibold text-[var(--accent)]" style={{ fontFamily: 'var(--font-heading)' }}>
+                        Pro Plan Benefits
+                      </span>
+                    </div>
+                    <ul className="text-xs text-[var(--text-secondary)] space-y-1">
+                      <li>50 AI generation credits</li>
+                      <li>5 free chat refinements per session</li>
+                      <li>Higher rate limits (30 req/min)</li>
+                    </ul>
+                  </div>
+                </>
+              ) : (
+                <p className="text-sm text-[var(--text-muted)] leading-relaxed mb-6">
+                  You've used all your AI generation credits. Contact your administrator to get more credits and continue creating 3D models.
+                </p>
+              )}
 
               <a
                 href="mailto:forgecad@neocodehub.com?subject=Request%20More%20Credits&body=Hi%2C%20I%20need%20more%20ForgeCad%20Neo%20credits.%20My%20username%20is%20..."
@@ -55,7 +82,7 @@ export function CreditsExhaustedModal({ open, onClose }: Props) {
                 style={{ fontFamily: 'var(--font-heading)' }}
               >
                 <Mail className="w-4 h-4" />
-                Contact Admin
+                {isFree ? 'Request Upgrade' : 'Contact Admin'}
               </a>
 
               <button

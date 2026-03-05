@@ -60,6 +60,7 @@ import { ModelAnalysis } from '../ModelAnalysis';
 import { VersionTimeline } from '../VersionTimeline';
 import { useIsMobile } from '../../hooks/useIsMobile';
 import EditorWalkthrough, { useWalkthrough, WalkthroughTrigger } from './EditorWalkthrough';
+import { useCreditGuard } from '../../hooks/useCreditGuard';
 
 // Lazy-load DrawingUploader to defer opencv-ts (~8MB) until upload step
 const ModernDrawingUploader = lazy(() =>
@@ -90,6 +91,7 @@ export const ModernWorkflow: React.FC = () => {
   const [currentGeometry, setCurrentGeometry] = useState<THREE.BufferGeometry | null>(null);
   const isMobile = useIsMobile();
   const walkthrough = useWalkthrough();
+  const { assertCreditsAvailable } = useCreditGuard();
 
   // Version timeline snapshots from store
   const snapshots = useWorkflowStore((s) => s.snapshots);
@@ -340,6 +342,9 @@ export const ModernWorkflow: React.FC = () => {
       return;
     }
 
+    // Pre-flight credit check
+    if (!(await assertCreditsAvailable())) return;
+
     // Clear chat history when starting a new generation
     setChatHistory([]);
     setLocalParameters([]);
@@ -483,6 +488,9 @@ export const ModernWorkflow: React.FC = () => {
       toast.error('No active session. Please generate a model first.');
       return;
     }
+
+    // Pre-flight credit check (chat_refine action, tier-aware)
+    if (!(await assertCreditsAvailable('chat_refine', currentSessionId))) return;
 
     setIsChatLoading(true);
     try {
@@ -760,7 +768,7 @@ export const ModernWorkflow: React.FC = () => {
       store.setCurrentStep('step2_confirm_views');
       toast.success('Starting 7-step workflow. Now crop and label views.');
     } catch (err: any) {
-      store.setError(err.response?.data?.detail || err.message);
+      store.setError(err.message || 'An unexpected error occurred');
       toast.error('Failed to create session');
     }
   };
@@ -873,7 +881,7 @@ export const ModernWorkflow: React.FC = () => {
       store.setCurrentStep('step3_review_dimensions');
       toast.success(`Extracted ${result.total_dimensions} dimensions!`);
     } catch (err: any) {
-      store.setError(err.response?.data?.detail || err.message);
+      store.setError(err.message || 'An unexpected error occurred');
       toast.error('Failed to extract dimensions');
     }
   };
@@ -889,13 +897,16 @@ export const ModernWorkflow: React.FC = () => {
       store.setCurrentStep('step5_generating');
       toast.success(`Part identified as: ${result.part_type}`);
     } catch (err: any) {
-      store.setError(err.response?.data?.detail || err.message);
+      store.setError(err.message || 'An unexpected error occurred');
       toast.error('Failed to interpret dimensions');
     }
   };
 
   // ===== QUICK GENERATE (Legacy Path) =====
   const handleQuickGenerate = async () => {
+    // Pre-flight credit check
+    if (!(await assertCreditsAvailable())) return;
+
     store.setWorkflowMode('quick');
     await handleStep4Interpret();
 
@@ -912,7 +923,7 @@ export const ModernWorkflow: React.FC = () => {
       store.setCurrentStep('step6_editing');
       toast.success('3D skeleton generated!');
     } catch (err: any) {
-      store.setError(err.response?.data?.detail || err.message);
+      store.setError(err.message || 'An unexpected error occurred');
       store.setCurrentStep('error');
       toast.error('Failed to generate 3D model');
     }
@@ -965,7 +976,7 @@ export const ModernWorkflow: React.FC = () => {
       toast.success(`Extracted ${totalSketches} sketches from ${Object.keys(result.sketches_by_view || {}).length} views!`);
     } catch (err: any) {
       toast.dismiss('sketch-extract');
-      store.setError(err.response?.data?.detail || err.message);
+      store.setError(err.message || 'An unexpected error occurred');
       toast.error('Failed to extract sketches');
       // Fallback to quick generate
       toast('Falling back to quick generate...', { icon: 'ℹ️' });
@@ -1017,7 +1028,7 @@ export const ModernWorkflow: React.FC = () => {
       // Proceed to build feature tree
       await handleBuildFeatureTree();
     } catch (err: any) {
-      store.setError(err.response?.data?.detail || err.message);
+      store.setError(err.message || 'An unexpected error occurred');
       toast.error('Failed to confirm sketches');
     }
   };
@@ -1041,7 +1052,7 @@ export const ModernWorkflow: React.FC = () => {
       await handleGenerateFromFeatureTree();
     } catch (err: any) {
       toast.dismiss('feature-tree');
-      store.setError(err.response?.data?.detail || err.message);
+      store.setError(err.message || 'An unexpected error occurred');
       toast.error('Failed to build feature tree');
       // Fallback to quick generate
       toast('Falling back to quick generate...', { icon: 'ℹ️' });
@@ -1052,6 +1063,9 @@ export const ModernWorkflow: React.FC = () => {
   // Use OpenSCAD for detailed workflow (recommended approach)
   const handleGenerateWithOpenSCAD = async () => {
     if (!store.sessionId) return;
+
+    // Pre-flight credit check
+    if (!(await assertCreditsAvailable())) return;
 
     try {
       store.setCurrentStep('step5_generating');
@@ -1145,7 +1159,7 @@ export const ModernWorkflow: React.FC = () => {
         store.setCurrentStep('step6_editing');
         toast.success('3D model generated (fallback method)');
       } catch (fallbackErr: any) {
-        store.setError(fallbackErr.response?.data?.detail || fallbackErr.message);
+        store.setError(fallbackErr.message || 'An unexpected error occurred');
         store.setCurrentStep('error');
         toast.error('Failed to generate 3D model');
       }
@@ -1309,7 +1323,7 @@ export const ModernWorkflow: React.FC = () => {
       store.setCurrentStep('completed');
       toast.success('Export complete!');
     } catch (err: any) {
-      store.setError(err.response?.data?.detail || err.message);
+      store.setError(err.message || 'An unexpected error occurred');
       toast.error('Failed to export files');
     }
   };
@@ -1824,6 +1838,7 @@ export const ModernWorkflow: React.FC = () => {
                                 url: hybridAPI.getCropUrl(store.hybridSessionId || '', crop.id),
                               }))}
                               errorMessage={scadError?.message}
+                              sessionId={store.hybridSessionId || undefined}
                             />
                           </div>
                         </div>
@@ -3146,6 +3161,7 @@ export const ModernWorkflow: React.FC = () => {
                           url: hybridAPI.getCropUrl(store.hybridSessionId || '', crop.id),
                         }))}
                         errorMessage={scadError?.message}
+                        sessionId={store.hybridSessionId || undefined}
                       />
                     </div>
                   </div>

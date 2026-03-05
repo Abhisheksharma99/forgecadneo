@@ -1,0 +1,44 @@
+[
+  {
+    "id": "1rjzsn2",
+    "title": "SolidWorks Macro: True Dimension View Finder",
+    "subreddit": "SolidWorks",
+    "url": "https://www.reddit.com/r/SolidWorks/comments/1rjzsn2/solidworks_macro_true_dimension_view_finder/",
+    "author": "gupta9665",
+    "score": 7,
+    "num_comments": 0,
+    "selftext_preview": "Another macro I promised during my Drawings Tips & Tricks session at 3DEXPERIENCE World 2026 in Houston\n\nIn SOLIDWORKS drawings, enabling True Dimension at the view level can override projected geometry behavior and display dimensions based on true model orientation rather than the drawing view proj",
+    "matched_keyword": "legacy drawings",
+    "created_utc": 1772568131.0,
+    "hours_old": 22.1,
+    "found_at": "2026-03-04T18:10:34.814152+00:00"
+  },
+  {
+    "id": "1rk58wr",
+    "title": "Help me learn how to adjust STEP files",
+    "subreddit": "3Dprinting",
+    "url": "https://www.reddit.com/r/3Dprinting/comments/1rk58wr/help_me_learn_how_to_adjust_step_files/",
+    "author": "AtheosD",
+    "score": 1,
+    "num_comments": 0,
+    "selftext_preview": "Hey guys!   \n  \nI am very very very new to the scene of 3D Printing. There is a 3D model I found on [printables.com](http://printables.com) that mostly fits what I am looking for, I was just hoping to make a few adjustments. I wouldn't be against asking someone to make the adjustments, but ideally I",
+    "matched_keyword": "STEP file",
+    "created_utc": 1772580610.0,
+    "hours_old": 18.7,
+    "found_at": "2026-03-04T18:11:03.594095+00:00"
+  },
+  {
+    "id": "1rk35vf",
+    "title": "Using Xometry to order CNC custom putter?",
+    "subreddit": "manufacturing",
+    "url": "https://www.reddit.com/r/manufacturing/comments/1rk35vf/using_xometry_to_order_cnc_custom_putter/",
+    "author": "mailman4789",
+    "score": 6,
+    "num_comments": 44,
+    "selftext_preview": "had an engineer budy make me a custom putter and he has access to highend CNC machines at his shop (Haas) and is experienced but for this part he said he need to make custom tooling and it would be a pain in the ass. showed me xometry would basically be 100$ more than material cost to have it made o",
+    "matched_keyword": "STEP file",
+    "created_utc": 1772575676.0,
+    "hours_old": 20.0,
+    "found_at": "2026-03-04T18:11:17.280192+00:00"
+  }
+]

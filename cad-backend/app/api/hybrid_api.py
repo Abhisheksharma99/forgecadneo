@@ -32,8 +32,9 @@ import traceback
 import re
 
 from app.core.security import get_current_user, get_optional_user
-from app.dependencies.credits import require_credit
+from app.dependencies.credits import require_credit, require_credit_chat_refine
 from app.models.user import User
+from app.middleware.rate_limit import limiter, get_tier_limit
 
 router = APIRouter(prefix="/api/hybrid", tags=["hybrid"])
 
@@ -59,7 +60,9 @@ def get_session_dir(session_id: str) -> Path:
 # ============================================================================
 
 @router.post("/generate-from-drawing")
+@limiter.limit(get_tier_limit)
 async def generate_from_drawing(
+    request: Request,
     file: UploadFile = File(..., description="Engineering drawing (PNG/JPG)"),
     model: Optional[str] = Query(None, description="AI model to use (e.g., gpt-4o, gemini-2.0-flash)"),
     current_user: User = Depends(require_credit)
@@ -226,9 +229,11 @@ async def generate_from_drawing(
 # ============================================================================
 
 @router.post("/generate-from-intent")
+@limiter.limit(get_tier_limit)
 async def generate_from_intent(
+    request: Request,
     intent: Dict[str, Any] = Body(..., description="CAD Intent JSON"),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(require_credit)
 ):
     """
     Generate 3D model from structured CAD intent.
@@ -295,7 +300,9 @@ async def generate_from_intent(
 # ============================================================================
 
 @router.post("/generate-from-text")
+@limiter.limit(get_tier_limit)
 async def generate_from_text(
+    request: Request,
     description: str = Body(..., embed=True, description="Text description of the part"),
     dimensions: Optional[Dict[str, Any]] = Body(None, description="Optional dimensions"),
     current_user: User = Depends(require_credit)
@@ -357,6 +364,7 @@ async def generate_from_text(
 # ============================================================================
 
 @router.post("/create-from-prompt")
+@limiter.limit(get_tier_limit)
 async def create_from_prompt(
     request: Request,
     model: Optional[str] = Query(None, description="AI model to use"),
@@ -463,10 +471,11 @@ async def create_from_prompt(
 
 
 @router.post("/refine/{session_id}")
+@limiter.limit(get_tier_limit)
 async def refine_model(
     session_id: str,
     request: Request,
-    current_user: User = Depends(require_credit)
+    current_user: User = Depends(require_credit_chat_refine)
 ):
     """
     Refine an existing model via natural language.
@@ -570,13 +579,15 @@ async def refine_model(
 # ============================================================================
 
 @router.post("/chat/{session_id}")
+@limiter.limit(get_tier_limit)
 async def chat_refine(
+    request: Request,
     session_id: str,
     message: str = Body(..., embed=True, description="User message"),
     error_message: Optional[str] = Body(None, description="OpenSCAD error to fix"),
     image_data: Optional[str] = Body(None, description="Base64 encoded image to attach"),
     reference_crop_ids: Optional[List[str]] = Body(None, description="List of crop IDs to reference"),
-    current_user: User = Depends(require_credit)
+    current_user: User = Depends(require_credit_chat_refine)
 ):
     """
     Chat-based model refinement - NeoCad's killer feature with TOOL-BASED ARCHITECTURE.
@@ -1415,7 +1426,7 @@ async def delete_crop(session_id: str, crop_id: str, current_user: User = Depend
 # ============================================================================
 
 @router.get("/models")
-async def get_models():
+async def get_models(current_user: User = Depends(get_current_user)):
     """
     Get list of available AI models for generation.
 

@@ -234,6 +234,19 @@ export function useCreditHistory(limit: number = 20) {
 }
 
 /**
+ * Fetch refinement info for a session (free limit, used, remaining)
+ */
+export function useRefinementInfo(sessionId: string | null) {
+  return useQuery({
+    queryKey: [...queryKeys.credits.all, 'refinement', sessionId] as const,
+    queryFn: () => creditsAPI.getRefinementInfo(sessionId!),
+    enabled: !!sessionId,
+    staleTime: 1000 * 10, // 10 seconds
+    refetchOnMount: 'always' as const,
+  });
+}
+
+/**
  * Update session description/title mutation
  */
 export function useUpdateSessionDescription() {

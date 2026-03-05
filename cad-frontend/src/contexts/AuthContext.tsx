@@ -17,7 +17,7 @@ interface AuthContextType {
   isLoading: boolean;
   isAuthenticated: boolean;
   login: (email: string, password: string) => Promise<void>;
-  register: (email: string, username: string, password: string, fullName?: string) => Promise<void>;
+  register: (email: string, username: string, password: string, fullName?: string, phone?: string, company?: string, jobTitle?: string) => Promise<void>;
   logout: () => Promise<void>;
   refreshAuth: () => Promise<void>;
 }
@@ -153,22 +153,30 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const login = async (email: string, password: string) => {
     try {
-      await authAPI.login({ email, password });
+      const tokenResponse = await authAPI.login({ email, password });
       const userData = await authAPI.getCurrentUser();
       setUser(userData);
+      if (tokenResponse.must_change_password) {
+        const err = new Error('Must change password') as any;
+        err.code = 'MUST_CHANGE_PASSWORD';
+        throw err;
+      }
     } catch (error) {
       console.error('Login error:', error);
       throw error;
     }
   };
 
-  const register = async (email: string, username: string, password: string, fullName?: string) => {
+  const register = async (email: string, username: string, password: string, fullName?: string, phone?: string, company?: string, jobTitle?: string) => {
     try {
       await authAPI.register({
         email,
         username,
         password,
         full_name: fullName,
+        phone,
+        company,
+        job_title: jobTitle,
       });
     } catch (error) {
       console.error('Registration error:', error);

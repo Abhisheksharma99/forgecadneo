@@ -4,7 +4,7 @@
  *
  * Uses authFetch for automatic cookie-based auth + token refresh.
  */
-import { authFetch, API_BASE } from './client';
+import { authFetch, API_BASE, extractErrorMessage } from './client';
 
 const CF_BASE = `${API_BASE}/api/correct-flow`;
 const VIZ_BASE = `${API_BASE}/api/visualize`;
@@ -147,7 +147,7 @@ export const correctFlowAPI = {
     });
     if (!response.ok) {
       const err = await response.json().catch(() => ({ detail: 'Request failed' }));
-      throw new Error(err.detail || `Request failed with status ${response.status}`);
+      throw new Error(extractErrorMessage(err, `Request failed with status ${response.status}`));
     }
     return response.json();
   },
@@ -165,7 +165,7 @@ export const correctFlowAPI = {
     });
     if (!response.ok) {
       const err = await response.json().catch(() => ({ detail: 'Request failed' }));
-      throw new Error(err.detail || `Request failed with status ${response.status}`);
+      throw new Error(extractErrorMessage(err, `Request failed with status ${response.status}`));
     }
     return response.json();
   },
@@ -198,7 +198,7 @@ export const correctFlowAPI = {
     );
     if (!response.ok) {
       const err = await response.json().catch(() => ({ detail: 'Request failed' }));
-      throw new Error(err.detail || `Request failed with status ${response.status}`);
+      throw new Error(extractErrorMessage(err, `Request failed with status ${response.status}`));
     }
     return response.json();
   },
@@ -213,7 +213,7 @@ export const correctFlowAPI = {
     );
     if (!response.ok) {
       const err = await response.json().catch(() => ({ detail: 'Request failed' }));
-      throw new Error(err.detail || `Request failed with status ${response.status}`);
+      throw new Error(extractErrorMessage(err, `Request failed with status ${response.status}`));
     }
     return response.json();
   },
@@ -228,7 +228,7 @@ export const correctFlowAPI = {
     );
     if (!response.ok) {
       const err = await response.json().catch(() => ({ detail: 'Request failed' }));
-      throw new Error(err.detail || `Request failed with status ${response.status}`);
+      throw new Error(extractErrorMessage(err, `Request failed with status ${response.status}`));
     }
     return response.json();
   },
@@ -247,7 +247,7 @@ export const correctFlowAPI = {
     );
     if (!response.ok) {
       const err = await response.json().catch(() => ({ detail: 'Request failed' }));
-      throw new Error(err.detail || `Request failed with status ${response.status}`);
+      throw new Error(extractErrorMessage(err, `Request failed with status ${response.status}`));
     }
     return response.json();
   },
@@ -262,7 +262,7 @@ export const correctFlowAPI = {
     );
     if (!response.ok) {
       const err = await response.json().catch(() => ({ detail: 'Request failed' }));
-      throw new Error(err.detail || `Request failed with status ${response.status}`);
+      throw new Error(extractErrorMessage(err, `Request failed with status ${response.status}`));
     }
     return response.json();
   },
@@ -278,7 +278,7 @@ export const correctFlowAPI = {
     );
     if (!response.ok) {
       const err = await response.json().catch(() => ({ detail: 'Request failed' }));
-      throw new Error(err.detail || `Request failed with status ${response.status}`);
+      throw new Error(extractErrorMessage(err, `Request failed with status ${response.status}`));
     }
     return response.json();
   },
@@ -307,7 +307,7 @@ export const correctFlowAPI = {
       );
       if (!response.ok) {
         const err = await response.json().catch(() => ({ detail: 'Request failed' }));
-        throw new Error(err.detail || `Request failed with status ${response.status}`);
+        throw new Error(extractErrorMessage(err, `Request failed with status ${response.status}`));
       }
       return response.json();
     } finally {
@@ -350,7 +350,7 @@ export const correctFlowAPI = {
     );
     if (!response.ok) {
       const err = await response.json().catch(() => ({ detail: 'Request failed' }));
-      throw new Error(err.detail || `Request failed with status ${response.status}`);
+      throw new Error(extractErrorMessage(err, `Request failed with status ${response.status}`));
     }
     return response.json();
   },
@@ -370,7 +370,7 @@ export const correctFlowAPI = {
     );
     if (!response.ok) {
       const err = await response.json().catch(() => ({ detail: 'Request failed' }));
-      throw new Error(err.detail || `Request failed with status ${response.status}`);
+      throw new Error(extractErrorMessage(err, `Request failed with status ${response.status}`));
     }
     return response.json();
   },
@@ -393,7 +393,7 @@ export const correctFlowAPI = {
     );
     if (!response.ok) {
       const err = await response.json().catch(() => ({ detail: 'Request failed' }));
-      throw new Error(err.detail || `Request failed with status ${response.status}`);
+      throw new Error(extractErrorMessage(err, `Request failed with status ${response.status}`));
     }
     return response.json();
   },
@@ -419,7 +419,7 @@ export const correctFlowAPI = {
     );
     if (!response.ok) {
       const err = await response.json().catch(() => ({ detail: 'Request failed' }));
-      throw new Error(err.detail || `Request failed with status ${response.status}`);
+      throw new Error(extractErrorMessage(err, `Request failed with status ${response.status}`));
     }
     return response.json();
   },
@@ -440,7 +440,7 @@ export const correctFlowAPI = {
     const response = await authFetch(`${CF_BASE}/step5/crops/${sessionId}`);
     if (!response.ok) {
       const err = await response.json().catch(() => ({ detail: 'Request failed' }));
-      throw new Error(err.detail || `Request failed with status ${response.status}`);
+      throw new Error(extractErrorMessage(err, `Request failed with status ${response.status}`));
     }
     return response.json();
   },
@@ -459,7 +459,7 @@ export const correctFlowAPI = {
       );
       if (!response.ok) {
         const err = await response.json().catch(() => ({ detail: 'Request failed' }));
-        throw new Error(err.detail || `Request failed with status ${response.status}`);
+        throw new Error(extractErrorMessage(err, `Request failed with status ${response.status}`));
       }
       return response.json();
     } finally {
@@ -482,7 +482,7 @@ export const correctFlowAPI = {
       );
       if (!response.ok) {
         const err = await response.json().catch(() => ({ detail: 'Request failed' }));
-        throw new Error(err.detail || `Request failed with status ${response.status}`);
+        throw new Error(extractErrorMessage(err, `Request failed with status ${response.status}`));
       }
       return response.json();
     } finally {
@@ -504,7 +504,7 @@ export const correctFlowAPI = {
     );
     if (!response.ok) {
       const err = await response.json().catch(() => ({ detail: 'Request failed' }));
-      throw new Error(err.detail || `Request failed with status ${response.status}`);
+      throw new Error(extractErrorMessage(err, `Request failed with status ${response.status}`));
     }
     return response.json();
   },
@@ -523,7 +523,7 @@ export const correctFlowAPI = {
     );
     if (!response.ok) {
       const err = await response.json().catch(() => ({ detail: 'Request failed' }));
-      throw new Error(err.detail || `Request failed with status ${response.status}`);
+      throw new Error(extractErrorMessage(err, `Request failed with status ${response.status}`));
     }
     return response.json();
   },
@@ -537,7 +537,7 @@ export const correctFlowAPI = {
     const response = await authFetch(`${VIZ_BASE}/preprocessing/${sessionId}`);
     if (!response.ok) {
       const err = await response.json().catch(() => ({ detail: 'Request failed' }));
-      throw new Error(err.detail || `Request failed with status ${response.status}`);
+      throw new Error(extractErrorMessage(err, `Request failed with status ${response.status}`));
     }
     return response.json();
   },
@@ -551,7 +551,7 @@ export const correctFlowAPI = {
     const response = await authFetch(`${VIZ_BASE}/detected-views/${sessionId}`);
     if (!response.ok) {
       const err = await response.json().catch(() => ({ detail: 'Request failed' }));
-      throw new Error(err.detail || `Request failed with status ${response.status}`);
+      throw new Error(extractErrorMessage(err, `Request failed with status ${response.status}`));
     }
     return response.json();
   },
@@ -568,7 +568,7 @@ export const correctFlowAPI = {
     );
     if (!response.ok) {
       const err = await response.json().catch(() => ({ detail: 'Request failed' }));
-      throw new Error(err.detail || `Request failed with status ${response.status}`);
+      throw new Error(extractErrorMessage(err, `Request failed with status ${response.status}`));
     }
     return response.json();
   },

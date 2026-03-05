@@ -11,6 +11,10 @@ class CreditBalanceResponse(BaseModel):
     total_credits: int
     used_credits: int
     remaining: int
+    subscription_tier: str = "free"
+    tier_label: str = "Free"
+    tier_default_credits: int = 3
+    free_refinements_per_session: int = 0
 
     class Config:
         from_attributes = True
@@ -26,6 +30,13 @@ class CreditTransactionResponse(BaseModel):
 
     class Config:
         from_attributes = True
+
+
+class RefinementInfoResponse(BaseModel):
+    free_limit: int
+    used: int
+    remaining: int
+    next_costs_credit: bool
 
 
 class GrantCreditsRequest(BaseModel):

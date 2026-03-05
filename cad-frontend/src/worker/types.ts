@@ -51,6 +51,7 @@ export type OpenSCADWorkerMessageData = {
   code: string;
   fileType: string;
   params: Parameter[];
+  safeMode?: boolean; // Skip experimental WASM features (manifold, fast-csg, etc.)
 };
 
 export type OpenSCADWorkerResponseData = {

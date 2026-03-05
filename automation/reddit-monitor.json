@@ -1,0 +1,260 @@
+{
+  "name": "Reddit Keyword Monitor — ForgeCadNeo",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "hours",
+              "hoursInterval": 6
+            }
+          ]
+        }
+      },
+      "id": "schedule-trigger",
+      "name": "Every 6 Hours",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [0, 0]
+    },
+    {
+      "parameters": {
+        "values": {
+          "string": [
+            {
+              "name": "keywords",
+              "value": "2D to 3D,STEP file,convert drawing,legacy drawings,CAD conversion,engineering drawing digitization,digitize drawings,paper drawings to CAD,DXF to STEP,2D drawing to 3D model,scan to CAD,drawing conversion"
+            },
+            {
+              "name": "subreddits",
+              "value": "cad,engineering,SolidWorks,mechanicalengineering,3Dprinting,manufacturing,Fusion360,AutoCAD"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "set-config",
+      "name": "Set Keywords & Subreddits",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [220, 0]
+    },
+    {
+      "parameters": {
+        "functionCode": "// Split subreddits into individual items for parallel search\nconst subreddits = $input.first().json.subreddits.split(',');\nconst keywords = $input.first().json.keywords;\n\nreturn subreddits.map(sub => ({\n  json: {\n    subreddit: sub.trim(),\n    keywords: keywords\n  }\n}));"
+      },
+      "id": "split-subreddits",
+      "name": "Split Subreddits",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [440, 0]
+    },
+    {
+      "parameters": {
+        "url": "=https://www.reddit.com/r/{{ $json.subreddit }}/new.json?limit=50",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": false,
+              "responseFormat": "json"
+            }
+          },
+          "timeout": 15000
+        },
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "User-Agent",
+              "value": "ForgeCadNeo-Monitor/1.0"
+            }
+          ]
+        }
+      },
+      "id": "fetch-reddit",
+      "name": "Fetch Subreddit Posts",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [660, 0],
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 3000
+    },
+    {
+      "parameters": {
+        "functionCode": "// Extract posts and filter by keywords\nconst keywords = $input.first().json.keywords || '';\nconst keywordList = keywords.split(',').map(k => k.trim().toLowerCase());\n\nconst posts = $input.first().json.data?.children || [];\nconst matches = [];\n\nfor (const post of posts) {\n  const data = post.data;\n  if (!data) continue;\n  \n  const title = (data.title || '').toLowerCase();\n  const selftext = (data.selftext || '').toLowerCase();\n  const combined = title + ' ' + selftext;\n  \n  // Check each keyword\n  for (const keyword of keywordList) {\n    if (combined.includes(keyword)) {\n      // Only include posts from the last 24 hours (to avoid duplicates across runs)\n      const postAge = Date.now() / 1000 - data.created_utc;\n      const hoursOld = postAge / 3600;\n      \n      if (hoursOld <= 24) {\n        matches.push({\n          json: {\n            id: data.id,\n            title: data.title,\n            subreddit: data.subreddit_name_prefixed,\n            url: `https://www.reddit.com${data.permalink}`,\n            author: data.author,\n            score: data.score,\n            num_comments: data.num_comments,\n            selftext_preview: (data.selftext || '').substring(0, 300),\n            matched_keyword: keyword,\n            created_utc: data.created_utc,\n            hours_old: Math.round(hoursOld * 10) / 10,\n            found_at: new Date().toISOString()\n          }\n        });\n      }\n      break; // Only match once per post\n    }\n  }\n}\n\nif (matches.length === 0) {\n  return [{ json: { no_matches: true, subreddit: 'batch' } }];\n}\n\nreturn matches;"
+      },
+      "id": "filter-keywords",
+      "name": "Filter by Keywords",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [880, 0]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": false,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "no-match-check",
+              "leftValue": "={{ $json.no_matches }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "notTrue"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "has-matches",
+      "name": "Has Matches?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [1100, 0]
+    },
+    {
+      "parameters": {
+        "functionCode": "// Deduplicate by post ID and build summary\nconst items = $input.all();\nconst seen = new Set();\nconst unique = [];\n\nfor (const item of items) {\n  if (!seen.has(item.json.id)) {\n    seen.add(item.json.id);\n    unique.push(item);\n  }\n}\n\n// Build email/notification body\nconst lines = unique.map(item => {\n  const d = item.json;\n  return `**[${d.subreddit}]** ${d.title}\\n  Score: ${d.score} | Comments: ${d.num_comments} | ${d.hours_old}h ago\\n  Keyword: \"${d.matched_keyword}\"\\n  ${d.url}\\n`;\n});\n\nconst summary = `# Reddit Keyword Monitor — ForgeCadNeo\\n\\n**${unique.length} new matching post(s) found**\\nScanned at: ${new Date().toISOString()}\\n\\n---\\n\\n${lines.join('\\n---\\n\\n')}`;\n\n// Pass both summary and individual items\nreturn [{\n  json: {\n    summary: summary,\n    match_count: unique.length,\n    matches: unique.map(i => i.json),\n    timestamp: new Date().toISOString()\n  }\n}];"
+      },
+      "id": "build-summary",
+      "name": "Build Summary & Deduplicate",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1320, -100]
+    },
+    {
+      "parameters": {
+        "fileName": "/home/node/.n8n/reddit-matches.json",
+        "options": {}
+      },
+      "id": "read-existing",
+      "name": "Read Existing Matches",
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1,
+      "position": [1540, -200],
+      "continueOnFail": true
+    },
+    {
+      "parameters": {
+        "functionCode": "// Merge new matches with existing log\nlet existing = [];\ntry {\n  const fileData = $input.first().json;\n  if (fileData && fileData.data) {\n    existing = JSON.parse(fileData.data);\n  }\n} catch (e) {\n  existing = [];\n}\n\nconst newMatches = $('Build Summary & Deduplicate').first().json.matches || [];\nconst existingIds = new Set(existing.map(m => m.id));\n\n// Only add truly new matches\nconst toAdd = newMatches.filter(m => !existingIds.has(m.id));\nconst merged = [...toAdd, ...existing].slice(0, 500); // Keep last 500\n\nreturn [{\n  json: {\n    data: JSON.stringify(merged, null, 2),\n    new_count: toAdd.length,\n    total_count: merged.length\n  }\n}];"
+      },
+      "id": "merge-results",
+      "name": "Merge With History",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1760, -200]
+    },
+    {
+      "parameters": {
+        "fileName": "/home/node/.n8n/reddit-matches.json",
+        "dataPropertyName": "data",
+        "options": {}
+      },
+      "id": "save-results",
+      "name": "Save Results to JSON",
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1,
+      "position": [1980, -200]
+    },
+    {
+      "parameters": {
+        "fromEmail": "forgecadneo@gmail.com",
+        "toEmail": "abhishek@forgecadneo.com",
+        "subject": "=Reddit Alert: {{ $('Build Summary & Deduplicate').first().json.match_count }} new matching posts found",
+        "text": "={{ $('Build Summary & Deduplicate').first().json.summary }}",
+        "options": {}
+      },
+      "id": "send-email",
+      "name": "Send Email Alert",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [1540, 0],
+      "notes": "Configure SMTP credentials in n8n.\nFor Gmail: use App Password with smtp.gmail.com:587.\nAlternative: replace with a Webhook node to send to Slack/Discord."
+    },
+    {
+      "parameters": {
+        "functionCode": "// Log that no matches were found this run\nreturn [{\n  json: {\n    status: 'no_matches',\n    message: 'No new matching posts found in this scan cycle.',\n    scanned_at: new Date().toISOString()\n  }\n}];"
+      },
+      "id": "no-match-log",
+      "name": "Log: No Matches",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1320, 100]
+    }
+  ],
+  "connections": {
+    "Every 6 Hours": {
+      "main": [
+        [{ "node": "Set Keywords & Subreddits", "type": "main", "index": 0 }]
+      ]
+    },
+    "Set Keywords & Subreddits": {
+      "main": [
+        [{ "node": "Split Subreddits", "type": "main", "index": 0 }]
+      ]
+    },
+    "Split Subreddits": {
+      "main": [
+        [{ "node": "Fetch Subreddit Posts", "type": "main", "index": 0 }]
+      ]
+    },
+    "Fetch Subreddit Posts": {
+      "main": [
+        [{ "node": "Filter by Keywords", "type": "main", "index": 0 }]
+      ]
+    },
+    "Filter by Keywords": {
+      "main": [
+        [{ "node": "Has Matches?", "type": "main", "index": 0 }]
+      ]
+    },
+    "Has Matches?": {
+      "main": [
+        [{ "node": "Build Summary & Deduplicate", "type": "main", "index": 0 }],
+        [{ "node": "Log: No Matches", "type": "main", "index": 0 }]
+      ]
+    },
+    "Build Summary & Deduplicate": {
+      "main": [
+        [
+          { "node": "Send Email Alert", "type": "main", "index": 0 },
+          { "node": "Read Existing Matches", "type": "main", "index": 0 }
+        ]
+      ]
+    },
+    "Read Existing Matches": {
+      "main": [
+        [{ "node": "Merge With History", "type": "main", "index": 0 }]
+      ]
+    },
+    "Merge With History": {
+      "main": [
+        [{ "node": "Save Results to JSON", "type": "main", "index": 0 }]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "callerPolicy": "workflowsFromSameOwner",
+    "errorWorkflow": ""
+  },
+  "staticData": null,
+  "tags": [
+    { "name": "marketing" },
+    { "name": "reddit" },
+    { "name": "forgecadneo" }
+  ],
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false,
+    "instanceId": "forgecadneo-automation"
+  }
+}

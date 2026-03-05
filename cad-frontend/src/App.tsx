@@ -29,6 +29,11 @@ const AdminDashboard = lazy(() => import('./pages/admin/AdminDashboard'));
 const UserManagement = lazy(() => import('./pages/admin/UserManagement'));
 const CreditManagement = lazy(() => import('./pages/admin/CreditManagement'));
 const ActivityLogs = lazy(() => import('./pages/admin/ActivityLogs'));
+const OrganizationManagement = lazy(() => import('./pages/admin/OrganizationManagement'));
+const AcceptInvitePage = lazy(() => import('./pages/auth/AcceptInvitePage'));
+const ForgotPasswordPage = lazy(() => import('./pages/auth/ForgotPasswordPage'));
+const ResetPasswordPage = lazy(() => import('./pages/auth/ResetPasswordPage'));
+const ForceChangePasswordPage = lazy(() => import('./pages/auth/ForceChangePasswordPage'));
 
 function LazyFallback() {
   return (
@@ -113,6 +118,12 @@ function AppShell() {
           {/* Verification routes (public) */}
           <Route path="/verification-pending" element={<VerificationPendingPage />} />
           <Route path="/verify-email" element={<VerifyEmailPage />} />
+          <Route path="/accept-invite" element={<Suspense fallback={<LazyFallback />}><AcceptInvitePage /></Suspense>} />
+
+          {/* Password reset routes */}
+          <Route path="/forgot-password" element={<AuthRedirect><Suspense fallback={<LazyFallback />}><ForgotPasswordPage /></Suspense></AuthRedirect>} />
+          <Route path="/reset-password" element={<Suspense fallback={<LazyFallback />}><ResetPasswordPage /></Suspense>} />
+          <Route path="/force-change-password" element={<ProtectedRoute><Suspense fallback={<LazyFallback />}><ForceChangePasswordPage /></Suspense></ProtectedRoute>} />
 
           {/* Protected Routes */}
           <Route
@@ -161,6 +172,7 @@ function AppShell() {
             <Route path="users" element={<Suspense fallback={<LazyFallback />}><UserManagement /></Suspense>} />
             <Route path="credits" element={<Suspense fallback={<LazyFallback />}><CreditManagement /></Suspense>} />
             <Route path="logs" element={<Suspense fallback={<LazyFallback />}><ActivityLogs /></Suspense>} />
+            <Route path="organizations" element={<Suspense fallback={<LazyFallback />}><OrganizationManagement /></Suspense>} />
           </Route>
 
         {/* 404 - Redirect to home */}

@@ -1,0 +1,35 @@
+============================================================
+EMAIL NEWSLETTER SNIPPET
+============================================================
+
+SUBJECT LINE OPTIONS:
+  1. Why Legacy 2D Drawings Are Costing Your Manufacturing...
+  2. The cost of NOT digitizing is higher than digitizing....
+  3. [ForgeCadNeo] Why Legacy 2D Drawings Are Costing Your...
+
+PREVIEW TEXT:
+  Why Legacy 2D Drawings Are Costing Your Manufacturing Company Millions
+
+------------------------------------------------------------
+
+Hi {{first_name}},
+
+Why Legacy 2D Drawings Are Costing Your Manufacturing Company Millions
+
+Here's what you need to know:
+
+  * The cost of NOT digitizing is higher than digitizing. Every time an engineer manually references a paper drawing,...
+  * Legacy drawings contain critical tribal knowledge — dimensions, tolerances, and design intent that only exists on paper.
+  * Insurance and compliance requirements increasingly demand digital records of all engineering documentation.
+  * Supply chain partners need 3D STEP files, not paper drawings. Every manual conversion is a bottleneck.
+
+Every manufacturing company has them — filing cabinets full of legacy 2D engineering drawings from decades past. These aren't just historical artifacts. They represent critical design data that's locked in paper format.
+
+>> Get started free at forgecadneo.com
+
+Best,
+The ForgeCadNeo Team
+
+------------------------------------------------------------
+You're receiving this because you signed up at forgecadneo.com
+Unsubscribe: {{{{unsubscribe_link}}}}

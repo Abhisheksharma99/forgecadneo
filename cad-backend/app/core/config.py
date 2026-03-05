@@ -60,6 +60,25 @@ class Settings(BaseSettings):
     UPLOAD_DIR: str = "/tmp/forgecad_uploads"
     MAX_UPLOAD_SIZE_MB: int = 10
 
+    # Rate Limiting
+    RATE_LIMIT_AUTH: str = "5/minute"
+    RATE_LIMIT_FREE: str = "10/minute"
+    RATE_LIMIT_PRO: str = "30/minute"
+    RATE_LIMIT_ENTERPRISE: str = "100/minute"
+    RATE_LIMIT_GLOBAL: str = "200/minute"
+
+    # Geofencing
+    GEOIP_DB_PATH: str = "data/GeoLite2-Country.mmdb"
+
+    # Account Security
+    ACCOUNT_LOCKOUT_THRESHOLD: int = 5
+    ACCOUNT_LOCKOUT_DURATION_MINUTES: int = 30
+    PASSWORD_MIN_LENGTH: int = 8
+
+    # Super Admin (replaces hardcoded admin)
+    SUPER_ADMIN_EMAIL: str = ""
+    SUPER_ADMIN_PASSWORD: str = ""
+
     @field_validator("BACKEND_CORS_ORIGINS", mode="before")
     @classmethod
     def parse_cors_origins(cls, v):

@@ -336,7 +336,14 @@ export default function SignupPage() {
         </div>
 
         <p className="text-center text-[10px] text-[var(--text-subtle)] mt-6">
-          By creating an account, you agree to our Terms of Service
+          By creating an account, you agree to our{' '}
+          <Link to="/terms" className="text-[var(--accent)]/70 hover:text-[var(--accent)] transition-colors">
+            Terms of Service
+          </Link>{' '}
+          and{' '}
+          <Link to="/privacy" className="text-[var(--accent)]/70 hover:text-[var(--accent)] transition-colors">
+            Privacy Policy
+          </Link>
         </p>
       </motion.div>
     </div>

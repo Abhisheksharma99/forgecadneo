@@ -250,21 +250,22 @@ export function Dashboard() {
 
       {/* Header */}
       <header className="sticky top-0 z-50 glass">
-        <div className="max-w-6xl mx-auto px-6">
-          <div className="flex items-center justify-between h-16">
-            <div className="flex items-center gap-3">
-              <div className="w-9 h-9 rounded-lg bg-[var(--accent-muted)] flex items-center justify-center">
-                <Logo size={18} className="text-[var(--accent)]" />
+        <div className="max-w-6xl mx-auto px-3 md:px-6">
+          <div className="flex items-center justify-between h-14 md:h-16 gap-2">
+            <div className="flex items-center gap-2 md:gap-3 flex-shrink-0">
+              <div className="w-8 h-8 md:w-9 md:h-9 rounded-lg bg-[var(--accent-muted)] flex items-center justify-center">
+                <Logo size={16} className="text-[var(--accent)] md:hidden" />
+                <Logo size={18} className="text-[var(--accent)] hidden md:block" />
               </div>
-              <div className="flex items-baseline gap-2.5">
+              <div className="flex items-baseline gap-2">
                 <span
-                  className="text-[15px] font-semibold text-[var(--text-primary)] tracking-tight"
+                  className="text-sm md:text-[15px] font-semibold text-[var(--text-primary)] tracking-tight"
                   style={{ fontFamily: 'var(--font-heading)' }}
                 >
                   ForgeCadNeo
                 </span>
                 <span
-                  className="text-[10px] font-medium text-[var(--text-subtle)] tracking-wider uppercase"
+                  className="hidden md:inline text-[10px] font-medium text-[var(--text-subtle)] tracking-wider uppercase"
                   style={{ fontFamily: 'var(--font-mono)' }}
                 >
                   v1.0
@@ -272,9 +273,9 @@ export function Dashboard() {
               </div>
             </div>
 
-            <div className="flex items-center gap-2">
-              {/* System status */}
-              <div className="hidden sm:flex items-center gap-2.5 px-3 py-2 rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-subtle)]">
+            <div className="flex items-center gap-1.5 md:gap-2">
+              {/* System status — desktop only */}
+              <div className="hidden lg:flex items-center gap-2.5 px-3 py-2 rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-subtle)]">
                 <div className={`w-1.5 h-1.5 rounded-full ${
                   healthLoading ? 'bg-[var(--text-subtle)] animate-pulse' :
                   health?.status === 'healthy' ? 'bg-[var(--success)]' : 'bg-[var(--warning)]'
@@ -287,10 +288,10 @@ export function Dashboard() {
               {/* Credits badge */}
               <CreditBadge />
 
-              {/* Org badge */}
+              {/* Org badge — desktop only */}
               {user?.org && (
                 <div
-                  className="hidden sm:flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border bg-purple-500/5 border-purple-500/15 text-[11px] font-semibold text-purple-400"
+                  className="hidden lg:flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border bg-purple-500/5 border-purple-500/15 text-[11px] font-semibold text-purple-400"
                   style={{ fontFamily: 'var(--font-mono)' }}
                   title={`Organization: ${user.org.name} (${user.org.role_in_org})`}
                 >
@@ -299,16 +300,16 @@ export function Dashboard() {
                 </div>
               )}
 
-              <div className="h-5 w-px bg-[var(--border-subtle)] mx-1" />
+              <div className="hidden md:block h-5 w-px bg-[var(--border-subtle)] mx-1" />
 
               {/* User */}
-              <div className="flex items-center gap-2.5 px-2 py-1">
+              <div className="flex items-center gap-2 px-1 md:px-2 py-1">
                 <div className="w-7 h-7 rounded-lg bg-[var(--accent-muted)] flex items-center justify-center">
                   <span className="text-[11px] font-bold text-[var(--accent)]" style={{ fontFamily: 'var(--font-heading)' }}>
                     {user?.username?.charAt(0).toUpperCase() || user?.email?.charAt(0).toUpperCase() || 'U'}
                   </span>
                 </div>
-                <span className="hidden sm:block text-xs text-[var(--text-secondary)] font-medium">
+                <span className="hidden md:block text-xs text-[var(--text-secondary)] font-medium max-w-[120px] truncate">
                   {user?.username || user?.email}
                 </span>
               </div>
@@ -316,7 +317,7 @@ export function Dashboard() {
               {(user?.is_admin || user?.role === 'super_admin' || user?.role === 'org_admin') && (
                 <button
                   onClick={() => navigate('/admin')}
-                  className="p-2 text-[var(--text-subtle)] hover:text-[var(--accent)] hover:bg-[var(--accent)]/10 rounded-lg transition-colors"
+                  className="p-1.5 md:p-2 text-[var(--text-subtle)] hover:text-[var(--accent)] hover:bg-[var(--accent)]/10 rounded-lg transition-colors"
                   title="Admin Panel"
                 >
                   <Shield className="w-4 h-4" />
@@ -324,14 +325,14 @@ export function Dashboard() {
               )}
               <button
                 onClick={() => navigate('/profile')}
-                className="p-2 text-[var(--text-subtle)] hover:text-[var(--text-secondary)] hover:bg-white/[0.03] rounded-lg transition-colors"
+                className="p-1.5 md:p-2 text-[var(--text-subtle)] hover:text-[var(--text-secondary)] hover:bg-white/[0.03] rounded-lg transition-colors"
                 title="Profile & Settings"
               >
                 <Settings className="w-4 h-4" />
               </button>
               <button
                 onClick={handleLogout}
-                className="p-2 text-[var(--text-subtle)] hover:text-[var(--error)] hover:bg-[var(--error)]/10 rounded-lg transition-colors"
+                className="p-1.5 md:p-2 text-[var(--text-subtle)] hover:text-[var(--error)] hover:bg-[var(--error)]/10 rounded-lg transition-colors"
                 title="Logout"
               >
                 <LogOut className="w-4 h-4" />
@@ -342,7 +343,7 @@ export function Dashboard() {
       </header>
 
       {/* Main Content */}
-      <main className="relative max-w-6xl mx-auto px-6 py-10">
+      <main className="relative max-w-6xl mx-auto px-3 md:px-6 py-6 md:py-10">
         {/* Welcome */}
         <motion.div
           initial={{ opacity: 0, y: 12 }}

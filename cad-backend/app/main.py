@@ -34,6 +34,7 @@ from app.api.credits import router as credits_router
 from app.api.admin import router as admin_router
 from app.api.organizations import router as orgs_router
 from app.api.api_keys import router as api_keys_router
+from app.api.contact import router as contact_router
 from app.middleware.geofence import GeofenceMiddleware
 
 
@@ -106,6 +107,7 @@ app.include_router(correct_flow_router)
 app.include_router(visualization_router)
 app.include_router(geometry_router)
 app.include_router(ocr_router)
+app.include_router(contact_router)  # Public contact form
 
 
 @app.get("/")

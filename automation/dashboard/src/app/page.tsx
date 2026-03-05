@@ -74,7 +74,7 @@ export default function OverviewPage() {
           Overview
         </h1>
         <p className="mt-1 text-sm text-[var(--color-forge-text-muted)]">
-          Marketing automation status at a glance
+          Automation platform status at a glance
         </p>
       </div>
 

@@ -104,6 +104,75 @@ export interface N8nExecutionListResponse {
   nextCursor: string | null;
 }
 
+// ─── Latest Reddit Post ────────────────────────────────────────────────────
+export interface LatestRedditPost {
+  id: string;
+  title: string;
+  subreddit: string;
+  url: string;
+  author: string;
+  score: number;
+  num_comments: number;
+  selftext_preview: string;
+  created_utc: number;
+  hours_old: number;
+}
+
+// ─── Reddit Scan ───────────────────────────────────────────────────────────
+export interface ScanRequest {
+  keywords: string[];
+  subreddits: string[];
+}
+
+export interface ScanResult {
+  matches: RedditMatch[];
+  added: number;
+  total: number;
+}
+
+// ─── Keyword Suggestion ────────────────────────────────────────────────────
+export interface KeywordSuggestion {
+  keyword: string;
+  relevance: number;
+  frequency: number;
+  source: "reddit_analysis";
+}
+
+export interface SuggestedSubreddit {
+  name: string;
+  postCount: number;
+}
+
+export interface KeywordSuggestionsResult {
+  suggestions: KeywordSuggestion[];
+  suggestedSubreddits: SuggestedSubreddit[];
+  analyzedPosts: number;
+}
+
+// ─── Reddit Post ───────────────────────────────────────────────────────────
+export interface RedditPostRequest {
+  subreddit: string;
+  title: string;
+  text?: string;
+  url?: string;
+  flair_id?: string;
+}
+
+export interface RedditPostResult {
+  posted: boolean;
+  method: "api" | "manual";
+  submitUrl?: string;
+  postUrl?: string;
+  postId?: string;
+  message: string;
+}
+
+export interface RedditPostConfig {
+  configured: boolean;
+  username: string | null;
+  message: string;
+}
+
 // ─── API Response Wrapper ───────────────────────────────────────────────────
 export interface ApiResponse<T> {
   data: T;

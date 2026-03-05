@@ -61,7 +61,7 @@ export default function WorkflowsPage() {
   }, [workflows]);
 
   const handleRun = (id: string, name: string) => {
-    runWorkflow.mutate(id, {
+    runWorkflow.mutate({ id }, {
       onSuccess: () => {
         toast.success(`Workflow "${name}" triggered successfully`);
       },

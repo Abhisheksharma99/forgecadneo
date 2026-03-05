@@ -3,7 +3,7 @@
  * Now with authentication and protected routes!
  */
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
-import { Toaster } from 'react-hot-toast';
+import toast, { Toaster } from 'react-hot-toast';
 import { AuthProvider } from './contexts/AuthContext';
 import ProtectedRoute from './components/ProtectedRoute';
 import AuthRedirect from './components/AuthRedirect';
@@ -30,10 +30,24 @@ const UserManagement = lazy(() => import('./pages/admin/UserManagement'));
 const CreditManagement = lazy(() => import('./pages/admin/CreditManagement'));
 const ActivityLogs = lazy(() => import('./pages/admin/ActivityLogs'));
 const OrganizationManagement = lazy(() => import('./pages/admin/OrganizationManagement'));
+const APIKeysPage = lazy(() => import('./pages/admin/APIKeysPage'));
 const AcceptInvitePage = lazy(() => import('./pages/auth/AcceptInvitePage'));
 const ForgotPasswordPage = lazy(() => import('./pages/auth/ForgotPasswordPage'));
 const ResetPasswordPage = lazy(() => import('./pages/auth/ResetPasswordPage'));
 const ForceChangePasswordPage = lazy(() => import('./pages/auth/ForceChangePasswordPage'));
+
+// Static pages
+const PricingPage = lazy(() => import('./pages/static/PricingPage'));
+const AboutPage = lazy(() => import('./pages/static/AboutPage'));
+const TermsPage = lazy(() => import('./pages/static/TermsPage'));
+const PrivacyPage = lazy(() => import('./pages/static/PrivacyPage'));
+const ContactPage = lazy(() => import('./pages/static/ContactPage'));
+const DocsPage = lazy(() => import('./pages/static/DocsPage'));
+// const APIReferencePage = lazy(() => import('./pages/static/APIReferencePage')); // Hidden until public API launch
+const SupportPage = lazy(() => import('./pages/static/SupportPage'));
+const ChangelogPage = lazy(() => import('./pages/static/ChangelogPage'));
+const BlogPage = lazy(() => import('./pages/static/BlogPage'));
+const CareersPage = lazy(() => import('./pages/static/CareersPage'));
 
 function LazyFallback() {
   return (
@@ -51,6 +65,15 @@ function AppShell() {
     const handler = () => setShowCreditsModal(true);
     window.addEventListener('credits-exhausted', handler);
     return () => window.removeEventListener('credits-exhausted', handler);
+  }, []);
+
+  useEffect(() => {
+    const handler = (e: Event) => {
+      const seconds = (e as CustomEvent).detail?.retryAfter || 60;
+      toast.error(`Rate limit reached. Please wait ${seconds}s before trying again.`, { duration: 6000 });
+    };
+    window.addEventListener('rate-limited', handler);
+    return () => window.removeEventListener('rate-limited', handler);
   }, []);
 
   return (
@@ -173,7 +196,21 @@ function AppShell() {
             <Route path="credits" element={<Suspense fallback={<LazyFallback />}><CreditManagement /></Suspense>} />
             <Route path="logs" element={<Suspense fallback={<LazyFallback />}><ActivityLogs /></Suspense>} />
             <Route path="organizations" element={<Suspense fallback={<LazyFallback />}><OrganizationManagement /></Suspense>} />
+            <Route path="api-keys" element={<Suspense fallback={<LazyFallback />}><APIKeysPage /></Suspense>} />
           </Route>
+
+        {/* Static / Info Pages (public) */}
+        <Route path="/pricing" element={<Suspense fallback={<LazyFallback />}><PricingPage /></Suspense>} />
+        <Route path="/about" element={<Suspense fallback={<LazyFallback />}><AboutPage /></Suspense>} />
+        <Route path="/terms" element={<Suspense fallback={<LazyFallback />}><TermsPage /></Suspense>} />
+        <Route path="/privacy" element={<Suspense fallback={<LazyFallback />}><PrivacyPage /></Suspense>} />
+        <Route path="/contact" element={<Suspense fallback={<LazyFallback />}><ContactPage /></Suspense>} />
+        <Route path="/docs" element={<Suspense fallback={<LazyFallback />}><DocsPage /></Suspense>} />
+        {/* <Route path="/api-reference" element={<Suspense fallback={<LazyFallback />}><APIReferencePage /></Suspense>} /> Hidden until public API launch */}
+        <Route path="/support" element={<Suspense fallback={<LazyFallback />}><SupportPage /></Suspense>} />
+        <Route path="/changelog" element={<Suspense fallback={<LazyFallback />}><ChangelogPage /></Suspense>} />
+        <Route path="/blog" element={<Suspense fallback={<LazyFallback />}><BlogPage /></Suspense>} />
+        <Route path="/careers" element={<Suspense fallback={<LazyFallback />}><CareersPage /></Suspense>} />
 
         {/* 404 - Redirect to home */}
         <Route path="*" element={<Navigate to="/" replace />} />

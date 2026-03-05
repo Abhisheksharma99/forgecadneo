@@ -90,5 +90,11 @@ export async function authFetch(
     window.dispatchEvent(new Event('credits-exhausted'));
   }
 
+  if (response.status === 429) {
+    const retryAfter = response.headers.get('retry-after');
+    const seconds = retryAfter ? parseInt(retryAfter, 10) : 60;
+    window.dispatchEvent(new CustomEvent('rate-limited', { detail: { retryAfter: seconds } }));
+  }
+
   return response;
 }

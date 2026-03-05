@@ -64,6 +64,7 @@ import {
 } from '../../api/hybridAPI';
 import toast from 'react-hot-toast';
 import { useCreditGuard } from '../../hooks/useCreditGuard';
+import EditorWalkthrough, { useWalkthrough, WalkthroughTrigger } from './EditorWalkthrough';
 
 type WorkspacePhase = 'prompt' | 'generating' | 'recovering' | 'workspace';
 type SidePanel = 'chat' | 'params' | 'code' | 'reference' | 'analysis';
@@ -137,6 +138,10 @@ export function PromptWorkspace() {
   // OpenSCAD WASM
   const { compileScad, output: stlBlob, isCompiling, error: compileError } = useOpenSCAD();
   const [stlData, setStlData] = useState<ArrayBuffer | null>(null);
+
+  // Walkthrough — auto-shows once workspace is loaded with a model
+  const walkthroughReady = phase === 'workspace' && !!stlData;
+  const walkthrough = useWalkthrough(walkthroughReady);
 
   // Refs
   const chatEndRef = useRef<HTMLDivElement>(null);
@@ -782,6 +787,8 @@ export function PromptWorkspace() {
               </button>
             )}
           </div>
+          {/* Tour button — always visible on mobile too */}
+          <WalkthroughTrigger onClick={walkthrough.open} />
           {isCompiling && (
             <div className="flex items-center gap-1.5 px-2.5 py-1.5 bg-[var(--accent-subtle)] border border-[var(--accent)]/20 rounded-lg">
               <Loader2 className="w-3 h-3 text-[var(--accent)] animate-spin" />
@@ -792,7 +799,7 @@ export function PromptWorkspace() {
           )}
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2" data-tour="export">
           {canUndo && (
             <button
               onClick={handleUndo}
@@ -867,7 +874,7 @@ export function PromptWorkspace() {
       {/* Main workspace */}
       <div className="flex-1 flex overflow-hidden relative">
         {/* 3D Viewer — takes full space */}
-        <div className="flex-1 relative bg-[var(--bg-surface)]">
+        <div className="flex-1 relative bg-[var(--bg-surface)]" data-tour="viewer">
           {stlData ? (
             <STLViewer stlData={stlData} onGeometryLoaded={setCurrentGeometry} parameters={parameters} />
           ) : (
@@ -925,15 +932,16 @@ export function PromptWorkspace() {
               {/* Panel tabs */}
               <div className="flex border-b border-[var(--border-subtle)]">
                 {[
-                  { id: 'chat' as SidePanel, label: 'Chat', icon: MessageSquare },
-                  { id: 'params' as SidePanel, label: 'Params', icon: Sliders },
-                  { id: 'code' as SidePanel, label: 'Code', icon: Code2 },
-                  { id: 'analysis' as SidePanel, label: 'Analysis', icon: BarChart3 },
-                  ...(referenceImageUrl ? [{ id: 'reference' as SidePanel, label: 'Ref', icon: Image }] : []),
+                  { id: 'chat' as SidePanel, label: 'Chat', icon: MessageSquare, tour: 'chat-tab' },
+                  { id: 'params' as SidePanel, label: 'Params', icon: Sliders, tour: 'params-tab' },
+                  { id: 'code' as SidePanel, label: 'Code', icon: Code2, tour: 'code-tab' },
+                  { id: 'analysis' as SidePanel, label: 'Analysis', icon: BarChart3, tour: undefined },
+                  ...(referenceImageUrl ? [{ id: 'reference' as SidePanel, label: 'Ref', icon: Image, tour: undefined }] : []),
                 ].map((tab) => (
                   <button
                     key={tab.id}
                     onClick={() => setSidePanel(tab.id)}
+                    data-tour={tab.tour}
                     className={`flex-1 flex items-center justify-center gap-1.5 px-3 py-3 text-xs font-medium transition-all ${
                       sidePanel === tab.id
                         ? 'text-[var(--accent)] border-b-2 border-[var(--accent)] bg-[var(--accent-subtle)]'
@@ -1386,6 +1394,9 @@ export function PromptWorkspace() {
         </>,
         document.body
       )}
+
+      {/* Editor Walkthrough Overlay */}
+      <EditorWalkthrough isOpen={walkthrough.isOpen} onClose={walkthrough.close} />
     </div>
   );
 }

@@ -90,7 +90,6 @@ export const ModernWorkflow: React.FC = () => {
   const [sidePanelOpen, setSidePanelOpen] = useState(true);
   const [currentGeometry, setCurrentGeometry] = useState<THREE.BufferGeometry | null>(null);
   const isMobile = useIsMobile();
-  const walkthrough = useWalkthrough();
   const { assertCreditsAvailable } = useCreditGuard();
 
   // Version timeline snapshots from store
@@ -171,9 +170,12 @@ export const ModernWorkflow: React.FC = () => {
   const [editableCode, setEditableCode] = useState('');
 
   // Session recovery state
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  const [_isRecoveringSession, setIsRecoveringSession] = useState(false);
+  const [isRecoveringSession, setIsRecoveringSession] = useState(false);
   const [hasAttemptedRecovery, setHasAttemptedRecovery] = useState(false);
+
+  // Walkthrough auto-shows only once the editor is fully loaded (not recovering)
+  const walkthroughReady = store.currentStep === 'hybrid_preview' && !isRecoveringSession && !!stlBlobUrl;
+  const walkthrough = useWalkthrough(walkthroughReady);
 
   // Multi-model support state
   const [availableModels, setAvailableModels] = useState<AIModel[]>([]);
@@ -1377,6 +1379,10 @@ export const ModernWorkflow: React.FC = () => {
               </div>
             </div>
             <div className="flex items-center gap-1.5 md:gap-3 flex-shrink-0">
+              {/* Tour button — always visible when in editor */}
+              {store.currentStep === 'hybrid_preview' && (
+                <WalkthroughTrigger onClick={walkthrough.open} />
+              )}
               {store.currentStep !== 'upload' && (
                 <button
                   onClick={handleReset}
@@ -1614,8 +1620,6 @@ export const ModernWorkflow: React.FC = () => {
                   </div>
                 </div>
                 <div className="flex gap-1.5 md:gap-2 flex-shrink-0 items-center" data-tour="export">
-                  {/* Tour help button */}
-                  <WalkthroughTrigger onClick={walkthrough.open} />
 
                   {/* Panel toggle (desktop only) */}
                   <button

@@ -1,10 +1,11 @@
 /**
  * Organization management — create, list, manage orgs with members and credits
+ * Role-aware: super_admin sees all orgs, org_admin sees only their own org.
  */
 import { useState, useEffect, useCallback } from 'react';
 import {
   Building2, Plus, Users, Coins, ChevronRight, X, Send, Trash2, RefreshCw,
-  UserPlus, Copy, Shield, ShieldCheck,
+  UserPlus, Copy, Shield, ShieldCheck, Globe, Settings, BarChart3, Zap,
 } from 'lucide-react';
 import {
   orgAPI,
@@ -14,6 +15,7 @@ import {
   type OrgCreateUserRequest,
   type OrgCreateUserResponse,
 } from '../../api/organizations';
+import { useAuth } from '../../contexts/AuthContext';
 import toast from 'react-hot-toast';
 
 /* ------------------------------------------------------------------ */
@@ -27,7 +29,31 @@ const cancelBtnCls =
 const accentBtnCls =
   'flex-1 py-2.5 bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--bg-root)] text-sm font-semibold rounded-xl transition-all';
 
+const COMMON_COUNTRIES = [
+  { code: 'US', name: 'United States' }, { code: 'IN', name: 'India' },
+  { code: 'GB', name: 'United Kingdom' }, { code: 'CA', name: 'Canada' },
+  { code: 'AU', name: 'Australia' }, { code: 'DE', name: 'Germany' },
+  { code: 'FR', name: 'France' }, { code: 'JP', name: 'Japan' },
+  { code: 'SG', name: 'Singapore' }, { code: 'AE', name: 'UAE' },
+  { code: 'BR', name: 'Brazil' }, { code: 'NL', name: 'Netherlands' },
+  { code: 'SE', name: 'Sweden' }, { code: 'KR', name: 'South Korea' },
+  { code: 'IL', name: 'Israel' }, { code: 'CH', name: 'Switzerland' },
+  { code: 'IT', name: 'Italy' }, { code: 'ES', name: 'Spain' },
+  { code: 'MX', name: 'Mexico' }, { code: 'ZA', name: 'South Africa' },
+];
+
+const AVAILABLE_FEATURES = [
+  { key: 'hybrid_generation', label: 'Hybrid Generation' },
+  { key: 'correct_flow', label: 'Correct Flow' },
+  { key: 'chat_refinement', label: 'Chat Refinement' },
+  { key: 'image_upload', label: 'Image Upload' },
+  { key: 'stl_export', label: 'STL Export' },
+  { key: 'step_export', label: 'STEP Export' },
+];
+
 export default function OrganizationManagement() {
+  const { user } = useAuth();
+  const isSuperAdmin = user?.role === 'super_admin';
   const [orgs, setOrgs] = useState<Organization[]>([]);
   const [loading, setLoading] = useState(true);
   const [selectedOrg, setSelectedOrg] = useState<Organization | null>(null);
@@ -37,6 +63,9 @@ export default function OrganizationManagement() {
   const [showInviteModal, setShowInviteModal] = useState(false);
   const [showCreditModal, setShowCreditModal] = useState(false);
   const [showCreateUserModal, setShowCreateUserModal] = useState(false);
+  const [showEditOrgModal, setShowEditOrgModal] = useState(false);
+  const [showUsagePanel, setShowUsagePanel] = useState(false);
+  const [orgUsage, setOrgUsage] = useState<import('../../api/organizations').OrgCreditUsage[]>([]);
 
   // Create org form
   const [newName, setNewName] = useState('');
@@ -45,6 +74,17 @@ export default function OrganizationManagement() {
   const [newCanAdminCreateUsers, setNewCanAdminCreateUsers] = useState(false);
   const [newCanAdminMakeAdmins, setNewCanAdminMakeAdmins] = useState(false);
   const [newInitialCredits, setNewInitialCredits] = useState(3);
+  const [newAllowedCountries, setNewAllowedCountries] = useState<string[]>([]);
+  const [newAllowedFeatures, setNewAllowedFeatures] = useState<string[]>([]);
+
+  // Edit org form
+  const [editName, setEditName] = useState('');
+  const [editSeats, setEditSeats] = useState(5);
+  const [editCanAdminCreateUsers, setEditCanAdminCreateUsers] = useState(false);
+  const [editCanAdminMakeAdmins, setEditCanAdminMakeAdmins] = useState(false);
+  const [editInitialCredits, setEditInitialCredits] = useState(3);
+  const [editAllowedCountries, setEditAllowedCountries] = useState<string[]>([]);
+  const [editAllowedFeatures, setEditAllowedFeatures] = useState<string[]>([]);
 
   // Invite form
   const [inviteEmail, setInviteEmail] = useState('');
@@ -70,14 +110,25 @@ export default function OrganizationManagement() {
   const fetchOrgs = useCallback(async () => {
     setLoading(true);
     try {
-      const data = await orgAPI.listOrgs();
-      setOrgs(data);
+      if (isSuperAdmin) {
+        const data = await orgAPI.listOrgs();
+        setOrgs(data);
+      } else {
+        // Org admin: fetch only their own org
+        try {
+          const myOrg = await orgAPI.getMyOrg();
+          setOrgs([myOrg]);
+          setSelectedOrg(myOrg);
+        } catch {
+          setOrgs([]);
+        }
+      }
     } catch (err: any) {
       toast.error(err.message);
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [isSuperAdmin]);
 
   useEffect(() => { fetchOrgs(); }, [fetchOrgs]);
 
@@ -108,12 +159,59 @@ export default function OrganizationManagement() {
         can_admin_create_users: newCanAdminCreateUsers,
         can_admin_make_admins: newCanAdminMakeAdmins,
         initial_credits: newInitialCredits,
+        allowed_countries: newAllowedCountries.length > 0 ? newAllowedCountries : undefined,
+        allowed_features: newAllowedFeatures.length > 0 ? newAllowedFeatures : undefined,
       });
       toast.success('Organization created');
       setShowCreateModal(false);
       setNewName(''); setNewSlug(''); setNewSeats(5);
       setNewCanAdminCreateUsers(false); setNewCanAdminMakeAdmins(false); setNewInitialCredits(3);
+      setNewAllowedCountries([]); setNewAllowedFeatures([]);
       fetchOrgs();
+    } catch (err: any) {
+      toast.error(err.message);
+    }
+  };
+
+  const openEditOrg = () => {
+    if (!selectedOrg) return;
+    setEditName(selectedOrg.name);
+    setEditSeats(selectedOrg.max_seats);
+    setEditCanAdminCreateUsers(selectedOrg.can_admin_create_users);
+    setEditCanAdminMakeAdmins(selectedOrg.can_admin_make_admins);
+    setEditInitialCredits(selectedOrg.initial_credits);
+    setEditAllowedCountries(selectedOrg.allowed_countries || []);
+    setEditAllowedFeatures(selectedOrg.allowed_features || []);
+    setShowEditOrgModal(true);
+  };
+
+  const handleEditOrg = async () => {
+    if (!selectedOrg) return;
+    try {
+      const updated = await orgAPI.updateOrg(selectedOrg.id, {
+        name: editName,
+        max_seats: editSeats,
+        can_admin_create_users: editCanAdminCreateUsers,
+        can_admin_make_admins: editCanAdminMakeAdmins,
+        initial_credits: editInitialCredits,
+        allowed_countries: editAllowedCountries,
+        allowed_features: editAllowedFeatures,
+      });
+      toast.success('Organization updated');
+      setShowEditOrgModal(false);
+      setSelectedOrg(updated);
+      fetchOrgs();
+    } catch (err: any) {
+      toast.error(err.message);
+    }
+  };
+
+  const fetchOrgUsage = async () => {
+    if (!selectedOrg) return;
+    try {
+      const usage = await orgAPI.getOrgUsage(selectedOrg.id);
+      setOrgUsage(usage);
+      setShowUsagePanel(true);
     } catch (err: any) {
       toast.error(err.message);
     }
@@ -251,6 +349,18 @@ export default function OrganizationManagement() {
         <Coins className="w-2.5 h-2.5" />
         {org.initial_credits} initial cr.
       </span>
+      {org.allowed_countries && org.allowed_countries.length > 0 && (
+        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-cyan-500/15 text-cyan-400 text-[10px] font-semibold tracking-wide">
+          <Globe className="w-2.5 h-2.5" />
+          {org.allowed_countries.length} countries
+        </span>
+      )}
+      {org.allowed_features && org.allowed_features.length > 0 && (
+        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-purple-500/15 text-purple-400 text-[10px] font-semibold tracking-wide">
+          <Zap className="w-2.5 h-2.5" />
+          {org.allowed_features.length} features
+        </span>
+      )}
     </div>
   );
 
@@ -267,14 +377,16 @@ export default function OrganizationManagement() {
           <button onClick={fetchOrgs} className="p-2 text-[var(--text-muted)] hover:text-[var(--text-secondary)] rounded-lg transition-colors">
             <RefreshCw className="w-4 h-4" />
           </button>
-          <button
-            onClick={() => setShowCreateModal(true)}
-            className="flex items-center gap-1.5 px-3 py-2 bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--bg-root)] text-xs font-semibold rounded-xl transition-all"
-            style={{ fontFamily: 'var(--font-heading)' }}
-          >
-            <Plus className="w-3.5 h-3.5" />
-            Create Org
-          </button>
+          {isSuperAdmin && (
+            <button
+              onClick={() => setShowCreateModal(true)}
+              className="flex items-center gap-1.5 px-3 py-2 bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--bg-root)] text-xs font-semibold rounded-xl transition-all"
+              style={{ fontFamily: 'var(--font-heading)' }}
+            >
+              <Plus className="w-3.5 h-3.5" />
+              Create Org
+            </button>
+          )}
         </div>
       </div>
 
@@ -340,6 +452,14 @@ export default function OrganizationManagement() {
                     <span className="text-lg font-bold text-[var(--text-primary)]">{selectedOrg.initial_credits}</span>
                   </div>
                   <div className="flex items-end justify-end gap-2">
+                    {isSuperAdmin && (
+                      <button onClick={openEditOrg} className="p-2 text-[var(--text-muted)] hover:text-cyan-400 hover:bg-cyan-400/10 rounded-lg transition-colors" title="Edit org settings">
+                        <Settings className="w-4 h-4" />
+                      </button>
+                    )}
+                    <button onClick={fetchOrgUsage} className="p-2 text-[var(--text-muted)] hover:text-amber-400 hover:bg-amber-400/10 rounded-lg transition-colors" title="Credit usage breakdown">
+                      <BarChart3 className="w-4 h-4" />
+                    </button>
                     <button onClick={() => setShowInviteModal(true)} className="p-2 text-[var(--text-muted)] hover:text-purple-400 hover:bg-purple-400/10 rounded-lg transition-colors" title="Invite member">
                       <Send className="w-4 h-4" />
                     </button>
@@ -348,15 +468,83 @@ export default function OrganizationManagement() {
                         <UserPlus className="w-4 h-4" />
                       </button>
                     )}
-                    <button onClick={() => setShowCreditModal(true)} className="p-2 text-[var(--text-muted)] hover:text-[var(--accent)] hover:bg-[var(--accent)]/10 rounded-lg transition-colors" title="Grant credits">
-                      <Coins className="w-4 h-4" />
-                    </button>
+                    {isSuperAdmin && (
+                      <button onClick={() => setShowCreditModal(true)} className="p-2 text-[var(--text-muted)] hover:text-[var(--accent)] hover:bg-[var(--accent)]/10 rounded-lg transition-colors" title="Grant credits">
+                        <Coins className="w-4 h-4" />
+                      </button>
+                    )}
                   </div>
                 </div>
 
                 {/* Permission badges in detail header */}
                 <PermissionBadges org={selectedOrg} />
               </div>
+
+              {/* Geofencing & Features Info */}
+              {((selectedOrg.allowed_countries && selectedOrg.allowed_countries.length > 0) || (selectedOrg.allowed_features && selectedOrg.allowed_features.length > 0)) && (
+                <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/60 p-4">
+                  {selectedOrg.allowed_countries && selectedOrg.allowed_countries.length > 0 && (
+                    <div className="mb-3">
+                      <h3 className="text-sm font-semibold text-[var(--text-secondary)] mb-2" style={{ fontFamily: 'var(--font-heading)' }}>
+                        <Globe className="w-4 h-4 inline mr-1.5 text-cyan-400" />Geofencing
+                      </h3>
+                      <div className="flex flex-wrap gap-1.5">
+                        {selectedOrg.allowed_countries.map(code => {
+                          const country = COMMON_COUNTRIES.find(c => c.code === code);
+                          return (
+                            <span key={code} className="px-2 py-0.5 rounded-md bg-cyan-500/10 text-cyan-400 text-[11px] font-medium" style={{ fontFamily: 'var(--font-mono)' }}>
+                              {country ? country.name : code}
+                            </span>
+                          );
+                        })}
+                      </div>
+                      <p className="text-[10px] text-[var(--text-muted)] mt-1.5">Users outside these countries will be blocked from using the platform.</p>
+                    </div>
+                  )}
+                  {selectedOrg.allowed_features && selectedOrg.allowed_features.length > 0 && (
+                    <div>
+                      <h3 className="text-sm font-semibold text-[var(--text-secondary)] mb-2" style={{ fontFamily: 'var(--font-heading)' }}>
+                        <Zap className="w-4 h-4 inline mr-1.5 text-purple-400" />Allowed Features
+                      </h3>
+                      <div className="flex flex-wrap gap-1.5">
+                        {selectedOrg.allowed_features.map(feat => {
+                          const feature = AVAILABLE_FEATURES.find(f => f.key === feat);
+                          return (
+                            <span key={feat} className="px-2 py-0.5 rounded-md bg-purple-500/10 text-purple-400 text-[11px] font-medium">
+                              {feature ? feature.label : feat}
+                            </span>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Credit Usage Breakdown */}
+              {showUsagePanel && orgUsage.length > 0 && (
+                <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/60 p-4">
+                  <div className="flex items-center justify-between mb-3">
+                    <h3 className="text-sm font-semibold text-[var(--text-secondary)]" style={{ fontFamily: 'var(--font-heading)' }}>
+                      <BarChart3 className="w-4 h-4 inline mr-1.5 text-amber-400" />Credit Usage by Member
+                    </h3>
+                    <button onClick={() => setShowUsagePanel(false)} className="p-1 text-[var(--text-subtle)] hover:text-[var(--text-secondary)] rounded transition-colors">
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                  <div className="space-y-2">
+                    {orgUsage.map((u) => (
+                      <div key={u.user_id} className="flex items-center justify-between py-1.5 px-3 rounded-lg hover:bg-white/[0.02]">
+                        <div>
+                          <span className="text-sm font-medium text-[var(--text-primary)]">{u.username}</span>
+                          <span className="text-xs text-[var(--text-muted)] ml-2">{u.email}</span>
+                        </div>
+                        <span className="text-sm font-bold text-amber-400" style={{ fontFamily: 'var(--font-mono)' }}>{u.credits_used}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
 
               {/* Members */}
               <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/60 p-4">
@@ -446,6 +634,50 @@ export default function OrganizationManagement() {
               <div>
                 <label className={labelCls} style={{ fontFamily: 'var(--font-mono)' }}>Default credits for new users</label>
                 <input type="number" value={newInitialCredits} onChange={(e) => setNewInitialCredits(Number(e.target.value))} min={0} max={100000} className={inputCls} />
+              </div>
+
+              {/* Geofencing */}
+              <div>
+                <label className={labelCls} style={{ fontFamily: 'var(--font-mono)' }}>
+                  <Globe className="w-3 h-3 inline mr-1" />Geofencing (allowed countries)
+                </label>
+                <div className="flex flex-wrap gap-1.5 max-h-28 overflow-y-auto p-2 bg-[var(--bg-input)] border border-[var(--border-subtle)] rounded-xl">
+                  {COMMON_COUNTRIES.map(c => (
+                    <button
+                      key={c.code}
+                      type="button"
+                      onClick={() => setNewAllowedCountries(prev => prev.includes(c.code) ? prev.filter(x => x !== c.code) : [...prev, c.code])}
+                      className={`px-2 py-0.5 text-[11px] font-medium rounded-md transition-colors ${
+                        newAllowedCountries.includes(c.code) ? 'bg-cyan-500/20 text-cyan-400 border border-cyan-500/30' : 'bg-[var(--bg-elevated)] text-[var(--text-muted)] hover:text-[var(--text-secondary)] border border-transparent'
+                      }`}
+                    >
+                      {c.code} — {c.name}
+                    </button>
+                  ))}
+                </div>
+                <p className="text-[10px] text-[var(--text-subtle)] mt-1">Leave empty to allow all countries.</p>
+              </div>
+
+              {/* Allowed Features */}
+              <div>
+                <label className={labelCls} style={{ fontFamily: 'var(--font-mono)' }}>
+                  <Zap className="w-3 h-3 inline mr-1" />Allowed Features
+                </label>
+                <div className="flex flex-wrap gap-1.5 p-2 bg-[var(--bg-input)] border border-[var(--border-subtle)] rounded-xl">
+                  {AVAILABLE_FEATURES.map(f => (
+                    <button
+                      key={f.key}
+                      type="button"
+                      onClick={() => setNewAllowedFeatures(prev => prev.includes(f.key) ? prev.filter(x => x !== f.key) : [...prev, f.key])}
+                      className={`px-2 py-0.5 text-[11px] font-medium rounded-md transition-colors ${
+                        newAllowedFeatures.includes(f.key) ? 'bg-purple-500/20 text-purple-400 border border-purple-500/30' : 'bg-[var(--bg-elevated)] text-[var(--text-muted)] hover:text-[var(--text-secondary)] border border-transparent'
+                      }`}
+                    >
+                      {f.label}
+                    </button>
+                  ))}
+                </div>
+                <p className="text-[10px] text-[var(--text-subtle)] mt-1">Leave empty to allow all features.</p>
               </div>
 
               {/* Permission checkboxes */}
@@ -539,6 +771,107 @@ export default function OrganizationManagement() {
       {/* ────────────────────────────────────────────────────────── */}
       {/*  Create User in Org Modal                                 */}
       {/* ────────────────────────────────────────────────────────── */}
+      {/* ────────────────────────────────────────────────────────── */}
+      {/*  Edit Org Modal                                          */}
+      {/* ────────────────────────────────────────────────────────── */}
+      {showEditOrgModal && selectedOrg && (
+        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 backdrop-blur-sm" onClick={() => setShowEditOrgModal(false)}>
+          <div className="w-full max-w-lg mx-4 rounded-2xl border border-[var(--border-default)] bg-[var(--bg-surface)] p-6 max-h-[90vh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center justify-between mb-4">
+              <h3 className="text-lg font-bold text-[var(--text-primary)]" style={{ fontFamily: 'var(--font-heading)' }}>
+                <Settings className="w-4 h-4 inline mr-1.5" />Edit {selectedOrg.name}
+              </h3>
+              <button onClick={() => setShowEditOrgModal(false)} className="p-1 text-[var(--text-muted)] hover:text-[var(--text-primary)] rounded-lg transition-colors">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="space-y-3">
+              <div>
+                <label className={labelCls} style={{ fontFamily: 'var(--font-mono)' }}>Name</label>
+                <input type="text" value={editName} onChange={(e) => setEditName(e.target.value)} className={inputCls} />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className={labelCls} style={{ fontFamily: 'var(--font-mono)' }}>Max Seats</label>
+                  <input type="number" value={editSeats} onChange={(e) => setEditSeats(Number(e.target.value))} min={1} max={1000} className={inputCls} />
+                </div>
+                <div>
+                  <label className={labelCls} style={{ fontFamily: 'var(--font-mono)' }}>Initial Credits</label>
+                  <input type="number" value={editInitialCredits} onChange={(e) => setEditInitialCredits(Number(e.target.value))} min={0} max={100000} className={inputCls} />
+                </div>
+              </div>
+
+              {/* Geofencing */}
+              <div>
+                <label className={labelCls} style={{ fontFamily: 'var(--font-mono)' }}>
+                  <Globe className="w-3 h-3 inline mr-1 text-cyan-400" />Geofencing (allowed countries)
+                </label>
+                <div className="flex flex-wrap gap-1.5 max-h-28 overflow-y-auto p-2 bg-[var(--bg-input)] border border-[var(--border-subtle)] rounded-xl">
+                  {COMMON_COUNTRIES.map(c => (
+                    <button
+                      key={c.code}
+                      type="button"
+                      onClick={() => setEditAllowedCountries(prev => prev.includes(c.code) ? prev.filter(x => x !== c.code) : [...prev, c.code])}
+                      className={`px-2 py-0.5 text-[11px] font-medium rounded-md transition-colors ${
+                        editAllowedCountries.includes(c.code) ? 'bg-cyan-500/20 text-cyan-400 border border-cyan-500/30' : 'bg-[var(--bg-elevated)] text-[var(--text-muted)] hover:text-[var(--text-secondary)] border border-transparent'
+                      }`}
+                    >
+                      {c.code} — {c.name}
+                    </button>
+                  ))}
+                </div>
+                {editAllowedCountries.length > 0 && (
+                  <div className="flex items-center gap-2 mt-1.5">
+                    <span className="text-[10px] text-cyan-400" style={{ fontFamily: 'var(--font-mono)' }}>{editAllowedCountries.length} selected</span>
+                    <button type="button" onClick={() => setEditAllowedCountries([])} className="text-[10px] text-[var(--text-muted)] hover:text-[var(--error)] transition-colors">Clear all</button>
+                  </div>
+                )}
+                <p className="text-[10px] text-[var(--text-subtle)] mt-1">Empty = allow all countries.</p>
+              </div>
+
+              {/* Allowed Features */}
+              <div>
+                <label className={labelCls} style={{ fontFamily: 'var(--font-mono)' }}>
+                  <Zap className="w-3 h-3 inline mr-1 text-purple-400" />Allowed Features
+                </label>
+                <div className="flex flex-wrap gap-1.5 p-2 bg-[var(--bg-input)] border border-[var(--border-subtle)] rounded-xl">
+                  {AVAILABLE_FEATURES.map(f => (
+                    <button
+                      key={f.key}
+                      type="button"
+                      onClick={() => setEditAllowedFeatures(prev => prev.includes(f.key) ? prev.filter(x => x !== f.key) : [...prev, f.key])}
+                      className={`px-2 py-0.5 text-[11px] font-medium rounded-md transition-colors ${
+                        editAllowedFeatures.includes(f.key) ? 'bg-purple-500/20 text-purple-400 border border-purple-500/30' : 'bg-[var(--bg-elevated)] text-[var(--text-muted)] hover:text-[var(--text-secondary)] border border-transparent'
+                      }`}
+                    >
+                      {f.label}
+                    </button>
+                  ))}
+                </div>
+                <p className="text-[10px] text-[var(--text-subtle)] mt-1">Empty = allow all features.</p>
+              </div>
+
+              {/* Permission checkboxes */}
+              <div className="space-y-2 pt-1">
+                <label className="flex items-center gap-2.5 cursor-pointer group">
+                  <input type="checkbox" checked={editCanAdminCreateUsers} onChange={(e) => setEditCanAdminCreateUsers(e.target.checked)} className="w-4 h-4 rounded border-[var(--border-subtle)] bg-[var(--bg-input)] text-[var(--accent)] focus:ring-[var(--accent)] focus:ring-offset-0" />
+                  <span className="text-sm text-[var(--text-secondary)] group-hover:text-[var(--text-primary)] transition-colors">Allow org admins to create users</span>
+                </label>
+                <label className="flex items-center gap-2.5 cursor-pointer group">
+                  <input type="checkbox" checked={editCanAdminMakeAdmins} onChange={(e) => setEditCanAdminMakeAdmins(e.target.checked)} className="w-4 h-4 rounded border-[var(--border-subtle)] bg-[var(--bg-input)] text-[var(--accent)] focus:ring-[var(--accent)] focus:ring-offset-0" />
+                  <span className="text-sm text-[var(--text-secondary)] group-hover:text-[var(--text-primary)] transition-colors">Allow org admins to promote admins</span>
+                </label>
+              </div>
+
+              <div className="flex gap-3 pt-2">
+                <button onClick={() => setShowEditOrgModal(false)} className={cancelBtnCls}>Cancel</button>
+                <button onClick={handleEditOrg} className="flex-1 py-2.5 bg-cyan-500 hover:bg-cyan-600 text-white text-sm font-semibold rounded-xl transition-all" style={{ fontFamily: 'var(--font-heading)' }}>Save Changes</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
       {showCreateUserModal && selectedOrg && (
         <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 backdrop-blur-sm" onClick={resetCreateUserModal}>
           <div className="w-full max-w-md mx-4 rounded-2xl border border-[var(--border-default)] bg-[var(--bg-surface)] p-6" onClick={(e) => e.stopPropagation()}>

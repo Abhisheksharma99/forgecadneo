@@ -18,6 +18,7 @@ import {
   Eye,
   Trash2,
 } from 'lucide-react';
+import toast from 'react-hot-toast';
 import { useViewerState, MATERIAL_PRESETS, type ViewMode } from './useViewerState';
 
 const VIEW_MODES: { mode: ViewMode; icon: typeof Box; label: string }[] = [
@@ -60,20 +61,38 @@ export function ViewerToolbar() {
 
   const handleScreenshot = () => {
     const canvas = document.querySelector('.stl-viewer-container canvas') as HTMLCanvasElement;
-    if (!canvas) return;
-    canvas.toBlob((blob) => {
-      if (!blob) return;
-      try {
-        navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
-      } catch {
-        // Fallback: download
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = 'screenshot.png';
-        a.click();
-        URL.revokeObjectURL(url);
+    if (!canvas) {
+      toast.error('No 3D viewer found');
+      return;
+    }
+
+    canvas.toBlob(async (blob) => {
+      if (!blob) {
+        toast.error('Failed to capture screenshot');
+        return;
       }
+
+      // Try clipboard first (requires HTTPS + focus + permissions)
+      try {
+        if (navigator.clipboard && typeof ClipboardItem !== 'undefined') {
+          await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+          toast.success('Screenshot copied to clipboard');
+          return;
+        }
+      } catch {
+        // Clipboard unavailable or denied — fall through to download
+      }
+
+      // Fallback: download the file
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `forgecad-screenshot-${Date.now()}.png`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      toast.success('Screenshot downloaded');
     }, 'image/png');
   };
 

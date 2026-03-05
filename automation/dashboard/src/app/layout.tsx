@@ -5,9 +5,9 @@ import { Sidebar } from "@/components/layout/sidebar";
 import { Toaster } from "@/components/ui/sonner";
 
 export const metadata: Metadata = {
-  title: "ForgeCadNeo — Marketing Automation Dashboard",
+  title: "FlowForge — AI Automation Platform",
   description:
-    "Marketing automation dashboard for ForgeCadNeo: monitor Reddit, manage content, track directories, and control n8n workflows.",
+    "AI-powered automation platform: build workflows with chat, visualize node graphs, monitor Reddit, manage content, and control n8n workflows.",
 };
 
 export default function RootLayout({

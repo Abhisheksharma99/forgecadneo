@@ -10,6 +10,13 @@ import type {
   DirectoryStatus,
   N8nWorkflow,
   N8nExecution,
+  LatestRedditPost,
+  ScanRequest,
+  ScanResult,
+  KeywordSuggestionsResult,
+  RedditPostRequest,
+  RedditPostResult,
+  RedditPostConfig,
   ApiResponse,
 } from "@/types";
 
@@ -165,10 +172,17 @@ export function useRunWorkflow() {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: async (id: string) => {
+    mutationFn: async ({
+      id,
+      body,
+    }: {
+      id: string;
+      body?: Record<string, unknown>;
+    }) => {
       return fetchApi<unknown>(`/api/n8n/workflows/${id}/run`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        body: body ? JSON.stringify(body) : undefined,
       });
     },
     onSuccess: () => {
@@ -184,5 +198,83 @@ export function useExecutions() {
     queryKey: ["n8n-executions"],
     queryFn: () => fetchApi<N8nExecution[]>("/api/n8n/executions"),
     refetchInterval: REFETCH_INTERVAL,
+  });
+}
+
+// ─── Reddit Scanner ────────────────────────────────────────────────────────
+
+export function useScanReddit() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: async (scanRequest: ScanRequest) => {
+      return fetchApi<ScanResult>("/api/reddit/scan", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(scanRequest),
+      });
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["reddit-matches"] });
+    },
+  });
+}
+
+// ─── Keyword Suggestions ──────────────────────────────────────────────────
+
+export function useSuggestKeywords() {
+  return useMutation({
+    mutationFn: async ({
+      keywords,
+      subreddits,
+    }: {
+      keywords: string[];
+      subreddits?: string[];
+    }) => {
+      return fetchApi<KeywordSuggestionsResult>(
+        "/api/reddit/suggest-keywords",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ keywords, subreddits }),
+        }
+      );
+    },
+  });
+}
+
+// ─── Reddit Posting ──────────────────────────────────────────────────────────
+
+export function useRedditPostConfig() {
+  return useQuery<RedditPostConfig>({
+    queryKey: ["reddit-post-config"],
+    queryFn: () => fetchApi<RedditPostConfig>("/api/reddit/post"),
+  });
+}
+
+export function useRedditPost() {
+  return useMutation({
+    mutationFn: async (postRequest: RedditPostRequest) => {
+      return fetchApi<RedditPostResult>("/api/reddit/post", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(postRequest),
+      });
+    },
+  });
+}
+
+// ─── Latest Reddit Posts ───────────────────────────────────────────────────
+
+export function useLatestPosts(subreddit?: string) {
+  const params = new URLSearchParams();
+  if (subreddit) params.set("subreddit", subreddit);
+  const queryString = params.toString();
+  const url = `/api/reddit/latest${queryString ? `?${queryString}` : ""}`;
+
+  return useQuery<LatestRedditPost[]>({
+    queryKey: ["reddit-latest", subreddit],
+    queryFn: () => fetchApi<LatestRedditPost[]>(url),
+    refetchInterval: 60_000, // refresh every 60 seconds
   });
 }

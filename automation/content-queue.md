@@ -1,5 +1,5 @@
 ## Post 1 — Launch Announcement
-- status: pending
+- status: scheduled
 - platform: twitter,linkedin
 - scheduled: 2026-03-05
 - twitter: We just launched ForgeCadNeo — upload a 2D engineering drawing, get a manufacturing-grade 3D STEP file back in minutes. No more spending 4+ hours manually recreating legacy drawings in SolidWorks. Try it free.

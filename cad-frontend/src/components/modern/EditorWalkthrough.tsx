@@ -2,8 +2,12 @@
  * EditorWalkthrough — Step-by-step guided tour of the Model Editor.
  * Highlights key UI areas with a spotlight overlay and descriptive tooltips.
  * Auto-shows on first visit (localStorage), can be restarted from the header.
+ *
+ * Mobile-aware: uses separate step definitions for mobile (no sidebar targets)
+ * and forces center/bottom placement so tooltips stay visible above the viewer.
  */
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { X, ChevronLeft, ChevronRight, HelpCircle } from 'lucide-react';
 
 const STORAGE_KEY = 'forgecad-walkthrough-seen';
@@ -15,6 +19,8 @@ export interface WalkthroughStep {
   description: string;
   /** Which side of the target to place the tooltip */
   placement: 'top' | 'bottom' | 'left' | 'right' | 'center';
+  /** If true, skip this step on mobile */
+  desktopOnly?: boolean;
 }
 
 const DEFAULT_STEPS: WalkthroughStep[] = [
@@ -45,6 +51,7 @@ const DEFAULT_STEPS: WalkthroughStep[] = [
     description:
       'Describe changes in plain language — "make the holes larger", "add fillets to all edges", "change height to 30mm". The AI will update your model instantly.',
     placement: 'left',
+    desktopOnly: true,
   },
   {
     target: '[data-tour="params-tab"]',
@@ -52,6 +59,7 @@ const DEFAULT_STEPS: WalkthroughStep[] = [
     description:
       'Adjust numeric dimensions like width, height, bore diameter, and fillet radius with sliders. Click "Apply" to recompile the model with your changes.',
     placement: 'left',
+    desktopOnly: true,
   },
   {
     target: '[data-tour="code-tab"]',
@@ -59,6 +67,15 @@ const DEFAULT_STEPS: WalkthroughStep[] = [
     description:
       'View and edit the generated OpenSCAD code directly. Changes are compiled in real-time via WebAssembly — no server needed.',
     placement: 'left',
+    desktopOnly: true,
+  },
+  {
+    target: null,
+    title: 'Chat, Params & Code',
+    description:
+      'Tap the floating button at the bottom-right to open the assistant panel. From there you can chat with AI, adjust parameter sliders, or edit the OpenSCAD code directly.',
+    placement: 'center',
+    desktopOnly: false,
   },
   {
     target: '[data-tour="timeline"]',
@@ -97,20 +114,50 @@ function getTargetRect(selector: string | null): DOMRect | null {
   return el.getBoundingClientRect();
 }
 
+function useIsMobileWalkthrough() {
+  const [mobile, setMobile] = useState(
+    () => typeof window !== 'undefined' && window.innerWidth < 768,
+  );
+  useEffect(() => {
+    const mq = window.matchMedia('(max-width: 767px)');
+    setMobile(mq.matches);
+    const h = (e: MediaQueryListEvent) => setMobile(e.matches);
+    mq.addEventListener('change', h);
+    return () => mq.removeEventListener('change', h);
+  }, []);
+  return mobile;
+}
+
 export default function EditorWalkthrough({
   isOpen,
   onClose,
-  steps = DEFAULT_STEPS,
+  steps: rawSteps = DEFAULT_STEPS,
 }: EditorWalkthroughProps) {
+  const isMobile = useIsMobileWalkthrough();
   const [currentStep, setCurrentStep] = useState(0);
   const [targetRect, setTargetRect] = useState<DOMRect | null>(null);
+  const tooltipRef = useRef<HTMLDivElement>(null);
+
+  // Filter steps: on mobile skip desktopOnly steps, and the mobile-only
+  // "Chat, Params & Code" center card (desktopOnly: false) is kept only on mobile.
+  const steps = useMemo(() => {
+    if (isMobile) {
+      // Remove steps that target desktop-only sidebar elements
+      return rawSteps.filter((s) => !s.desktopOnly);
+    }
+    // On desktop, remove the mobile-only explanatory card
+    return rawSteps.filter(
+      (s) => s.desktopOnly === undefined || s.desktopOnly === true,
+    );
+  }, [rawSteps, isMobile]);
 
   const step = steps[currentStep];
 
   // Measure target element position
   const measureTarget = useCallback(() => {
     if (!step) return;
-    setTargetRect(getTargetRect(step.target));
+    const rect = getTargetRect(step.target);
+    setTargetRect(rect);
   }, [step]);
 
   useEffect(() => {
@@ -145,17 +192,46 @@ export default function EditorWalkthrough({
     onClose();
   }, [onClose]);
 
-  // Tooltip position calculation
+  // Tooltip position calculation — mobile always centers or positions below target
   const tooltipStyle = useMemo(() => {
+    const centered: React.CSSProperties = {
+      position: 'fixed',
+      top: '50%',
+      left: '50%',
+      transform: 'translate(-50%, -50%)',
+    };
+
     if (!step || step.placement === 'center' || !targetRect) {
-      return {
-        position: 'fixed' as const,
-        top: '50%',
-        left: '50%',
-        transform: 'translate(-50%, -50%)',
-      };
+      return centered;
     }
 
+    // On mobile: always place tooltip centered horizontally,
+    // either above or below the target — never left/right
+    if (isMobile) {
+      const tooltipHeight = 220; // approximate
+      const spaceBelow = window.innerHeight - targetRect.bottom;
+      const spaceAbove = targetRect.top;
+      const pad = 12;
+
+      const style: React.CSSProperties = {
+        position: 'fixed',
+        left: '50%',
+        transform: 'translateX(-50%)',
+      };
+
+      if (spaceBelow > tooltipHeight + pad) {
+        style.top = targetRect.bottom + pad;
+      } else if (spaceAbove > tooltipHeight + pad) {
+        style.bottom = window.innerHeight - targetRect.top + pad;
+      } else {
+        // Fallback: center
+        return centered;
+      }
+
+      return style;
+    }
+
+    // Desktop: original placement logic
     const pad = 16;
     const style: React.CSSProperties = { position: 'fixed' };
 
@@ -183,11 +259,13 @@ export default function EditorWalkthrough({
     }
 
     return style;
-  }, [step, targetRect]);
+  }, [step, targetRect, isMobile]);
 
   // Spotlight clip path
   const spotlightPath = useMemo(() => {
     if (!targetRect || step?.placement === 'center') return undefined;
+    // On mobile, if target doesn't exist in DOM, skip spotlight
+    if (isMobile && !targetRect) return undefined;
     const pad = 8;
     const r = 12;
     const x = targetRect.left - pad;
@@ -212,15 +290,16 @@ export default function EditorWalkthrough({
       Q ${x} ${y} ${x + r} ${y}
       Z
     `;
-  }, [targetRect, step]);
+  }, [targetRect, step, isMobile]);
 
   if (!isOpen || !step) return null;
 
   const isFirst = currentStep === 0;
   const isLast = currentStep === steps.length - 1;
 
-  return (
-    <div className="fixed inset-0 z-[200]" style={{ pointerEvents: 'auto' }}>
+  // Portal to body so the overlay is always above everything (3D viewer, mobile FAB, etc.)
+  return createPortal(
+    <div className="fixed inset-0 z-[100000]" style={{ pointerEvents: 'auto' }}>
       {/* Dark overlay with spotlight cutout */}
       <svg
         className="absolute inset-0 w-full h-full"
@@ -238,8 +317,9 @@ export default function EditorWalkthrough({
 
       {/* Tooltip card */}
       <div
+        ref={tooltipRef}
         style={tooltipStyle}
-        className="z-[201] w-[340px] max-w-[calc(100vw-32px)] rounded-2xl border border-[var(--border-default)] bg-[var(--bg-surface)] shadow-2xl"
+        className="z-[100001] w-[340px] max-w-[calc(100vw-32px)] rounded-2xl border border-[var(--border-default)] bg-[var(--bg-surface)] shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="p-5">
@@ -315,23 +395,30 @@ export default function EditorWalkthrough({
           ))}
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 
-/** Hook to manage walkthrough visibility with localStorage persistence */
-export function useWalkthrough() {
+/** Hook to manage walkthrough visibility with localStorage persistence.
+ *  Accepts an optional `ready` flag — the auto-show only fires once ready is true,
+ *  so that session recovery / compilation finishes before the tour starts.
+ */
+export function useWalkthrough(ready = true) {
   const [isOpen, setIsOpen] = useState(false);
+  const hasAutoShown = useRef(false);
 
-  // Auto-show on first visit
+  // Auto-show on first visit, but only once the editor is ready
   useEffect(() => {
+    if (!ready || hasAutoShown.current) return;
     const seen = localStorage.getItem(STORAGE_KEY);
     if (!seen) {
-      // Small delay so the editor has time to mount its elements
-      const timer = setTimeout(() => setIsOpen(true), 1500);
+      hasAutoShown.current = true;
+      // Delay so the editor has time to mount its data-tour elements
+      const timer = setTimeout(() => setIsOpen(true), 1200);
       return () => clearTimeout(timer);
     }
-  }, []);
+  }, [ready]);
 
   const open = useCallback(() => setIsOpen(true), []);
   const close = useCallback(() => {
@@ -342,15 +429,16 @@ export function useWalkthrough() {
   return { isOpen, open, close };
 }
 
-/** Small help button to restart the tour */
+/** Visible pill button to (re)start the tour */
 export function WalkthroughTrigger({ onClick }: { onClick: () => void }) {
   return (
     <button
       onClick={onClick}
-      className="p-2 text-[var(--text-muted)] hover:text-[var(--accent)] hover:bg-[var(--accent)]/10 rounded-lg transition-colors"
-      title="Restart editor tour"
+      className="flex items-center gap-1 px-2.5 py-1 text-[var(--accent)] bg-[var(--accent)]/10 hover:bg-[var(--accent)]/20 border border-[var(--accent)]/25 hover:border-[var(--accent)]/40 rounded-lg transition-all flex-shrink-0"
+      title="Take the editor tour"
     >
-      <HelpCircle className="w-4 h-4" />
+      <HelpCircle className="w-3.5 h-3.5" />
+      <span className="text-[11px] font-semibold" style={{ fontFamily: 'var(--font-mono)' }}>Tour</span>
     </button>
   );
 }

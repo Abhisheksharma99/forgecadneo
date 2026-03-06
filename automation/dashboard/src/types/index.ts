@@ -324,6 +324,30 @@ export interface ContentGenerationResult {
   characterCount: number;
 }
 
+// ─── Product Catalog ─────────────────────────────────────────────────────────
+
+export type ProductTone = "helpful" | "casual" | "technical" | "enthusiastic";
+
+export interface Product {
+  id: string;
+  name: string;
+  tagline: string;
+  description: string;
+  url: string;
+  category: string;
+  features: string[];
+  keywords: string[];
+  defaultTone: ProductTone;
+  isDefault: boolean;
+  createdAt: string;
+}
+
+export interface GeneratedPost {
+  title: string;
+  body: string;
+  method: "ai" | "template";
+}
+
 // ─── API Response Wrapper ───────────────────────────────────────────────────
 export interface ApiResponse<T> {
   data: T;

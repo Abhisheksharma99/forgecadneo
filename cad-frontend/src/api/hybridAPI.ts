@@ -9,7 +9,7 @@
  * This is the RECOMMENDED approach for 2D-to-3D conversion.
  */
 
-import { authFetch, API_BASE, extractErrorMessage } from './client';
+import { authFetch, API_BASE, extractErrorMessage, safeResponseJson } from './client';
 
 export interface HybridParameter {
   name: string;
@@ -116,7 +116,7 @@ export async function generateFromDrawing(
   });
 
   if (!response.ok) {
-    const error = await response.json();
+    const error = await safeResponseJson(response);
     throw new Error(extractErrorMessage(error, 'Generation failed'));
   }
 
@@ -139,7 +139,7 @@ export async function generateFromText(
   });
 
   if (!response.ok) {
-    const error = await response.json();
+    const error = await safeResponseJson(response);
     throw new Error(extractErrorMessage(error, 'Generation failed'));
   }
 
@@ -174,7 +174,7 @@ export async function generateFromIntent(intent: {
   });
 
   if (!response.ok) {
-    const error = await response.json();
+    const error = await safeResponseJson(response);
     throw new Error(extractErrorMessage(error, 'Generation failed'));
   }
 
@@ -198,7 +198,7 @@ export async function updateModel(
   });
 
   if (!response.ok) {
-    const error = await response.json();
+    const error = await safeResponseJson(response);
     throw new Error(extractErrorMessage(error, 'Update failed'));
   }
 
@@ -221,7 +221,7 @@ export async function executeScadCode(
   });
 
   if (!response.ok) {
-    const error = await response.json();
+    const error = await safeResponseJson(response);
     throw new Error(extractErrorMessage(error, 'Execution failed'));
   }
 
@@ -239,7 +239,7 @@ export async function exportStep(sessionId: string): Promise<{ success: boolean;
   });
 
   if (!response.ok) {
-    const error = await response.json();
+    const error = await safeResponseJson(response);
     throw new Error(extractErrorMessage(error, 'STEP export failed'));
   }
 
@@ -341,7 +341,7 @@ export async function chatRefine(
   });
 
   if (!response.ok) {
-    const error = await response.json();
+    const error = await safeResponseJson(response);
     console.error('[chatRefine API] Error response:', error);
     console.error('[chatRefine API] Session ID that failed:', sessionId);
     throw new Error(extractErrorMessage(error, 'Chat refinement failed'));
@@ -364,7 +364,7 @@ export async function undoChange(sessionId: string): Promise<{
   });
 
   if (!response.ok) {
-    const error = await response.json();
+    const error = await safeResponseJson(response);
     throw new Error(extractErrorMessage(error, 'Undo failed'));
   }
 
@@ -395,7 +395,7 @@ export async function applyParameters(
   });
 
   if (!response.ok) {
-    const error = await response.json();
+    const error = await safeResponseJson(response);
     console.error('[applyParameters] Error response:', error);
     console.error('[applyParameters] Session ID that failed:', sessionId);
     throw new Error(extractErrorMessage(error, 'Parameter update failed'));
@@ -417,7 +417,7 @@ export async function exportStepDirect(scadCode: string): Promise<{ success: boo
   });
 
   if (!response.ok) {
-    const error = await response.json();
+    const error = await safeResponseJson(response);
     throw new Error(extractErrorMessage(error, 'Direct STEP export failed'));
   }
 
@@ -510,7 +510,7 @@ export async function createFromPrompt(
   }
 
   if (!response.ok) {
-    const error = await response.json();
+    const error = await safeResponseJson(response);
     throw new Error(extractErrorMessage(error, 'Creation failed'));
   }
 
@@ -534,7 +534,7 @@ export async function refineModel(
   });
 
   if (!response.ok) {
-    const error = await response.json();
+    const error = await safeResponseJson(response);
     throw new Error(extractErrorMessage(error, 'Refinement failed'));
   }
 
@@ -555,7 +555,7 @@ export async function updateSessionDescription(
   });
 
   if (!response.ok) {
-    const error = await response.json();
+    const error = await safeResponseJson(response);
     throw new Error(extractErrorMessage(error, 'Update failed'));
   }
 
@@ -571,7 +571,7 @@ export async function deleteSession(sessionId: string): Promise<{ success: boole
   });
 
   if (!response.ok) {
-    const error = await response.json();
+    const error = await safeResponseJson(response);
     throw new Error(extractErrorMessage(error, 'Delete failed'));
   }
 
@@ -596,7 +596,7 @@ export async function uploadCrops(
   });
 
   if (!response.ok) {
-    const error = await response.json();
+    const error = await safeResponseJson(response);
     throw new Error(extractErrorMessage(error, 'Upload failed'));
   }
 
@@ -622,7 +622,7 @@ export async function deleteCrop(
   });
 
   if (!response.ok) {
-    const error = await response.json();
+    const error = await safeResponseJson(response);
     throw new Error(extractErrorMessage(error, 'Delete failed'));
   }
 

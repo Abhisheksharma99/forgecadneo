@@ -132,6 +132,8 @@ export function useOpenSCAD() {
       } else {
         retryingRef.current = false;
         console.warn('[useOpenSCAD] Worker response has no output!');
+        setError(new Error('OpenSCAD compilation produced no output. The code may be invalid.'));
+        setIsError(true);
       }
       setIsCompiling(false);
     }

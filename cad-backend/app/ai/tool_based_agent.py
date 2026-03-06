@@ -504,22 +504,34 @@ def process_with_tools(
 
                 # Call inner agent for code generation (with retry on incomplete code)
                 code = None
-                for attempt in range(2):
-                    code = call_inner_agent(
-                        messages_to_send=messages_to_send,
-                        base_code=base_code,
-                        user_text=text if attempt == 0 else f"{text}\n\nIMPORTANT: You MUST include actual 3D geometry (cube, cylinder, difference, etc.), not just variable declarations. Generate the COMPLETE OpenSCAD code with all geometry operations.",
-                        error=error,
-                        model_key=model_key,
-                        thinking=thinking,
-                    )
+                try:
+                    for attempt in range(2):
+                        code = call_inner_agent(
+                            messages_to_send=messages_to_send,
+                            base_code=base_code,
+                            user_text=text if attempt == 0 else f"{text}\n\nIMPORTANT: You MUST include actual 3D geometry (cube, cylinder, difference, etc.), not just variable declarations. Generate the COMPLETE OpenSCAD code with all geometry operations.",
+                            error=error,
+                            model_key=model_key,
+                            thinking=thinking,
+                        )
 
-                    if code and code != "404" and has_geometry(code):
-                        break
-                    elif attempt == 0 and code and not has_geometry(code):
-                        print(f"[Agent] Attempt {attempt+1}: Code has no geometry primitives, retrying...")
-                    else:
-                        break
+                        if code and code != "404" and has_geometry(code):
+                            break
+                        elif attempt == 0 and code and not has_geometry(code):
+                            print(f"[Agent] Attempt {attempt+1}: Code has no geometry primitives, retrying...")
+                        else:
+                            break
+                except Exception as inner_err:
+                    print(f"[Agent] ERROR in inner agent: {inner_err}")
+                    import traceback
+                    traceback.print_exc()
+                    return {
+                        "message": f"Code generation failed: {str(inner_err)}",
+                        "code": current_code or "",
+                        "success": False,
+                        "tool_used": "build_parametric_model",
+                        "parameters": [],
+                    }
 
                 if not code or code == "404":
                     return {
@@ -544,6 +556,8 @@ def process_with_tools(
                 from app.ai.scad_generator import SCADGenerator
                 gen = SCADGenerator.__new__(SCADGenerator)
                 parameters = gen._extract_parameters(code)
+
+                print(f"[Agent] Code generation successful ({len(code)} chars, {len(parameters)} params)")
 
                 return {
                     "message": text_response or ("I've updated the model." if base_code else "I've created the model."),
@@ -634,11 +648,22 @@ def process_with_tools(
                 "parameters": parameters,
             }
 
-        # Pure conversational response
+        # Pure conversational response — only "success" if we already have code (refinement)
+        if current_code:
+            return {
+                "message": text_response or "I'm not sure how to help with that.",
+                "code": current_code,
+                "success": True,
+                "tool_used": "none",
+                "parameters": [],
+            }
+
+        # No code generated at all — this is a failure for creation endpoints
+        print(f"[Agent] No tool called and no code generated. Text response: {text_response[:200] if text_response else '(empty)'}")
         return {
-            "message": text_response or "I'm not sure how to help with that.",
-            "code": current_code or "",
-            "success": True,
+            "message": text_response or "I couldn't generate a 3D model from that prompt. Please try being more specific about the shape you want.",
+            "code": "",
+            "success": False,
             "tool_used": "none",
             "parameters": [],
         }

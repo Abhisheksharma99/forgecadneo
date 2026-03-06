@@ -23,6 +23,8 @@ import type {
   HashtagSuggestion,
   ContentGenerationResult,
   OutreachSequence,
+  Product,
+  GeneratedPost,
   ApiResponse,
 } from "@/types";
 
@@ -404,6 +406,77 @@ export function useGenerateOutreachSequence() {
       targetAudience?: string;
     }) => {
       return fetchApi<OutreachSequence>("/api/outreach/generate-sequence", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(request),
+      });
+    },
+  });
+}
+
+// ─── Products ──────────────────────────────────────────────────────────────
+
+export function useProducts() {
+  return useQuery<Product[]>({
+    queryKey: ["products"],
+    queryFn: () => fetchApi<Product[]>("/api/products"),
+    refetchInterval: REFETCH_INTERVAL,
+  });
+}
+
+export function useAddProduct() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: async (product: Omit<Product, "id" | "createdAt">) => {
+      return fetchApi<Product>("/api/products", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(product),
+      });
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["products"] });
+    },
+  });
+}
+
+export function useUpdateProduct() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: async (product: Partial<Product> & { id: string }) => {
+      return fetchApi<Product>("/api/products", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(product),
+      });
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["products"] });
+    },
+  });
+}
+
+export function useDeleteProduct() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: async (id: string) => {
+      return fetchApi<{ deleted: boolean }>(`/api/products?id=${encodeURIComponent(id)}`, {
+        method: "DELETE",
+      });
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["products"] });
+    },
+  });
+}
+
+export function useGenerateProductPost() {
+  return useMutation({
+    mutationFn: async (request: { productId: string; subreddit: string }) => {
+      return fetchApi<GeneratedPost>("/api/products/generate-post", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(request),

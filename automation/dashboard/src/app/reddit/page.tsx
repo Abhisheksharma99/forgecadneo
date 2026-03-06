@@ -17,6 +17,7 @@ import {
   X,
   Eye,
   Wand2,
+  Package,
 } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -51,10 +52,12 @@ import {
   useSuggestKeywords,
   useRedditPost,
   useRedditPostConfig,
+  useProducts,
+  useGenerateProductPost,
 } from "@/hooks/use-data";
 import { ReplyGeneratorDialog } from "@/components/reddit/reply-generator";
 import { toast } from "sonner";
-import type { RedditMatch, LatestRedditPost, KeywordSuggestion, SuggestedSubreddit } from "@/types";
+import type { RedditMatch, LatestRedditPost, KeywordSuggestion, SuggestedSubreddit, Product } from "@/types";
 
 // ─── Shared post info for reply generator ────────────────────────────────────
 interface ReplyPostInfo {
@@ -855,9 +858,36 @@ function ComposePostTab() {
   const [linkUrl, setLinkUrl] = useState<string>("");
   const [postType, setPostType] = useState<"text" | "link">("text");
   const [showPreview, setShowPreview] = useState(false);
+  const [selectedProductId, setSelectedProductId] = useState<string>("");
 
   const { data: postConfig } = useRedditPostConfig();
+  const { data: products } = useProducts();
   const postMutation = useRedditPost();
+  const generatePostMutation = useGenerateProductPost();
+
+  const handleGeneratePost = useCallback(() => {
+    if (!selectedProductId || selectedProductId === "__none__") {
+      toast.error("Select a product first");
+      return;
+    }
+    const sub = subreddit.trim().replace(/^r\//, "") || "cad";
+    generatePostMutation.mutate(
+      { productId: selectedProductId, subreddit: sub },
+      {
+        onSuccess: (data) => {
+          setTitle(data.title);
+          setText(data.body);
+          setPostType("text");
+          toast.success(
+            data.method === "ai"
+              ? "Post generated with AI"
+              : "Post generated from template"
+          );
+        },
+        onError: (err) => toast.error(err.message),
+      }
+    );
+  }, [selectedProductId, subreddit, generatePostMutation]);
 
   const handleSubmit = useCallback(() => {
     if (!subreddit.trim()) {
@@ -932,6 +962,52 @@ function ComposePostTab() {
           </div>
         </CardContent>
       </Card>
+
+      {/* Product Selector + Generate Post */}
+      {products && products.length > 0 && (
+        <Card className="border-[var(--color-forge-border-default)] bg-[var(--color-forge-bg-card)]">
+          <CardContent className="pt-6">
+            <div className="flex items-end gap-3">
+              <div className="flex-1 space-y-1.5">
+                <Label className="text-xs text-[var(--color-forge-text-muted)] flex items-center gap-1">
+                  <Package className="h-3 w-3" />
+                  Product
+                </Label>
+                <Select value={selectedProductId} onValueChange={setSelectedProductId}>
+                  <SelectTrigger className="border-[var(--color-forge-border-default)] bg-[var(--color-forge-bg-elevated)]">
+                    <SelectValue placeholder="Select a product..." />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="__none__">None</SelectItem>
+                    {products.map((p: Product) => (
+                      <SelectItem key={p.id} value={p.id}>
+                        {p.name}{p.isDefault ? " (Default)" : ""}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <Button
+                onClick={handleGeneratePost}
+                disabled={generatePostMutation.isPending || !selectedProductId || selectedProductId === "__none__"}
+                className="bg-[var(--color-forge-secondary)] text-white hover:bg-[var(--color-forge-secondary)]/90"
+              >
+                {generatePostMutation.isPending ? (
+                  <>
+                    <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                    Generating...
+                  </>
+                ) : (
+                  <>
+                    <Sparkles className="mr-2 h-4 w-4" />
+                    Generate Post
+                  </>
+                )}
+              </Button>
+            </div>
+          </CardContent>
+        </Card>
+      )}
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         {/* Compose Form */}

@@ -127,9 +127,40 @@ def get_model_config(model_key: str) -> ModelConfig:
     raise ValueError(f"Unknown model: {model_key}. Available: {list(AVAILABLE_MODELS.keys())}")
 
 
+def _convert_pdf_to_png(pdf_path: str) -> str:
+    """Convert first page of a PDF to a PNG image. Returns path to the PNG."""
+    try:
+        import fitz  # pymupdf
+    except ImportError:
+        raise ValueError(
+            "PDF support requires pymupdf. Install it with: pip install pymupdf"
+        )
+
+    doc = fitz.open(pdf_path)
+    page = doc[0]
+    # Render at 2x resolution for engineering drawing clarity
+    # Cap at 4000px on longest side to avoid oversized images
+    zoom = 2
+    pix = page.get_pixmap(matrix=fitz.Matrix(zoom, zoom))
+    if max(pix.width, pix.height) > 4000:
+        scale = 4000 / max(pix.width, pix.height)
+        pix = page.get_pixmap(matrix=fitz.Matrix(zoom * scale, zoom * scale))
+    png_path = pdf_path.rsplit(".", 1)[0] + ".png"
+    pix.save(png_path)
+    doc.close()
+    print(f"[PDF] Converted {pdf_path} → {png_path} ({pix.width}x{pix.height})")
+    return png_path
+
+
 def encode_image(image_path: str) -> tuple:
-    """Encode image to base64 and get media type"""
+    """Encode image to base64 and get media type. Converts PDFs to PNG first."""
     ext = Path(image_path).suffix.lower()
+
+    # Convert PDF to PNG before encoding
+    if ext == ".pdf":
+        image_path = _convert_pdf_to_png(image_path)
+        ext = ".png"
+
     media_types = {
         ".png": "image/png",
         ".jpg": "image/jpeg",

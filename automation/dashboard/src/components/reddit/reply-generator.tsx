@@ -10,6 +10,7 @@ import {
   MessageSquare,
   Send,
   Mail,
+  Package,
 } from "lucide-react";
 import {
   Dialog,
@@ -30,6 +31,8 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { toast } from "sonner";
+import { useProducts } from "@/hooks/use-data";
+import type { Product } from "@/types";
 
 interface PostInfo {
   title: string;
@@ -50,6 +53,8 @@ type Tone = "helpful" | "casual" | "technical" | "enthusiastic";
 type ReplyType = "comment" | "dm" | "standalone_post";
 
 export function ReplyGeneratorDialog({ post, open, onClose }: ReplyGeneratorProps) {
+  const { data: products } = useProducts();
+  const [selectedProductId, setSelectedProductId] = useState<string>("");
   const [productName, setProductName] = useState("");
   const [productDescription, setProductDescription] = useState("");
   const [productUrl, setProductUrl] = useState("");
@@ -58,6 +63,26 @@ export function ReplyGeneratorDialog({ post, open, onClose }: ReplyGeneratorProp
   const [generatedReply, setGeneratedReply] = useState("");
   const [isGenerating, setIsGenerating] = useState(false);
   const [method, setMethod] = useState<string>("");
+
+  const handleProductSelect = useCallback(
+    (productId: string) => {
+      setSelectedProductId(productId);
+      if (productId === "__none__") {
+        setProductName("");
+        setProductDescription("");
+        setProductUrl("");
+        return;
+      }
+      const product = products?.find((p: Product) => p.id === productId);
+      if (product) {
+        setProductName(product.name);
+        setProductDescription(product.description);
+        setProductUrl(product.url);
+        if (product.defaultTone) setTone(product.defaultTone);
+      }
+    },
+    [products]
+  );
 
   const handleGenerate = useCallback(async () => {
     if (!post) return;
@@ -181,6 +206,29 @@ export function ReplyGeneratorDialog({ post, open, onClose }: ReplyGeneratorProp
               </Select>
             </div>
           </div>
+
+          {/* Product Selector */}
+          {products && products.length > 0 && (
+            <div className="space-y-1.5">
+              <Label className="text-xs text-[var(--color-forge-text-muted)] flex items-center gap-1">
+                <Package className="h-3 w-3" />
+                Select Product
+              </Label>
+              <Select value={selectedProductId} onValueChange={handleProductSelect}>
+                <SelectTrigger className="h-8 text-xs border-[var(--color-forge-border-default)] bg-[var(--color-forge-bg-elevated)]">
+                  <SelectValue placeholder="Choose a product..." />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="__none__">No product (pure value reply)</SelectItem>
+                  {products.map((p: Product) => (
+                    <SelectItem key={p.id} value={p.id}>
+                      {p.name}{p.isDefault ? " (Default)" : ""}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          )}
 
           {/* Product Info (optional) */}
           <div className="space-y-2">

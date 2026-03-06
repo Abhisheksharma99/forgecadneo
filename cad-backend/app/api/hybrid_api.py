@@ -178,6 +178,9 @@ async def generate_from_drawing(
         scad_code = result["code"]
         parameters = result["parameters"]
 
+        if not scad_code or not scad_code.strip():
+            raise HTTPException(500, "AI returned empty code. Please try again with a more specific prompt.")
+
         print(f"[hybrid] Tool used: {result['tool_used']}")
         print(f"[hybrid] Generated code length: {len(scad_code)}")
 
@@ -211,6 +214,11 @@ async def generate_from_drawing(
             print(f"[generate-from-drawing] ✅ Session verified in database: {session_id}")
         else:
             print(f"[generate-from-drawing] ❌ CRITICAL: Session NOT found after creation: {session_id}")
+
+        # Check if client is still connected before deducting credits
+        if await request.is_disconnected():
+            print(f"[generate-from-drawing] Client disconnected — session saved but credits NOT deducted. session_id={session_id}")
+            return {"success": False, "message": "Client disconnected"}
 
         # Deduct credit AFTER successful generation
         deduct_credit_for_user(db, current_user, request, session_id=session_id, action="generation")
@@ -445,10 +453,17 @@ async def create_from_prompt(
         )
 
         if not result["success"]:
+            print(f"[create-from-prompt] Generation failed: {result.get('message', 'Unknown error')}")
             raise HTTPException(500, f"Generation failed: {result.get('message', 'Unknown error')}")
 
         scad_code = result["code"]
         parameters = result["parameters"]
+
+        if not scad_code or not scad_code.strip():
+            print(f"[create-from-prompt] Empty code returned despite success flag")
+            raise HTTPException(500, "AI returned empty code. Please try again with a more specific prompt.")
+
+        print(f"[create-from-prompt] Generation succeeded ({len(scad_code)} chars)")
 
         # Store session (include drawing_path so refinements can reference the image)
         store = get_session_store()
@@ -469,8 +484,15 @@ async def create_from_prompt(
         ]
         store.update_session(session_id, chat_history=chat_history)
 
+        # Check if client is still connected before deducting credits
+        # (nginx may have timed out the connection during the long AI call)
+        if await request.is_disconnected():
+            print(f"[create-from-prompt] Client disconnected — session saved but credits NOT deducted. session_id={session_id}")
+            return {"success": False, "message": "Client disconnected"}
+
         # Deduct credit AFTER successful generation (not before)
         deduct_credit_for_user(db, current_user, request, session_id=session_id, action="generation")
+        print(f"[create-from-prompt] Credit deducted, session_id={session_id}")
 
         return {
             "success": True,

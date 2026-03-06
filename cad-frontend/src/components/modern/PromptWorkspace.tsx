@@ -189,7 +189,9 @@ export function PromptWorkspace() {
   // Convert STL blob to ArrayBuffer for viewer
   useEffect(() => {
     if (stlBlob) {
-      stlBlob.arrayBuffer().then(setStlData);
+      stlBlob.arrayBuffer().then(setStlData).catch((err) => {
+        console.error('[PromptWorkspace] Failed to read STL blob:', err);
+      });
     }
   }, [stlBlob]);
 

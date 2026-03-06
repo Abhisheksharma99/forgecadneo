@@ -3,7 +3,7 @@
  * NOTE: Auth endpoints use raw fetch (not authFetch) because they manage
  * their own cookie-based authentication flow.
  */
-import { API_BASE, extractErrorMessage } from './client';
+import { API_BASE, extractErrorMessage, safeResponseJson } from './client';
 
 export interface LoginRequest {
   email: string;
@@ -64,7 +64,7 @@ export const authAPI = {
     });
 
     if (!response.ok) {
-      const error = await response.json();
+      const error = await safeResponseJson(response);
       throw new Error(extractErrorMessage(error, 'Registration failed'));
     }
 
@@ -80,7 +80,7 @@ export const authAPI = {
     });
 
     if (!response.ok) {
-      const error = await response.json();
+      const error = await safeResponseJson(response);
 
       // Handle structured error with code (e.g. email not verified)
       if (error.detail && typeof error.detail === 'object' && !Array.isArray(error.detail) && error.detail.code) {
@@ -140,7 +140,7 @@ export const authAPI = {
     });
 
     if (!response.ok) {
-      const error = await response.json();
+      const error = await safeResponseJson(response);
       throw new Error(extractErrorMessage(error, 'Verification failed'));
     }
 
@@ -156,7 +156,7 @@ export const authAPI = {
     });
 
     if (!response.ok) {
-      const error = await response.json();
+      const error = await safeResponseJson(response);
       throw new Error(extractErrorMessage(error, 'Verification failed'));
     }
 
@@ -172,7 +172,7 @@ export const authAPI = {
     });
 
     if (!response.ok) {
-      const error = await response.json();
+      const error = await safeResponseJson(response);
       throw new Error(extractErrorMessage(error, 'Failed to resend verification'));
     }
 
@@ -188,7 +188,7 @@ export const authAPI = {
     });
 
     if (!response.ok) {
-      const error = await response.json();
+      const error = await safeResponseJson(response);
       throw new Error(extractErrorMessage(error, 'Profile update failed'));
     }
 
@@ -202,7 +202,7 @@ export const authAPI = {
     });
 
     if (!response.ok) {
-      const error = await response.json();
+      const error = await safeResponseJson(response);
       throw new Error(extractErrorMessage(error, 'Account deletion failed'));
     }
   },
@@ -214,7 +214,7 @@ export const authAPI = {
     });
 
     if (!response.ok) {
-      const error = await response.json();
+      const error = await safeResponseJson(response);
       throw new Error(extractErrorMessage(error, 'Failed to logout all devices'));
     }
   },
@@ -231,7 +231,7 @@ export const authAPI = {
     });
 
     if (!response.ok) {
-      const error = await response.json();
+      const error = await safeResponseJson(response);
       throw new Error(extractErrorMessage(error, 'Password change failed'));
     }
   },
@@ -245,7 +245,7 @@ export const authAPI = {
     });
 
     if (!response.ok) {
-      const error = await response.json();
+      const error = await safeResponseJson(response);
       throw new Error(extractErrorMessage(error, 'Failed to send password reset'));
     }
 
@@ -261,7 +261,7 @@ export const authAPI = {
     });
 
     if (!response.ok) {
-      const error = await response.json();
+      const error = await safeResponseJson(response);
       throw new Error(extractErrorMessage(error, 'Password reset failed'));
     }
 
@@ -277,7 +277,7 @@ export const authAPI = {
     });
 
     if (!response.ok) {
-      const error = await response.json();
+      const error = await safeResponseJson(response);
       throw new Error(extractErrorMessage(error, 'Password reset failed'));
     }
 

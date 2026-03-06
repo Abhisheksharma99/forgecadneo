@@ -31,6 +31,29 @@ export function extractErrorMessage(error: any, fallback: string): string {
   return String(detail);
 }
 
+/**
+ * Safely parse a response as JSON. If the response is HTML (e.g. nginx 504
+ * timeout page), returns a structured error instead of crashing on JSON.parse.
+ */
+export async function safeResponseJson(response: Response): Promise<any> {
+  const text = await response.text();
+  try {
+    return JSON.parse(text);
+  } catch {
+    // HTML error page from nginx (504 Gateway Timeout, 502 Bad Gateway, etc.)
+    if (text.includes('<!DOCTYPE') || text.includes('<html')) {
+      if (response.status === 504 || response.status === 0) {
+        return { detail: 'Request timed out. The AI model is taking too long — please try a simpler prompt or a faster model.' };
+      }
+      if (response.status === 502) {
+        return { detail: 'Server is temporarily unavailable. Please try again in a moment.' };
+      }
+      return { detail: `Server error (${response.status}). Please try again.` };
+    }
+    return { detail: text || `Request failed (${response.status})` };
+  }
+}
+
 /** Track in-flight refresh so concurrent 401s don't trigger multiple refreshes */
 let refreshPromise: Promise<boolean> | null = null;
 

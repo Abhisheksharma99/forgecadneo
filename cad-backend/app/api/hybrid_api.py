@@ -31,8 +31,10 @@ import json
 import traceback
 import re
 
+from sqlalchemy.orm import Session
+from app.core.database import get_db
 from app.core.security import get_current_user, get_optional_user
-from app.dependencies.credits import require_credit, require_credit_chat_refine
+from app.dependencies.credits import require_credit, require_credit_available, require_credit_chat_refine, deduct_credit_for_user
 from app.models.user import User
 from app.middleware.rate_limit import limiter, get_tier_limit
 
@@ -65,7 +67,8 @@ async def generate_from_drawing(
     request: Request,
     file: UploadFile = File(..., description="Engineering drawing (PNG/JPG)"),
     model: Optional[str] = Query(None, description="AI model to use (e.g., gpt-4o, gemini-2.0-flash)"),
-    current_user: User = Depends(require_credit)
+    current_user: User = Depends(require_credit_available),
+    db: Session = Depends(get_db),
 ):
     """
     Generate 3D model from engineering drawing using NeoCad approach.
@@ -209,6 +212,9 @@ async def generate_from_drawing(
         else:
             print(f"[generate-from-drawing] ❌ CRITICAL: Session NOT found after creation: {session_id}")
 
+        # Deduct credit AFTER successful generation
+        deduct_credit_for_user(db, current_user, request, session_id=session_id, action="generation")
+
         return {
             "success": True,
             "session_id": session_id,
@@ -233,7 +239,8 @@ async def generate_from_drawing(
 async def generate_from_intent(
     request: Request,
     intent: Dict[str, Any] = Body(..., description="CAD Intent JSON"),
-    current_user: User = Depends(require_credit)
+    current_user: User = Depends(require_credit_available),
+    db: Session = Depends(get_db),
 ):
     """
     Generate 3D model from structured CAD intent.
@@ -282,6 +289,9 @@ async def generate_from_intent(
             user_id=str(current_user.id)
         )
 
+        # Deduct credit AFTER successful generation
+        deduct_credit_for_user(db, current_user, request, session_id=session_id, action="generation")
+
         return {
             "success": True,
             "session_id": session_id,
@@ -305,7 +315,8 @@ async def generate_from_text(
     request: Request,
     description: str = Body(..., embed=True, description="Text description of the part"),
     dimensions: Optional[Dict[str, Any]] = Body(None, description="Optional dimensions"),
-    current_user: User = Depends(require_credit)
+    current_user: User = Depends(require_credit_available),
+    db: Session = Depends(get_db),
 ):
     """
     Generate 3D model from text description.
@@ -344,6 +355,9 @@ async def generate_from_text(
             user_id=str(current_user.id)
         )
 
+        # Deduct credit AFTER successful generation
+        deduct_credit_for_user(db, current_user, request, session_id=session_id, action="generation")
+
         return {
             "success": True,
             "session_id": session_id,
@@ -368,7 +382,8 @@ async def generate_from_text(
 async def create_from_prompt(
     request: Request,
     model: Optional[str] = Query(None, description="AI model to use"),
-    current_user: User = Depends(require_credit)
+    current_user: User = Depends(require_credit_available),
+    db: Session = Depends(get_db),
 ):
     """
     Create a 3D model directly from a text prompt, optionally with an image/PDF attachment.
@@ -453,6 +468,9 @@ async def create_from_prompt(
             {"role": "assistant", "content": scad_code}
         ]
         store.update_session(session_id, chat_history=chat_history)
+
+        # Deduct credit AFTER successful generation (not before)
+        deduct_credit_for_user(db, current_user, request, session_id=session_id, action="generation")
 
         return {
             "success": True,

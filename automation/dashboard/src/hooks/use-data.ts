@@ -17,6 +17,12 @@ import type {
   RedditPostRequest,
   RedditPostResult,
   RedditPostConfig,
+  LinkedInPost,
+  LinkedInOutreachMessage,
+  Tweet,
+  HashtagSuggestion,
+  ContentGenerationResult,
+  OutreachSequence,
   ApiResponse,
 } from "@/types";
 
@@ -276,5 +282,132 @@ export function useLatestPosts(subreddit?: string) {
     queryKey: ["reddit-latest", subreddit],
     queryFn: () => fetchApi<LatestRedditPost[]>(url),
     refetchInterval: 60_000, // refresh every 60 seconds
+  });
+}
+
+// ─── LinkedIn Post Generation ──────────────────────────────────────────────
+
+export function useGenerateLinkedInPost() {
+  return useMutation({
+    mutationFn: async (request: {
+      postType: string;
+      topic: string;
+      tone?: string;
+      productName?: string;
+      productDescription?: string;
+      hashtags?: string[];
+    }) => {
+      return fetchApi<LinkedInPost>("/api/linkedin/generate-post", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(request),
+      });
+    },
+  });
+}
+
+// ─── LinkedIn Outreach Generation ──────────────────────────────────────────
+
+export function useGenerateLinkedInOutreach() {
+  return useMutation({
+    mutationFn: async (request: {
+      messageType: string;
+      recipientName: string;
+      recipientTitle?: string;
+      recipientCompany?: string;
+      context?: string;
+      productName?: string;
+      productDescription?: string;
+      tone?: string;
+    }) => {
+      return fetchApi<LinkedInOutreachMessage>("/api/linkedin/generate-outreach", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(request),
+      });
+    },
+  });
+}
+
+// ─── Tweet Generation ──────────────────────────────────────────────────────
+
+export function useGenerateTweet() {
+  return useMutation({
+    mutationFn: async (request: {
+      topic: string;
+      tone?: string;
+      isThread?: boolean;
+      threadLength?: number;
+      hashtags?: string[];
+      productName?: string;
+      productDescription?: string;
+    }) => {
+      return fetchApi<Tweet>("/api/twitter/generate-tweet", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(request),
+      });
+    },
+  });
+}
+
+// ─── Hashtag Suggestions ──────────────────────────────────────────────────
+
+export function useSuggestHashtags() {
+  return useMutation({
+    mutationFn: async (request: {
+      topic: string;
+      platform?: string;
+      count?: number;
+    }) => {
+      return fetchApi<{ suggestions: HashtagSuggestion[]; topic: string }>("/api/twitter/suggest-hashtags", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(request),
+      });
+    },
+  });
+}
+
+// ─── Universal Content Generation ──────────────────────────────────────────
+
+export function useGenerateContent() {
+  return useMutation({
+    mutationFn: async (request: {
+      platform: string;
+      contentType: string;
+      topic: string;
+      tone?: string;
+      productName?: string;
+      productDescription?: string;
+      additionalContext?: string;
+    }) => {
+      return fetchApi<ContentGenerationResult>("/api/content/generate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(request),
+      });
+    },
+  });
+}
+
+// ─── Outreach Sequence Generation ──────────────────────────────────────────
+
+export function useGenerateOutreachSequence() {
+  return useMutation({
+    mutationFn: async (request: {
+      platform: string;
+      goal: string;
+      steps?: number;
+      productName?: string;
+      productDescription?: string;
+      targetAudience?: string;
+    }) => {
+      return fetchApi<OutreachSequence>("/api/outreach/generate-sequence", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(request),
+      });
+    },
   });
 }

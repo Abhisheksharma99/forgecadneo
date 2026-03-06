@@ -16,6 +16,7 @@ import {
   Plus,
   X,
   Eye,
+  Wand2,
 } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -51,8 +52,19 @@ import {
   useRedditPost,
   useRedditPostConfig,
 } from "@/hooks/use-data";
+import { ReplyGeneratorDialog } from "@/components/reddit/reply-generator";
 import { toast } from "sonner";
 import type { RedditMatch, LatestRedditPost, KeywordSuggestion, SuggestedSubreddit } from "@/types";
+
+// ─── Shared post info for reply generator ────────────────────────────────────
+interface ReplyPostInfo {
+  title: string;
+  content?: string;
+  subreddit: string;
+  author: string;
+  url: string;
+  score?: number;
+}
 
 // ─── Constants ──────────────────────────────────────────────────────────────
 
@@ -88,6 +100,14 @@ type SortDirection = "asc" | "desc";
 // ─── Page Component ─────────────────────────────────────────────────────────
 
 export default function RedditPage() {
+  const [replyPost, setReplyPost] = useState<ReplyPostInfo | null>(null);
+  const [replyOpen, setReplyOpen] = useState(false);
+
+  const openReplyGenerator = useCallback((post: ReplyPostInfo) => {
+    setReplyPost(post);
+    setReplyOpen(true);
+  }, []);
+
   return (
     <div className="space-y-8">
       {/* Page Header */}
@@ -124,28 +144,35 @@ export default function RedditPage() {
         </TabsList>
 
         <TabsContent value="matches">
-          <KeywordMatchesTab />
+          <KeywordMatchesTab onReply={openReplyGenerator} />
         </TabsContent>
 
         <TabsContent value="scanner">
-          <LiveScannerTab />
+          <LiveScannerTab onReply={openReplyGenerator} />
         </TabsContent>
 
         <TabsContent value="latest">
-          <LatestPostsTab />
+          <LatestPostsTab onReply={openReplyGenerator} />
         </TabsContent>
 
         <TabsContent value="compose">
           <ComposePostTab />
         </TabsContent>
       </Tabs>
+
+      {/* Reply Generator Dialog */}
+      <ReplyGeneratorDialog
+        post={replyPost}
+        open={replyOpen}
+        onClose={() => setReplyOpen(false)}
+      />
     </div>
   );
 }
 
 // ─── Tab 1: Keyword Matches ─────────────────────────────────────────────────
 
-function KeywordMatchesTab() {
+function KeywordMatchesTab({ onReply }: { onReply: (post: ReplyPostInfo) => void }) {
   const [subredditFilter, setSubredditFilter] = useState<string>("all");
   const [keywordFilter, setKeywordFilter] = useState<string>("all");
   const [sortField, setSortField] = useState<MatchSortField>("created_utc");
@@ -282,6 +309,7 @@ function KeywordMatchesTab() {
         toggleSort={toggleSort}
         sortField={sortField}
         sortDir={sortDir}
+        onReply={onReply}
       />
     </div>
   );
@@ -289,7 +317,7 @@ function KeywordMatchesTab() {
 
 // ─── Tab 2: Live Scanner ────────────────────────────────────────────────────
 
-function LiveScannerTab() {
+function LiveScannerTab({ onReply }: { onReply: (post: ReplyPostInfo) => void }) {
   const [keywordsInput, setKeywordsInput] = useState<string>(
     DEFAULT_KEYWORDS.join(", ")
   );
@@ -697,14 +725,32 @@ function LiveScannerTab() {
                           {match.hours_old}h
                         </TableCell>
                         <TableCell>
-                          <a
-                            href={match.url}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex items-center justify-center rounded-md p-2 text-[var(--color-forge-text-muted)] transition-colors hover:bg-[var(--color-forge-bg-elevated)] hover:text-[var(--color-forge-accent)]"
-                          >
-                            <ExternalLink className="h-4 w-4" />
-                          </a>
+                          <div className="flex items-center gap-1">
+                            <button
+                              onClick={() =>
+                                onReply({
+                                  title: match.title,
+                                  content: match.selftext_preview,
+                                  subreddit: match.subreddit,
+                                  author: match.author,
+                                  url: match.url,
+                                  score: match.score,
+                                })
+                              }
+                              className="inline-flex items-center justify-center rounded-md p-2 text-[var(--color-forge-text-muted)] transition-colors hover:bg-[var(--color-forge-accent-muted)] hover:text-[var(--color-forge-accent)]"
+                              title="Generate reply"
+                            >
+                              <Wand2 className="h-4 w-4" />
+                            </button>
+                            <a
+                              href={match.url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center justify-center rounded-md p-2 text-[var(--color-forge-text-muted)] transition-colors hover:bg-[var(--color-forge-bg-elevated)] hover:text-[var(--color-forge-accent)]"
+                            >
+                              <ExternalLink className="h-4 w-4" />
+                            </a>
+                          </div>
                         </TableCell>
                       </TableRow>
                     ))}
@@ -725,7 +771,7 @@ function LiveScannerTab() {
 
 // ─── Tab 3: Latest Posts ────────────────────────────────────────────────────
 
-function LatestPostsTab() {
+function LatestPostsTab({ onReply }: { onReply: (post: ReplyPostInfo) => void }) {
   const [selectedSubreddit, setSelectedSubreddit] = useState<string>("cad");
 
   const { data: posts, isLoading } = useLatestPosts(selectedSubreddit);
@@ -787,7 +833,7 @@ function LatestPostsTab() {
             </div>
           ) : posts && posts.length > 0 ? (
             <div className="overflow-x-auto">
-              <LatestPostsTable posts={posts} />
+              <LatestPostsTable posts={posts} onReply={onReply} />
             </div>
           ) : (
             <p className="py-8 text-center text-sm text-[var(--color-forge-text-muted)]">
@@ -1108,12 +1154,14 @@ function MatchesTable({
   toggleSort,
   sortField,
   sortDir,
+  onReply,
 }: {
   matches: RedditMatch[];
   isLoading: boolean;
   toggleSort: (field: MatchSortField) => void;
   sortField: MatchSortField;
   sortDir: SortDirection;
+  onReply: (post: ReplyPostInfo) => void;
 }) {
   return (
     <Card className="border-[var(--color-forge-border-default)] bg-[var(--color-forge-bg-card)]">
@@ -1227,14 +1275,32 @@ function MatchesTable({
                       })}
                     </TableCell>
                     <TableCell>
-                      <a
-                        href={match.url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center justify-center rounded-md p-2 text-[var(--color-forge-text-muted)] transition-colors hover:bg-[var(--color-forge-bg-elevated)] hover:text-[var(--color-forge-accent)]"
-                      >
-                        <ExternalLink className="h-4 w-4" />
-                      </a>
+                      <div className="flex items-center gap-1">
+                        <button
+                          onClick={() =>
+                            onReply({
+                              title: match.title,
+                              content: match.selftext_preview,
+                              subreddit: match.subreddit,
+                              author: match.author,
+                              url: match.url,
+                              score: match.score,
+                            })
+                          }
+                          className="inline-flex items-center justify-center rounded-md p-2 text-[var(--color-forge-text-muted)] transition-colors hover:bg-[var(--color-forge-accent-muted)] hover:text-[var(--color-forge-accent)]"
+                          title="Generate reply"
+                        >
+                          <Wand2 className="h-4 w-4" />
+                        </button>
+                        <a
+                          href={match.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center justify-center rounded-md p-2 text-[var(--color-forge-text-muted)] transition-colors hover:bg-[var(--color-forge-bg-elevated)] hover:text-[var(--color-forge-accent)]"
+                        >
+                          <ExternalLink className="h-4 w-4" />
+                        </a>
+                      </div>
                     </TableCell>
                   </TableRow>
                 ))}
@@ -1257,7 +1323,7 @@ function MatchesTable({
   );
 }
 
-function LatestPostsTable({ posts }: { posts: LatestRedditPost[] }) {
+function LatestPostsTable({ posts, onReply }: { posts: LatestRedditPost[]; onReply: (post: ReplyPostInfo) => void }) {
   return (
     <Table>
       <TableHeader>
@@ -1311,14 +1377,32 @@ function LatestPostsTable({ posts }: { posts: LatestRedditPost[] }) {
                 : `${post.hours_old.toFixed(1)}h`}
             </TableCell>
             <TableCell>
-              <a
-                href={post.url}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center justify-center rounded-md p-2 text-[var(--color-forge-text-muted)] transition-colors hover:bg-[var(--color-forge-bg-elevated)] hover:text-[var(--color-forge-accent)]"
-              >
-                <ExternalLink className="h-4 w-4" />
-              </a>
+              <div className="flex items-center gap-1">
+                <button
+                  onClick={() =>
+                    onReply({
+                      title: post.title,
+                      content: post.selftext_preview,
+                      subreddit: post.subreddit,
+                      author: post.author,
+                      url: post.url,
+                      score: post.score,
+                    })
+                  }
+                  className="inline-flex items-center justify-center rounded-md p-2 text-[var(--color-forge-text-muted)] transition-colors hover:bg-[var(--color-forge-accent-muted)] hover:text-[var(--color-forge-accent)]"
+                  title="Generate reply"
+                >
+                  <Wand2 className="h-4 w-4" />
+                </button>
+                <a
+                  href={post.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center justify-center rounded-md p-2 text-[var(--color-forge-text-muted)] transition-colors hover:bg-[var(--color-forge-bg-elevated)] hover:text-[var(--color-forge-accent)]"
+                >
+                  <ExternalLink className="h-4 w-4" />
+                </a>
+              </div>
             </TableCell>
           </TableRow>
         ))}

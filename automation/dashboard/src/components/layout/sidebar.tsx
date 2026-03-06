@@ -14,6 +14,11 @@ import {
   Zap,
   MessageSquareCode,
   Megaphone,
+  BookOpen,
+  Linkedin,
+  Twitter,
+  Users,
+  Rocket,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -36,9 +41,14 @@ const navItems: NavItem[] = [
   { label: "Workflow Builder", href: "/builder", icon: MessageSquareCode, section: "main" },
   { label: "Workflows", href: "/workflows", icon: Workflow, section: "main" },
   { label: "Campaigns", href: "/campaigns", icon: Megaphone, section: "main" },
+  { label: "Playbook", href: "/playbook", icon: BookOpen, section: "main" },
   { label: "Reddit Monitor", href: "/reddit", icon: Radio, section: "channels" },
+  { label: "LinkedIn", href: "/linkedin", icon: Linkedin, section: "channels" },
+  { label: "Twitter/X", href: "/twitter", icon: Twitter, section: "channels" },
   { label: "Content Hub", href: "/content", icon: FileText, section: "channels" },
   { label: "Directories", href: "/directories", icon: FolderOpen, section: "channels" },
+  { label: "Outreach Hub", href: "/outreach", icon: Users, section: "growth" },
+  { label: "Growth Channels", href: "/growth", icon: Rocket, section: "growth" },
 ];
 
 export function Sidebar() {
@@ -47,6 +57,7 @@ export function Sidebar() {
 
   const mainItems = navItems.filter((i) => i.section === "main");
   const channelItems = navItems.filter((i) => i.section === "channels");
+  const growthItems = navItems.filter((i) => i.section === "growth");
 
   const renderNavItem = (item: NavItem) => {
     const isActive =
@@ -137,6 +148,16 @@ export function Sidebar() {
               </p>
             )}
             {channelItems.map(renderNavItem)}
+          </div>
+
+          {/* Growth section */}
+          <div className="mt-6 space-y-1">
+            {!collapsed && (
+              <p className="mb-2 px-3 text-[10px] font-semibold uppercase tracking-wider text-[var(--color-forge-text-muted)]">
+                Growth
+              </p>
+            )}
+            {growthItems.map(renderNavItem)}
           </div>
         </nav>
 

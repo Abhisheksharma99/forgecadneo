@@ -118,17 +118,34 @@ def get_credit_balance(db: Session, user_id) -> dict:
     }
 
 
-def check_and_deduct_credit(db: Session, user: User, session_id: str = None, action: str = "generation"):
+def check_credit_available(db: Session, user: User):
     """
-    Atomically check if user has credits and deduct one.
-    Enterprise tier users get unlimited credits (still logged).
-    Raises HTTP 402 if insufficient credits.
+    Check if user has credits available. Raises HTTP 402 if not.
+    Does NOT deduct — call deduct_credit() after successful generation.
+    """
+    is_unlimited = user.subscription_tier == "enterprise" or getattr(user, 'is_admin', False)
+    if is_unlimited:
+        return
 
-    Uses SELECT ... FOR UPDATE to prevent race conditions where
-    concurrent requests could both pass the credit check and
-    drive the balance negative.
+    credit = db.query(UserCredit).filter(UserCredit.user_id == user.id).first()
+    if not credit:
+        credit = initialize_user_credits(db, user.id)
+
+    remaining = credit.total_credits - credit.used_credits
+    if remaining <= 0:
+        raise HTTPException(
+            status_code=status.HTTP_402_PAYMENT_REQUIRED,
+            detail="Insufficient credits. Please contact your administrator to get more credits.",
+        )
+
+
+def deduct_credit(db: Session, user: User, session_id: str = None, action: str = "generation"):
     """
-    # Lock the row to prevent concurrent deductions (PostgreSQL row-level lock)
+    Atomically deduct one credit after successful generation.
+    Uses SELECT ... FOR UPDATE to prevent race conditions.
+    """
+    is_unlimited = user.subscription_tier == "enterprise" or getattr(user, 'is_admin', False)
+
     credit = (
         db.query(UserCredit)
         .filter(UserCredit.user_id == user.id)
@@ -137,7 +154,6 @@ def check_and_deduct_credit(db: Session, user: User, session_id: str = None, act
     )
     if not credit:
         credit = initialize_user_credits(db, user.id)
-        # Re-fetch with lock after initialization
         credit = (
             db.query(UserCredit)
             .filter(UserCredit.user_id == user.id)
@@ -145,17 +161,14 @@ def check_and_deduct_credit(db: Session, user: User, session_id: str = None, act
             .first()
         )
 
-    is_unlimited = user.subscription_tier == "enterprise" or getattr(user, 'is_admin', False)
     remaining = credit.total_credits - credit.used_credits
-
     if not is_unlimited and remaining <= 0:
-        db.rollback()  # Release the row lock
+        db.rollback()
         raise HTTPException(
             status_code=status.HTTP_402_PAYMENT_REQUIRED,
             detail="Insufficient credits. Please contact your administrator to get more credits.",
         )
 
-    # Deduct atomically (row is locked, no other transaction can read/modify it)
     credit.used_credits += 1
     tx = CreditTransaction(
         user_id=user.id,
@@ -166,6 +179,11 @@ def check_and_deduct_credit(db: Session, user: User, session_id: str = None, act
     )
     db.add(tx)
     db.commit()
+
+
+def check_and_deduct_credit(db: Session, user: User, session_id: str = None, action: str = "generation"):
+    """Legacy: atomically check + deduct. Prefer check_credit_available + deduct_credit."""
+    deduct_credit(db, user, session_id=session_id, action=action)
 
 
 def grant_credits(db: Session, user_id, amount: int, admin_id, description: str = None) -> dict:

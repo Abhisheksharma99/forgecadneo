@@ -45,15 +45,11 @@ def rate_limit_exceeded_handler(request: Request, exc: RateLimitExceeded) -> JSO
     )
 
 
-def get_tier_limit(request: Request) -> str:
-    """Get rate limit string based on user's subscription tier."""
-    user = getattr(request.state, "current_user", None)
-    if not user:
-        return settings.RATE_LIMIT_FREE
-
-    tier = getattr(user, "subscription_tier", "free")
-    if tier == "enterprise":
-        return settings.RATE_LIMIT_ENTERPRISE
-    elif tier == "pro":
-        return settings.RATE_LIMIT_PRO
-    return settings.RATE_LIMIT_FREE
+def get_tier_limit() -> str:
+    """
+    Rate limit provider for slowapi.
+    slowapi calls limit providers with zero arguments, so we can't access
+    the request here. Use the most generous limit as the global ceiling;
+    the credit system enforces the real per-user budget.
+    """
+    return settings.RATE_LIMIT_ENTERPRISE

@@ -173,6 +173,157 @@ export interface RedditPostConfig {
   message: string;
 }
 
+// ─── LinkedIn ──────────────────────────────────────────────────────────────
+
+export type LinkedInPostType = "text" | "article" | "carousel" | "poll";
+
+export interface LinkedInPost {
+  id: string;
+  content: string;
+  postType: LinkedInPostType;
+  hashtags: string[];
+  characterCount: number;
+  method: "ai" | "template";
+}
+
+export interface LinkedInLead {
+  id: string;
+  name: string;
+  title: string;
+  company: string;
+  industry: string;
+  location: string;
+  score: number;
+  platform: "linkedin";
+  status: LeadStatus;
+  addedAt: string;
+}
+
+export type LinkedInOutreachType = "connection_request" | "inmail" | "follow_up";
+
+export interface LinkedInOutreachMessage {
+  id: string;
+  messageType: LinkedInOutreachType;
+  content: string;
+  characterCount: number;
+  method: "ai" | "template";
+}
+
+// ─── Twitter ───────────────────────────────────────────────────────────────
+
+export interface Tweet {
+  id: string;
+  content: string;
+  characterCount: number;
+  hashtags: string[];
+  isThread: boolean;
+  threadParts?: string[];
+  method: "ai" | "template";
+}
+
+export interface HashtagSuggestion {
+  hashtag: string;
+  volume: string;
+  relevance: number;
+  trending: boolean;
+}
+
+// ─── Leads & Outreach ─────────────────────────────────────────────────────
+
+export type LeadPlatform = "linkedin" | "twitter" | "reddit" | "email" | "producthunt" | "hackernews";
+export type LeadStatus = "new" | "contacted" | "replied" | "qualified" | "converted" | "lost";
+
+export interface Lead {
+  id: string;
+  name: string;
+  title: string;
+  company: string;
+  platform: LeadPlatform;
+  status: LeadStatus;
+  score: number;
+  email?: string;
+  profileUrl?: string;
+  notes: string;
+  addedAt: string;
+  lastContactedAt?: string;
+}
+
+export interface OutreachStep {
+  id: string;
+  day: number;
+  channel: LeadPlatform;
+  action: string;
+  messageTemplate: string;
+  waitDays: number;
+}
+
+export interface OutreachSequence {
+  id: string;
+  name: string;
+  description: string;
+  platform: LeadPlatform;
+  steps: OutreachStep[];
+  method: "ai" | "template";
+}
+
+export type OutreachTemplateCategory = "cold_outreach" | "follow_up" | "referral" | "partnership";
+
+export interface OutreachTemplate {
+  id: string;
+  name: string;
+  category: OutreachTemplateCategory;
+  platform: LeadPlatform;
+  subject?: string;
+  body: string;
+  variables: string[];
+}
+
+// ─── Growth Channels ──────────────────────────────────────────────────────
+
+export type LaunchChecklistPhase = "pre_launch" | "launch_day" | "post_launch";
+
+export interface LaunchChecklistItem {
+  id: string;
+  phase: LaunchChecklistPhase;
+  task: string;
+  description: string;
+  completed: boolean;
+}
+
+export interface ProductHuntLaunch {
+  tagline: string;
+  description: string;
+  makerComment: string;
+  checklist: LaunchChecklistItem[];
+}
+
+export interface HackerNewsPost {
+  title: string;
+  body: string;
+  postType: "show_hn" | "ask_hn" | "tell_hn";
+  tips: string[];
+}
+
+// ─── Content Generation (Universal) ───────────────────────────────────────
+
+export interface ContentGenerationRequest {
+  platform: LeadPlatform | "producthunt" | "hackernews" | "indiehackers";
+  contentType: string;
+  topic: string;
+  tone?: string;
+  productName?: string;
+  productDescription?: string;
+  additionalContext?: string;
+}
+
+export interface ContentGenerationResult {
+  content: string;
+  platform: string;
+  contentType: string;
+  method: "ai" | "template";
+  characterCount: number;
+}
+
 // ─── API Response Wrapper ───────────────────────────────────────────────────
 export interface ApiResponse<T> {
   data: T;

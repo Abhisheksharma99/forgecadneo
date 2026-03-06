@@ -31,8 +31,10 @@ import json
 import base64
 from datetime import datetime
 
+from sqlalchemy.orm import Session as DBSession
+from app.core.database import get_db
 from app.core.security import get_current_user
-from app.dependencies.credits import require_credit, require_credit_chat_refine
+from app.dependencies.credits import require_credit, require_credit_available, require_credit_chat_refine, deduct_credit_for_user
 from app.models.user import User
 from app.middleware.rate_limit import limiter, get_tier_limit
 
@@ -856,7 +858,8 @@ async def step5_generate_openscad(
     request: Request,
     session_id: str = Query(...),
     model: str = Query(default="gpt-4o", description="AI model to use (e.g., gpt-4o, gemini-2.5-pro)"),
-    current_user: User = Depends(require_credit),
+    current_user: User = Depends(require_credit_available),
+    db_session: DBSession = Depends(get_db),
 ):
     """
     STEP 5 (OPENSCAD): Generate 3D model using OpenSCAD code generation.
@@ -1088,6 +1091,9 @@ CRITICAL INSTRUCTIONS:
         except Exception as e:
             print(f"[step5_generate_openscad] WARNING: Failed to create hybrid session: {e}")
             # Don't fail the whole request - just log the warning
+
+        # Deduct credit AFTER successful generation
+        deduct_credit_for_user(db_session, current_user, request, session_id=session_id, action="generation")
 
         return {
             "success": True,
@@ -1531,7 +1537,8 @@ async def step5_get_available_crops(session_id: str):
 async def step5_generate_from_feature_tree(
     request: Request,
     session_id: str = Query(...),
-    current_user: User = Depends(require_credit),
+    current_user: User = Depends(require_credit_available),
+    db_session: DBSession = Depends(get_db),
 ):
     """
     STEP 5 (LEGACY): Generate 3D geometry from feature tree using pythonOCC.
@@ -1637,6 +1644,9 @@ async def step5_generate_from_feature_tree(
         session["step"] = 5
         session["model_generated_at"] = datetime.now().isoformat()
 
+        # Deduct credit AFTER successful generation
+        deduct_credit_for_user(db_session, current_user, request, session_id=session_id, action="generation")
+
         return {
             "success": True,
             "model_id": model_id,
@@ -1694,7 +1704,8 @@ async def download_model_stl(model_id: str):
 async def step5_generate_skeleton(
     request: Request,
     session_id: str = Query(...),
-    current_user: User = Depends(require_credit),
+    current_user: User = Depends(require_credit_available),
+    db_session: DBSession = Depends(get_db),
 ):
     """
     STEP 5: Generate parametric SKELETON (NOT finished part).
@@ -1789,6 +1800,9 @@ async def step5_generate_skeleton(
     }
     session["step"] = 5
     session["skeleton_generated_at"] = datetime.now().isoformat()
+
+    # Deduct credit AFTER successful generation
+    deduct_credit_for_user(db_session, current_user, request, session_id=session_id, action="generation")
 
     return {
         "success": True,

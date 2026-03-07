@@ -35,6 +35,7 @@ from app.api.admin import router as admin_router
 from app.api.organizations import router as orgs_router
 from app.api.api_keys import router as api_keys_router
 from app.api.contact import router as contact_router
+from app.api.viewer import router as viewer_router
 from app.middleware.geofence import GeofenceMiddleware
 
 
@@ -108,6 +109,7 @@ app.include_router(visualization_router)
 app.include_router(geometry_router)
 app.include_router(ocr_router)
 app.include_router(contact_router)  # Public contact form
+app.include_router(viewer_router)  # Free CAD viewer (public, lead gen)
 
 
 @app.get("/")

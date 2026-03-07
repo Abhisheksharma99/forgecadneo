@@ -424,13 +424,18 @@ export const LandingPage: React.FC = () => {
               { label: 'Features', href: '#features' },
               { label: 'How It Works', href: '#how-it-works' },
               { label: 'FAQ', href: '#faq' },
+              { label: 'CAD Viewer', href: '/viewer', isRoute: true },
             ].map((link) => (
               <a
                 key={link.label}
                 href={link.href}
                 onClick={(e) => {
                   e.preventDefault();
-                  document.querySelector(link.href)?.scrollIntoView({ behavior: 'smooth' });
+                  if ((link as any).isRoute) {
+                    navigate(link.href);
+                  } else {
+                    document.querySelector(link.href)?.scrollIntoView({ behavior: 'smooth' });
+                  }
                 }}
                 className="text-sm text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors"
               >
@@ -1268,6 +1273,7 @@ export const LandingPage: React.FC = () => {
                 {[
                   { label: 'Features', anchor: '#features' },
                   { label: 'How It Works', anchor: '#how-it-works' },
+                  { label: 'CAD Viewer', route: '/viewer' },
                   { label: 'Pricing', route: '/pricing' },
                   { label: 'Changelog', route: '/changelog' },
                 ].map((link) => (

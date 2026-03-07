@@ -425,29 +425,68 @@ export async function exportStepDirect(scadCode: string): Promise<{ success: boo
 }
 
 /**
- * Export to STEP with fallback to direct export
+ * Export STEP from an STL blob (most reliable method)
  *
- * Tries session-based export first, falls back to direct code export if session lost
+ * Sends the compiled STL mesh to the backend for conversion via pythonOCC.
+ * This bypasses the fragile SCAD regex parser entirely.
+ */
+export async function exportStepFromStl(
+  sessionId: string,
+  stlBlob: Blob
+): Promise<{ success: boolean; step_url: string }> {
+  const formData = new FormData();
+  formData.append('stl_file', stlBlob, 'model.stl');
+
+  const response = await authFetch(
+    `${API_BASE}/api/hybrid/export-step-from-stl/${sessionId}`,
+    {
+      method: 'POST',
+      body: formData,
+    }
+  );
+
+  if (!response.ok) {
+    const error = await safeResponseJson(response);
+    throw new Error(extractErrorMessage(error, 'STEP export from STL failed'));
+  }
+
+  return response.json();
+}
+
+/**
+ * Export to STEP with fallback chain:
+ * 1. STL-based export (most reliable — uses compiled mesh from WASM)
+ * 2. Session-based intent replay (if no STL blob available)
+ * 3. Direct SCAD code export (last resort)
  */
 export async function exportStepWithFallback(
   sessionId: string | null,
-  scadCode: string
+  scadCode: string,
+  stlBlob?: Blob | null
 ): Promise<{ success: boolean; step_url: string }> {
-  // Try session-based export first
+  // Preferred: Send the compiled STL for conversion
+  if (sessionId && stlBlob && stlBlob.size > 84) {
+    try {
+      return await exportStepFromStl(sessionId, stlBlob);
+    } catch (error: any) {
+      console.warn('STL-based STEP export failed, trying fallbacks...', error.message);
+    }
+  }
+
+  // Fallback 1: Session-based intent/SCAD replay
   if (sessionId) {
     try {
       return await exportStep(sessionId);
     } catch (error: any) {
-      // If session not found, fall back to direct export
       if (error.message?.includes('Session not found') || error.message?.includes('session')) {
         console.log('Session lost, using direct export fallback...');
       } else {
-        throw error; // Re-throw other errors
+        throw error;
       }
     }
   }
 
-  // Fallback: Direct export from code
+  // Fallback 2: Direct export from code
   if (!scadCode) {
     throw new Error('No OpenSCAD code available for export');
   }

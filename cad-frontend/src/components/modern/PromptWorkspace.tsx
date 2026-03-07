@@ -48,6 +48,9 @@ import { CodeEditor } from '../CodeEditor';
 import { VersionTimeline } from '../VersionTimeline';
 import { useWorkflowStore, type ModelSnapshot } from '../../store/workflowStore';
 import ParameterSliders from './ParameterSliders';
+import { parseAssembly } from '../../lib/assemblyParser';
+import { useAssemblyCompiler } from '../../hooks/useAssemblyCompiler';
+import { AssemblyViewer } from '../assembly';
 import {
   createFromPrompt,
   refineModel,
@@ -63,8 +66,10 @@ import {
   type AIModel,
 } from '../../api/hybridAPI';
 import toast from 'react-hot-toast';
+import { API_BASE } from '../../api/client';
 import { useCreditGuard } from '../../hooks/useCreditGuard';
 import EditorWalkthrough, { useWalkthrough, WalkthroughTrigger } from './EditorWalkthrough';
+import { FloatingEditPanel } from '../editor/FloatingEditPanel';
 
 type WorkspacePhase = 'prompt' | 'generating' | 'recovering' | 'workspace';
 type SidePanel = 'chat' | 'params' | 'code' | 'reference' | 'analysis';
@@ -86,6 +91,8 @@ const EXAMPLE_PROMPTS = [
   'A gear with 24 teeth, module 2, 15mm thick with a 10mm center bore',
   'An L-shaped bracket with reinforcement ribs and mounting holes',
   'A cable management clip that snaps onto a 25mm desk edge',
+  'A box with a hinged lid and latch assembly',
+  'A pen assembly with cap, body, grip, and ink cartridge',
 ];
 
 export function PromptWorkspace() {
@@ -139,6 +146,11 @@ export function PromptWorkspace() {
   const { compileScad, output: stlBlob, isCompiling, error: compileError } = useOpenSCAD();
   const [stlData, setStlData] = useState<ArrayBuffer | null>(null);
 
+  // Assembly mode
+  const [isAssemblyMode, setIsAssemblyMode] = useState(false);
+  const [isCompilingAssembly, setIsCompilingAssembly] = useState(false);
+  const { compileAssembly } = useAssemblyCompiler();
+
   // Walkthrough — auto-shows once workspace is loaded with a model
   const walkthroughReady = phase === 'workspace' && !!stlData;
   const walkthrough = useWalkthrough(walkthroughReady);
@@ -172,16 +184,35 @@ export function PromptWorkspace() {
   }, [searchParams]);
 
   // Compile SCAD code when it changes (with syntax sanity check)
+  // If the code is a multi-part assembly, parse and compile parts individually.
   useEffect(() => {
     if (scadCode && phase === 'workspace') {
+      let codeToCompile = scadCode;
       const openBraces = (scadCode.match(/\{/g) || []).length;
       const closeBraces = (scadCode.match(/\}/g) || []).length;
       if (openBraces > closeBraces) {
         console.warn(`[PromptWorkspace] Code may be truncated: ${openBraces} open braces, ${closeBraces} close braces`);
-        const fixedCode = scadCode + '\n// [auto-closed]\n' + '}\n'.repeat(openBraces - closeBraces);
-        compileScad(fixedCode);
+        codeToCompile = scadCode + '\n// [auto-closed]\n' + '}\n'.repeat(openBraces - closeBraces);
+      }
+
+      // Check for assembly
+      const parsed = parseAssembly(codeToCompile);
+      if (parsed.isAssembly && parsed.parts.length >= 2) {
+        setIsAssemblyMode(true);
+        setIsCompilingAssembly(true);
+        compileAssembly(parsed)
+          .then(() => {
+            console.log(`[PromptWorkspace] Assembly compiled: ${parsed.parts.length} parts`);
+          })
+          .catch((err) => {
+            console.warn('[PromptWorkspace] Assembly compilation failed, falling back to single model:', err);
+            setIsAssemblyMode(false);
+            compileScad(codeToCompile);
+          })
+          .finally(() => setIsCompilingAssembly(false));
       } else {
-        compileScad(scadCode);
+        setIsAssemblyMode(false);
+        compileScad(codeToCompile);
       }
     }
   }, [scadCode, phase]);
@@ -433,10 +464,18 @@ export function PromptWorkspace() {
     if (!sessionId && !scadCode) return;
     setIsExporting(true);
     try {
-      const result = await exportStepWithFallback(sessionId, scadCode);
+      const result = await exportStepWithFallback(sessionId, scadCode, stlBlob);
       if (result.step_url) {
-        window.open(result.step_url, '_blank');
-        toast.success('STEP file ready for download');
+        const stepFullUrl = result.step_url.startsWith('http')
+          ? result.step_url
+          : `${API_BASE}${result.step_url}`;
+        const a = document.createElement('a');
+        a.href = stepFullUrl;
+        a.download = 'model.step';
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        toast.success('STEP file downloading');
       }
     } catch (err: any) {
       toast.error(err.message || 'Export failed');
@@ -791,11 +830,11 @@ export function PromptWorkspace() {
           </div>
           {/* Tour button — always visible on mobile too */}
           <WalkthroughTrigger onClick={walkthrough.open} />
-          {isCompiling && (
+          {(isCompiling || isCompilingAssembly) && (
             <div className="flex items-center gap-1.5 px-2.5 py-1.5 bg-[var(--accent-subtle)] border border-[var(--accent)]/20 rounded-lg">
               <Loader2 className="w-3 h-3 text-[var(--accent)] animate-spin" />
               <span className="text-xs text-[var(--accent)]" style={{ fontFamily: 'var(--font-mono)' }}>
-                Compiling...
+                {isCompilingAssembly ? 'Compiling assembly...' : 'Compiling...'}
               </span>
             </div>
           )}
@@ -851,6 +890,7 @@ export function PromptWorkspace() {
               setChatHistory([]);
               setStlData(null);
               setCurrentGeometry(null);
+              setIsAssemblyMode(false);
               clearSnapshots();
               if (referenceImageUrl) {
                 URL.revokeObjectURL(referenceImageUrl);
@@ -877,7 +917,19 @@ export function PromptWorkspace() {
       <div className="flex-1 flex overflow-hidden relative">
         {/* 3D Viewer — takes full space */}
         <div className="flex-1 relative bg-[var(--bg-surface)]" data-tour="viewer">
-          {stlData ? (
+          {isAssemblyMode ? (
+            /* Assembly mode: multi-part viewer with animation controls */
+            isCompilingAssembly ? (
+              <div className="absolute inset-0 flex items-center justify-center">
+                <div className="text-center">
+                  <Loader2 className="w-10 h-10 text-[var(--accent)] animate-spin mx-auto mb-4" />
+                  <p className="text-[var(--text-muted)] text-sm">Compiling assembly parts...</p>
+                </div>
+              </div>
+            ) : (
+              <AssemblyViewer />
+            )
+          ) : stlData ? (
             <STLViewer stlData={stlData} onGeometryLoaded={setCurrentGeometry} parameters={parameters} />
           ) : (
             <div className="absolute inset-0 flex items-center justify-center">
@@ -911,6 +963,17 @@ export function PromptWorkspace() {
               </div>
             </div>
           )}
+          {/* Floating Edit Tools (left side) */}
+          {stlData && !isAssemblyMode && (
+            <FloatingEditPanel
+              stlBlob={stlBlob}
+              onModelUpdated={(url) => {
+                // When model is edited via CAD operations, update the STL viewer
+                fetch(url).then(r => r.arrayBuffer()).then(setStlData).catch(() => {});
+              }}
+            />
+          )}
+
           {/* Version Timeline */}
           {snapshots.length > 1 && (
             <VersionTimeline

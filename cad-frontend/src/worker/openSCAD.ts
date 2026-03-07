@@ -13,7 +13,17 @@ import { libraries } from '@/lib/libraries';
 
 const fontsConf = `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">
-<fontconfig></fontconfig>`;
+<fontconfig>
+  <dir>/fonts</dir>
+  <match target="pattern">
+    <edit name="family" mode="append_last">
+      <string>Geist</string>
+    </edit>
+  </match>
+  <match target="font">
+    <edit name="antialias" mode="assign"><bool>true</bool></edit>
+  </match>
+</fontconfig>`;
 
 // Credit
 // https://github.com/seasick/openscad-web-gui/blob/main/src/worker/openSCAD.ts
@@ -140,7 +150,22 @@ class OpenSCADWrapper {
       parameters.push(`--enable=lazy-union`);
     }
 
-    return await this.executeOpenscad(data.code, data.fileType, parameters);
+    const code = this.sanitizeTextFonts(data.code);
+    return await this.executeOpenscad(code, data.fileType, parameters);
+  }
+
+  /**
+   * Strip font="..." parameters from text() calls so OpenSCAD uses its
+   * default built-in font.  Fonts like "Liberation Sans:style=Bold" are
+   * unavailable in the WASM sandbox and cause non-manifold geometry.
+   */
+  sanitizeTextFonts(code: string): string {
+    // Match font parameter in text() calls — handles both named and positional
+    // e.g. font="Liberation Sans:style=Bold"  or  font = "Arial"
+    return code.replace(
+      /,\s*font\s*=\s*"[^"]*"/g,
+      '',
+    );
   }
 
   /**
@@ -180,11 +205,14 @@ class OpenSCADWrapper {
           '--enable=roof',
         ];
 
+    // Pre-process: strip unavailable font references from text() calls
+    const code = this.sanitizeTextFonts(data.code);
+
     let render: OpenSCADWorkerResponseData;
 
     try {
       render = await this.executeOpenscad(
-        data.code,
+        code,
         data.fileType,
         parameters.concat(exportParams),
       );
@@ -212,7 +240,7 @@ class OpenSCADWrapper {
             '--enable=roof',
           ];
       const svgExport = await this.executeOpenscad(
-        data.code,
+        code,
         'svg',
         parameters.concat(svgParams),
       );

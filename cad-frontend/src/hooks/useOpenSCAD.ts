@@ -22,6 +22,10 @@ export function useOpenSCAD() {
   const retryingRef = useRef(false);
   // Track the last code compiled so we can retry on WASM crash
   const lastCodeRef = useRef<string>('');
+  // Track whether a compilation is in-flight (ref for sync access in callbacks)
+  const compilingRef = useRef(false);
+  // Queue pending code so rapid calls always compile the latest
+  const pendingCodeRef = useRef<string | null>(null);
 
   const createWorker = useCallback(() => {
     return new Worker(
@@ -80,25 +84,36 @@ export function useOpenSCAD() {
     ) {
       if (err) {
         const errMsg = err.message || '';
+        const stdErr: string[] = err.stdErr || [];
+        const stdErrJoined = stdErr.join(' ');
 
-        // Detect WASM crash — the module state is corrupted after this error.
-        // Terminate the worker, create a fresh one, and retry in safe mode
-        // (without experimental features like manifold/fast-csg/roof).
+        // Detect errors that can be fixed by retrying without experimental features:
+        // 1. WASM crash (function signature mismatch / RuntimeError) — corrupted module
+        // 2. Manifold errors — geometry that works with CGAL but not manifold engine
+        // 3. Non-manifold mesh — text() and certain operations produce non-manifold geometry
+        const isWasmCrash = errMsg.includes('function signature mismatch') || errMsg.includes('RuntimeError');
+        const isManifoldError = stdErrJoined.includes('[manifold]') ||
+          stdErrJoined.includes('NotManifold') ||
+          stdErrJoined.includes('not closed');
+
         if (
           !retryingRef.current &&
           lastCodeRef.current &&
-          (errMsg.includes('function signature mismatch') || errMsg.includes('RuntimeError'))
+          (isWasmCrash || isManifoldError)
         ) {
-          console.warn('[useOpenSCAD] WASM crash detected, terminating worker and retrying in safe mode...');
+          console.warn(`[useOpenSCAD] ${isWasmCrash ? 'WASM crash' : 'Manifold error'} detected, retrying in safe mode...`);
           retryingRef.current = true;
 
-          // Terminate corrupted worker and create fresh one
-          resetWorker();
-          const freshWorker = createWorker();
-          workerRef.current = freshWorker;
-          freshWorker.addEventListener('message', eventHandler);
+          if (isWasmCrash) {
+            // WASM crash corrupts the worker — need a fresh one
+            resetWorker();
+            const freshWorker = createWorker();
+            workerRef.current = freshWorker;
+            freshWorker.addEventListener('message', eventHandler);
+          }
 
-          // Retry with safeMode flag
+          // Retry with safeMode flag (strips manifold/fast-csg/roof)
+          const worker = isWasmCrash ? workerRef.current! : getWorker();
           const retryMessage: WorkerMessage = {
             type: WorkerMessageType.PREVIEW,
             data: {
@@ -109,14 +124,17 @@ export function useOpenSCAD() {
             },
           };
 
-          console.log('[useOpenSCAD] Sending safe-mode retry to fresh worker');
-          freshWorker.postMessage(retryMessage);
+          console.log('[useOpenSCAD] Sending safe-mode retry to worker');
+          worker.postMessage(retryMessage);
           return; // Don't set error/output yet — wait for retry result
         }
 
-        // If we're here, either the retry also failed or it's a non-WASM error
+        // If we're here, either the retry also failed or it's a non-retryable error
         retryingRef.current = false;
         console.error('[useOpenSCAD] Worker error:', err);
+        if (stdErr.length > 0) {
+          console.error('[useOpenSCAD] OpenSCAD stderr:', stdErr);
+        }
         setError(err);
         setIsError(true);
         setOutput(undefined);
@@ -135,6 +153,7 @@ export function useOpenSCAD() {
         setError(new Error('OpenSCAD compilation produced no output. The code may be invalid.'));
         setIsError(true);
       }
+      compilingRef.current = false;
       setIsCompiling(false);
     }
   }, [resetWorker, createWorker]);
@@ -216,28 +235,16 @@ export function useOpenSCAD() {
     return writtenFilesRef.current.has(path);
   }, []);
 
-  const compileScad = useCallback(
-    async (code: string) => {
-      console.log('[useOpenSCAD] compileScad called, code length:', code?.length || 0);
-      console.log('[useOpenSCAD] Code preview:', code?.substring(0, 200));
-
-      // Prevent too many concurrent compilations
-      if (isCompiling) {
-        console.warn('[useOpenSCAD] Compilation already in progress, skipping');
-        return;
-      }
-
+  const doCompile = useCallback(
+    (code: string) => {
+      compilingRef.current = true;
       setIsCompiling(true);
       setError(undefined);
       setIsError(false);
       retryingRef.current = false;
       lastCodeRef.current = code;
-      // DON'T clear output - keeps previous model visible during compilation
-      // setOutput(undefined);
 
       const worker = getWorker();
-      // Note: Event listener is already added in useEffect, no need to add again
-
       const message: WorkerMessage = {
         type: WorkerMessageType.PREVIEW,
         data: {
@@ -246,11 +253,44 @@ export function useOpenSCAD() {
           fileType: 'stl',
         },
       };
-
-      console.log('[useOpenSCAD] Sending message to worker:', message.type);
       worker.postMessage(message);
     },
-    [getWorker, isCompiling],
+    [getWorker],
+  );
+
+  // When compilation finishes, check for pending code
+  const prevOutputRef = useRef(output);
+  useEffect(() => {
+    if (output !== prevOutputRef.current) {
+      prevOutputRef.current = output;
+      // Compilation just finished — check if there's queued code
+      if (pendingCodeRef.current && !compilingRef.current) {
+        const code = pendingCodeRef.current;
+        pendingCodeRef.current = null;
+        doCompile(code);
+      }
+    }
+  }, [output, doCompile]);
+
+  // Also flush pending when isCompiling goes false
+  useEffect(() => {
+    if (!isCompiling && pendingCodeRef.current) {
+      const code = pendingCodeRef.current;
+      pendingCodeRef.current = null;
+      doCompile(code);
+    }
+  }, [isCompiling, doCompile]);
+
+  const compileScad = useCallback(
+    async (code: string) => {
+      if (compilingRef.current) {
+        // Queue this code — will be compiled when current one finishes
+        pendingCodeRef.current = code;
+        return;
+      }
+      doCompile(code);
+    },
+    [doCompile],
   );
 
   return {

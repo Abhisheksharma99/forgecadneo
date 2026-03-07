@@ -48,6 +48,7 @@ const SupportPage = lazy(() => import('./pages/static/SupportPage'));
 const ChangelogPage = lazy(() => import('./pages/static/ChangelogPage'));
 const BlogPage = lazy(() => import('./pages/static/BlogPage'));
 const CareersPage = lazy(() => import('./pages/static/CareersPage'));
+const CADViewerPage = lazy(() => import('./pages/viewer/CADViewerPage'));
 
 function LazyFallback() {
   return (
@@ -198,6 +199,9 @@ function AppShell() {
             <Route path="organizations" element={<Suspense fallback={<LazyFallback />}><OrganizationManagement /></Suspense>} />
             <Route path="api-keys" element={<Suspense fallback={<LazyFallback />}><APIKeysPage /></Suspense>} />
           </Route>
+
+        {/* Free CAD Viewer (public, no auth) */}
+        <Route path="/viewer" element={<Suspense fallback={<LazyFallback />}><CADViewerPage /></Suspense>} />
 
         {/* Static / Info Pages (public) */}
         <Route path="/pricing" element={<Suspense fallback={<LazyFallback />}><PricingPage /></Suspense>} />

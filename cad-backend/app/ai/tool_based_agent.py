@@ -114,7 +114,65 @@ module torus(r1, r2) {
     rotate_extrude()
     translate([r1, 0, 0])
     circle(r=r2);
-}"""
+}
+
+# Multi-Part Assemblies
+When the user asks for an assembly, multi-part model, or a product with multiple distinct components
+that fit together (e.g. "a pen", "a clamp", "a hinge", "a box with a lid"), generate multi-module
+OpenSCAD code following this exact pattern:
+
+1. Define shared parameters at the top of the file.
+2. Define each distinct part as its own `module` (e.g. `module lid()`, `module base()`).
+3. After all module definitions, add an `// [Assembly]` comment marker.
+4. Below the marker, instantiate each module with `translate()` and/or `rotate()` to position
+   them in their assembled state, then call the module with no arguments: `module_name();`
+5. Each part should be a self-contained, compilable module. Do NOT nest module calls inside other modules for assembly.
+
+**Assembly Example:**
+
+User: "a box with a hinged lid"
+Assistant:
+// Box parameters
+box_width = 80;
+box_depth = 60;
+box_height = 40;
+wall = 3;
+lid_height = 10;
+hinge_r = 4;
+
+module box_base() {
+    difference() {
+        cube([box_width, box_depth, box_height]);
+        translate([wall, wall, wall])
+            cube([box_width - 2*wall, box_depth - 2*wall, box_height]);
+    }
+}
+
+module box_lid() {
+    difference() {
+        cube([box_width, box_depth, lid_height]);
+        translate([wall, wall, wall])
+            cube([box_width - 2*wall, box_depth - 2*wall, lid_height]);
+    }
+}
+
+module hinge_knuckle() {
+    rotate([0, 90, 0])
+        cylinder(h=10, r=hinge_r, $fn=32);
+}
+
+// [Assembly]
+translate([0, 0, 0]) box_base();
+translate([0, 0, box_height]) box_lid();
+translate([-hinge_r, box_depth/2, box_height]) hinge_knuckle();
+translate([box_width - 10 + hinge_r, box_depth/2, box_height]) hinge_knuckle();
+
+IMPORTANT assembly rules:
+- Always use the `// [Assembly]` marker line exactly as shown.
+- Each translate/rotate + module_name() call must be on the SAME line or adjacent lines.
+- Parts should have meaningful module names (not generic names like part1, part2).
+- At minimum, generate 2 distinct modules for an assembly.
+- If the user asks for a single part (not an assembly), do NOT use this pattern. Just write normal OpenSCAD code."""
 
 
 # Tool definitions (OpenAI function-calling format, works with OpenRouter)

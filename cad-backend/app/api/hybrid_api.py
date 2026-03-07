@@ -1159,6 +1159,85 @@ async def export_step_direct(
         raise HTTPException(500, f"STEP export failed: {str(e)}")
 
 
+@router.post("/export-step-from-stl/{session_id}")
+async def export_step_from_stl(
+    session_id: str,
+    stl_file: UploadFile = File(..., description="STL file compiled by frontend WASM"),
+    current_user: User = Depends(get_current_user)
+):
+    """
+    Export STEP from an STL mesh file uploaded by the frontend.
+
+    This is the most reliable STEP export method because:
+    - The STL is already correctly compiled by OpenSCAD WASM in the browser
+    - pythonOCC sews the mesh into a solid and exports exact-dimension STEP
+    - No fragile regex parsing of OpenSCAD code needed
+    """
+    store = get_session_store()
+    session = store.get_session(session_id)
+
+    # Allow export even without session — create one if needed
+    if session and session.get("user_id") and session["user_id"] != str(current_user.id):
+        raise HTTPException(403, "Access denied")
+
+    try:
+        # Check if we already have a STEP file for this session
+        if session and session.get("step_path") and os.path.exists(session["step_path"]):
+            return {
+                "success": True,
+                "step_url": f"/api/hybrid/download/{session_id}/step"
+            }
+
+        # Save uploaded STL to temp file
+        stl_dir = Path(tempfile.gettempdir()) / "forgecad_stl_uploads"
+        stl_dir.mkdir(exist_ok=True)
+        stl_path = stl_dir / f"{session_id}.stl"
+
+        content = await stl_file.read()
+        if len(content) < 84:  # Minimum valid STL: 80-byte header + 4-byte triangle count
+            raise HTTPException(400, "Invalid STL file: too small")
+
+        with open(stl_path, "wb") as f:
+            f.write(content)
+
+        print(f"[export-step-from-stl] Received STL ({len(content)} bytes) for session {session_id}")
+
+        # Convert STL → STEP (uses pythonOCC if available, otherwise pure-Python)
+        from app.core.cadquery_replay import convert_stl_to_step
+        step_path = convert_stl_to_step(str(stl_path), part_name=f"model_{session_id[:8]}")
+
+        # Update session with STEP path
+        if session:
+            store.update_session(session_id=session_id, step_path=step_path)
+        else:
+            # Create minimal session for download
+            store.create_session(
+                session_id=session_id,
+                scad_code="",
+                parameters=[],
+                step_path=step_path,
+                description="STL-to-STEP export",
+                user_id=str(current_user.id)
+            )
+
+        # Cleanup temp STL
+        try:
+            stl_path.unlink()
+        except:
+            pass
+
+        return {
+            "success": True,
+            "step_url": f"/api/hybrid/download/{session_id}/step"
+        }
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        traceback.print_exc()
+        raise HTTPException(500, f"STEP export failed: {str(e)}")
+
+
 # ============================================================================
 # DOWNLOAD ENDPOINTS
 # ============================================================================

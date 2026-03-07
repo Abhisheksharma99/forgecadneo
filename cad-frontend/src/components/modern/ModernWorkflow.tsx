@@ -1,7 +1,7 @@
 /**
  * Modern 7-Step Workflow with Beautiful UI
  */
-import { useState, useEffect, lazy, Suspense } from 'react';
+import { useState, useEffect, useRef, useCallback, lazy, Suspense } from 'react';
 import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -44,6 +44,7 @@ import { useWorkflowStore, useWorkflowHydrated } from '../../store/workflowStore
 import { correctFlowAPI, ViewIdentification } from '../../api/correctFlowAPI';
 import * as hybridAPI from '../../api/hybridAPI';
 import type { ChatMessage, HybridParameter, AIModel, ReferenceCrop } from '../../api/hybridAPI';
+import { API_BASE } from '../../api/client';
 import { useOpenSCAD } from '../../hooks/useOpenSCAD';
 import { Logo } from '../Logo';
 import { StepProgress } from '../ui/StepProgress';
@@ -61,6 +62,7 @@ import { VersionTimeline } from '../VersionTimeline';
 import { useIsMobile } from '../../hooks/useIsMobile';
 import EditorWalkthrough, { useWalkthrough, WalkthroughTrigger } from './EditorWalkthrough';
 import { useCreditGuard } from '../../hooks/useCreditGuard';
+import { FloatingEditPanel } from '../editor/FloatingEditPanel';
 
 // Lazy-load DrawingUploader to defer opencv-ts (~8MB) until upload step
 const ModernDrawingUploader = lazy(() =>
@@ -119,36 +121,54 @@ export const ModernWorkflow: React.FC = () => {
 
   // State for STL blob URL
   const [stlBlobUrl, setStlBlobUrl] = useState<string | null>(null);
+  const prevBlobUrlRef = useRef<string | null>(null);
 
   // Effect: When OpenSCAD WASM produces output, create blob URL
   useEffect(() => {
     if (scadOutput) {
-      console.log('[useEffect:scadOutput] New OpenSCAD output received, size:', scadOutput.size, 'bytes');
+      const url = URL.createObjectURL(scadOutput);
 
-      // Revoke old blob URL BEFORE creating new one to prevent memory leaks
-      if (stlBlobUrl) {
-        console.log('[useEffect:scadOutput] Revoking old blob URL:', stlBlobUrl);
-        URL.revokeObjectURL(stlBlobUrl);
+      // Revoke the PREVIOUS blob URL after a delay so Three.js
+      // finishes loading the new geometry before the old one is freed
+      const oldUrl = prevBlobUrlRef.current;
+      if (oldUrl) {
+        setTimeout(() => URL.revokeObjectURL(oldUrl), 3000);
       }
 
-      const url = URL.createObjectURL(scadOutput);
-      console.log('[useEffect:scadOutput] Created new blob URL:', url);
+      prevBlobUrlRef.current = url;
       setStlBlobUrl(url);
       store.setHybridStlUrl(url);
-
-      // Cleanup on unmount
-      return () => {
-        console.log('[useEffect:scadOutput:cleanup] Revoking blob URL on unmount:', url);
-        URL.revokeObjectURL(url);
-      };
     }
-  }, [scadOutput]); // Removed stlBlobUrl from deps to avoid infinite loop
+    // No cleanup here — handled by unmount effect below
+  }, [scadOutput]);
+
+  // Revoke blob URL only on full component unmount
+  useEffect(() => {
+    return () => {
+      if (prevBlobUrlRef.current) {
+        URL.revokeObjectURL(prevBlobUrlRef.current);
+        prevBlobUrlRef.current = null;
+      }
+    };
+  }, []);
 
   // Effect: Handle OpenSCAD errors
   useEffect(() => {
     if (scadError) {
       console.error('OpenSCAD compilation error:', scadError);
-      toast.error('Failed to compile 3D model. Check the OpenSCAD code.');
+      const stdErr = (scadError as any)?.stdErr;
+      if (stdErr && Array.isArray(stdErr)) {
+        console.error('OpenSCAD stderr details:', stdErr.join('\n'));
+        // Show the most relevant error line to the user
+        const meaningful = stdErr.filter((l: string) => l && !l.startsWith('DEPRECATED') && !l.startsWith('WARNING'));
+        if (meaningful.length > 0) {
+          toast.error(`Compilation error: ${meaningful[meaningful.length - 1]}`, { duration: 6000 });
+        } else {
+          toast.error('Failed to compile 3D model. Check the OpenSCAD code.');
+        }
+      } else {
+        toast.error('Failed to compile 3D model. Check the OpenSCAD code.');
+      }
     }
   }, [scadError]);
 
@@ -445,21 +465,29 @@ export const ModernWorkflow: React.FC = () => {
     try {
       toast.loading('Exporting to STEP...', { id: 'hybrid-step' });
 
-      // Use the fallback-enabled export function
+      // Pass the compiled STL blob for reliable conversion
       const result = await hybridAPI.exportStepWithFallback(
         currentSessionId,
-        currentScadCode || ''
+        currentScadCode || '',
+        scadOutput  // STL blob from WASM compilation
       );
 
       toast.dismiss('hybrid-step');
 
       if (result.success) {
-        store.setHybridStepUrl(`http://localhost:8000${result.step_url}`);
-        toast.success('STEP file ready for download!');
+        const stepFullUrl = `${API_BASE}${result.step_url}`;
+        store.setHybridStepUrl(stepFullUrl);
+        // Trigger actual download
+        const a = document.createElement('a');
+        a.href = stepFullUrl;
+        a.download = 'model.step';
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        toast.success('STEP file downloading');
       }
     } catch (err: any) {
       toast.dismiss('hybrid-step');
-      // Provide more helpful error messages
       if (err.message?.includes('pythonOCC')) {
         toast.error('STEP export requires pythonOCC to be installed on the server.');
       } else {
@@ -605,6 +633,20 @@ export const ModernWorkflow: React.FC = () => {
       prev.map((p) => (p.name === name ? { ...p, value } : p))
     );
   };
+
+  // Live preview: substitute values directly in SCAD code and recompile via WASM
+  const handleParameterPreview = useCallback((allValues: Record<string, number | boolean>) => {
+    const currentCode = useWorkflowStore.getState().scadCode;
+    if (!currentCode) return;
+
+    let code = currentCode;
+    for (const [name, value] of Object.entries(allValues)) {
+      // Replace parameter assignments like: param_name = 50; or param_name = 50; // [range]
+      const regex = new RegExp(`(${name}\\s*=\\s*)[^;]+(;)`, 'g');
+      code = code.replace(regex, `$1${value}$2`);
+    }
+    compileScad(code);
+  }, [compileScad]);
 
   // Handle parameter commit (apply to code and recompile)
   const handleParameterCommit = async (changes: Record<string, number | boolean>) => {
@@ -918,9 +960,9 @@ export const ModernWorkflow: React.FC = () => {
       store.setCurrentStep('step5_generating');
       const result = await correctFlowAPI.step5GenerateSkeleton(store.sessionId);
       store.setSkeletonId(result.skeleton_id);
-      store.setSkeletonPreviewUrl(`http://localhost:8000${result.preview_url}`);
+      store.setSkeletonPreviewUrl(`${API_BASE}${result.preview_url}`);
       if (result.stl_preview_url) {
-        store.setSkeletonStlUrl(`http://localhost:8000${result.stl_preview_url}`);
+        store.setSkeletonStlUrl(`${API_BASE}${result.stl_preview_url}`);
       }
       store.setCurrentStep('step6_editing');
       toast.success('3D skeleton generated!');
@@ -1152,10 +1194,10 @@ export const ModernWorkflow: React.FC = () => {
 
         store.setSkeletonId(result.skeleton_id || result.model_id);
         if (result.preview_url) {
-          store.setSkeletonPreviewUrl(`http://localhost:8000${result.preview_url}`);
+          store.setSkeletonPreviewUrl(`${API_BASE}${result.preview_url}`);
         }
         if (result.stl_preview_url) {
-          store.setSkeletonStlUrl(`http://localhost:8000${result.stl_preview_url}`);
+          store.setSkeletonStlUrl(`${API_BASE}${result.stl_preview_url}`);
         }
 
         store.setCurrentStep('step6_editing');
@@ -1605,7 +1647,7 @@ export const ModernWorkflow: React.FC = () => {
               className="h-[calc(100vh-140px)] md:min-h-[600px] flex flex-col relative"
             >
               {/* Header */}
-              <div className="flex items-center justify-between mb-2 md:mb-3 px-1 gap-2 flex-shrink-0">
+              <div className="flex items-center justify-between mb-2 md:mb-3 px-1 gap-2 flex-shrink-0 md:mt-6">
                 <div className="flex items-center space-x-2 md:space-x-3 min-w-0">
                   <div className="hidden md:flex w-10 h-10 bg-[var(--accent-muted)] rounded-xl items-center justify-center flex-shrink-0">
                     <Sparkles className="w-5 h-5 text-[var(--accent)]" />
@@ -1681,14 +1723,8 @@ export const ModernWorkflow: React.FC = () => {
               <div className="flex-1 flex overflow-hidden relative min-h-0 rounded-xl border border-[var(--border-subtle)]">
                 {/* 3D Viewer — takes remaining space */}
                 <div className="flex-1 relative bg-gradient-to-br from-gray-900 to-gray-800" data-tour="viewer">
-                  {isCompiling ? (
-                    <div className="absolute inset-0 flex items-center justify-center text-gray-400">
-                      <div className="text-center">
-                        <div className="animate-spin w-10 h-10 border-4 border-green-500 border-t-transparent rounded-full mx-auto mb-3"></div>
-                        <p>Compiling 3D model...</p>
-                      </div>
-                    </div>
-                  ) : stlBlobUrl ? (
+                  {/* Keep STLViewer mounted to preserve WebGL context */}
+                  {stlBlobUrl && (
                     <STLViewer
                       stlUrl={stlBlobUrl}
                       showGrid={true}
@@ -1696,7 +1732,16 @@ export const ModernWorkflow: React.FC = () => {
                       onGeometryLoaded={setCurrentGeometry}
                       parameters={localParameters}
                     />
-                  ) : scadError ? (
+                  )}
+                  {isCompiling && (
+                    <div className="absolute inset-0 flex items-center justify-center text-gray-400 z-10 bg-black/40 backdrop-blur-sm">
+                      <div className="text-center">
+                        <div className="animate-spin w-10 h-10 border-4 border-green-500 border-t-transparent rounded-full mx-auto mb-3"></div>
+                        <p>Compiling 3D model...</p>
+                      </div>
+                    </div>
+                  )}
+                  {!stlBlobUrl && !isCompiling && scadError && (
                     <div className="absolute inset-0 flex items-center justify-center text-gray-400 p-6">
                       <div className="text-center max-w-md">
                         <AlertCircle className="w-12 h-12 mx-auto mb-3 text-[var(--error)]" />
@@ -1727,7 +1772,8 @@ export const ModernWorkflow: React.FC = () => {
                         </button>
                       </div>
                     </div>
-                  ) : (
+                  )}
+                  {!stlBlobUrl && !isCompiling && !scadError && (
                     <div className="absolute inset-0 flex items-center justify-center text-gray-400">
                       <div className="text-center">
                         <AlertCircle className="w-10 h-10 mx-auto mb-2 opacity-50" />
@@ -1735,6 +1781,18 @@ export const ModernWorkflow: React.FC = () => {
                         <p className="text-xs text-[var(--text-muted)] mt-1">Generate a model first</p>
                       </div>
                     </div>
+                  )}
+
+                  {/* Floating Edit Tools (left side) */}
+                  {stlBlobUrl && (
+                    <FloatingEditPanel
+                      stlBlob={scadOutput}
+                      onModelUpdated={(url) => {
+                        // When model is edited via CAD operations, update the STL viewer
+                        setStlBlobUrl(url);
+                        store.setHybridStlUrl(url);
+                      }}
+                    />
                   )}
 
                   {/* VersionTimeline overlay at bottom of viewer */}
@@ -1852,9 +1910,11 @@ export const ModernWorkflow: React.FC = () => {
                         <ParameterSliders
                           parameters={localParameters}
                           onChange={handleParameterChange}
+                          onPreview={handleParameterPreview}
                           onCommit={handleParameterCommit}
                           onReset={handleResetParameters}
                           disabled={false}
+                          isPreviewing={isCompiling}
                         />
                       )}
 
@@ -2998,7 +3058,7 @@ export const ModernWorkflow: React.FC = () => {
                     {store.exportUrls.step && Object.entries(store.exportUrls).map(([format, url]) => (
                       <a
                         key={format}
-                        href={`http://localhost:8000${url}`}
+                        href={`${API_BASE}${url}`}
                         download
                         className="px-6 py-3 bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--bg-root)] rounded-lg font-semibold hover:shadow-lg transition-all"
                       >
@@ -3175,9 +3235,11 @@ export const ModernWorkflow: React.FC = () => {
                   <ParameterSliders
                     parameters={localParameters}
                     onChange={handleParameterChange}
+                    onPreview={handleParameterPreview}
                     onCommit={handleParameterCommit}
                     onReset={handleResetParameters}
                     disabled={false}
+                    isPreviewing={isCompiling}
                   />
                 )}
 

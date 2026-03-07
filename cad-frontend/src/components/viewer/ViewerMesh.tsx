@@ -28,12 +28,15 @@ export function ViewerMesh({ stlData, stlUrl, onGeometryLoaded }: ViewerMeshProp
   // Load STL geometry
   useEffect(() => {
     const loader = new STLLoader();
+    let cancelled = false;
 
     const processGeometry = (geo: THREE.BufferGeometry) => {
+      if (cancelled) { geo.dispose(); return; }
       geo.computeVertexNormals();
       geo.computeBoundingBox();
       geo.center();
 
+      // Dispose old geometry only AFTER new one is ready (avoids rendering disposed geo)
       if (prevGeometryRef.current) {
         prevGeometryRef.current.dispose();
       }
@@ -46,18 +49,38 @@ export function ViewerMesh({ stlData, stlUrl, onGeometryLoaded }: ViewerMeshProp
       const geo = loader.parse(stlData);
       processGeometry(geo);
     } else if (stlUrl) {
-      loader.load(stlUrl, (geo: THREE.BufferGeometry) => {
-        processGeometry(geo);
-      });
+      // Use fetch + parse for server URLs (more reliable than STLLoader.load with CORS)
+      // Blob URLs and http URLs both work with fetch
+      fetch(stlUrl)
+        .then((res) => {
+          if (!res.ok) throw new Error(`STL fetch failed: ${res.status}`);
+          return res.arrayBuffer();
+        })
+        .then((buffer) => {
+          if (cancelled) return;
+          const geo = loader.parse(buffer);
+          processGeometry(geo);
+        })
+        .catch((err) => {
+          if (cancelled) return;
+          console.error('[ViewerMesh] Failed to load STL:', err);
+        });
     }
 
+    // Don't dispose geometry here — it's still being rendered.
+    // processGeometry handles disposal when new geometry arrives.
+    return () => { cancelled = true; };
+  }, [stlData, stlUrl]);
+
+  // Dispose geometry only on full unmount
+  useEffect(() => {
     return () => {
       if (prevGeometryRef.current) {
         prevGeometryRef.current.dispose();
         prevGeometryRef.current = null;
       }
     };
-  }, [stlData, stlUrl]);
+  }, []);
 
   // Edges geometry for xray/edges modes
   const edgesGeometry = useMemo(() => {

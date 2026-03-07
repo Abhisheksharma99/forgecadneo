@@ -72,7 +72,7 @@ export default function ParameterSliders({
     if (previewTimerRef.current) clearTimeout(previewTimerRef.current);
     previewTimerRef.current = setTimeout(() => {
       onPreview(updatedValues);
-    }, 400);
+    }, 150);
   }, [onPreview]);
 
   const handleSliderChange = (name: string, value: number) => {

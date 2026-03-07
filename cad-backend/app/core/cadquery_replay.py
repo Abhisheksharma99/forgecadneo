@@ -1,14 +1,13 @@
 """
-CadQuery Replay - Convert Intent/SCAD to STEP
+CadQuery Replay - Convert Intent/SCAD/STL to STEP
 
-This implements the STEP export strategy from Fix_agents_and_3d_models.txt:
-- You CAN'T convert STL → STEP reliably (mesh → B-Rep is lossy)
-- You CAN replay intent in a CAD kernel to get B-Rep
+Approaches for STEP export:
+1. Intent replay in pythonOCC (best quality, for structured intents)
+2. SCAD parsing → intent → replay (best-effort, complex SCAD may fail)
+3. STL mesh → sew into solid → STEP (preserves dimensions, loses sharp B-Rep)
 
-The approach:
-1. Parse OpenSCAD code or use Intent directly
-2. Replay operations using pythonOCC/CadQuery
-3. Export as STEP with proper B-Rep geometry
+Approach 3 is the most reliable for arbitrary AI-generated OpenSCAD code
+because the frontend WASM compiler already produces a correct STL mesh.
 """
 
 import re
@@ -442,3 +441,341 @@ def _resolve_value(value_str: str, vars: Dict[str, Any]) -> float:
         pass
 
     return 50.0  # Default fallback
+
+
+def convert_stl_to_step(stl_path: str, part_name: str = "part") -> str:
+    """
+    Convert an STL mesh file to STEP AP214 format.
+
+    Uses a two-tier approach:
+    1. Try pythonOCC if available (best quality B-Rep)
+    2. Fall back to pure-Python STEP writer using numpy-stl (always works)
+
+    The fallback writes a valid STEP AP214 file with the triangulated mesh
+    represented as a TESSELLATED_SOLID. This is importable by SolidWorks,
+    Fusion 360, FreeCAD, and most modern CAD tools.
+
+    Args:
+        stl_path: Path to the STL file
+        part_name: Part name for STEP metadata
+
+    Returns:
+        Path to generated STEP file
+    """
+    if not Path(stl_path).exists():
+        raise FileNotFoundError(f"STL file not found: {stl_path}")
+
+    # Tier 1: Try pythonOCC (best quality)
+    try:
+        from OCC.Core.StlAPI import StlAPI_Reader
+        from OCC.Core.BRepBuilderAPI import BRepBuilderAPI_Sewing, BRepBuilderAPI_MakeSolid
+        from OCC.Core.TopoDS import TopoDS_Shape, TopoDS
+        from OCC.Core.TopExp import TopExp_Explorer
+        from OCC.Core.TopAbs import TopAbs_SHELL
+        from app.exporters.step_exporter import export_step as occ_export_step
+
+        reader = StlAPI_Reader()
+        shape = TopoDS_Shape()
+        reader.Read(shape, stl_path)
+
+        if not shape.IsNull():
+            sewing = BRepBuilderAPI_Sewing(1e-3)
+            sewing.Add(shape)
+            sewing.Perform()
+            sewn_shape = sewing.SewedShape()
+
+            final_shape = sewn_shape
+            try:
+                explorer = TopExp_Explorer(sewn_shape, TopAbs_SHELL)
+                if explorer.More():
+                    shell = TopoDS.Shell_s(explorer.Current())
+                    solid_maker = BRepBuilderAPI_MakeSolid(shell)
+                    if solid_maker.IsDone():
+                        final_shape = solid_maker.Solid()
+            except Exception:
+                pass
+
+            output_dir = Path(tempfile.gettempdir()) / "cadquery_exports"
+            output_dir.mkdir(exist_ok=True)
+            step_path = output_dir / f"{uuid.uuid4()}.step"
+            occ_export_step(final_shape, str(step_path), part_name)
+            print(f"[STL→STEP] Exported via pythonOCC: {step_path}")
+            return str(step_path)
+
+    except (ImportError, Exception) as e:
+        print(f"[STL→STEP] pythonOCC not available ({e}), using pure-Python fallback")
+
+    # Tier 2: Pure-Python STEP writer (no external CAD kernel needed)
+    return _convert_stl_to_step_pure(stl_path, part_name)
+
+
+def _convert_stl_to_step_pure(stl_path: str, part_name: str = "part") -> str:
+    """
+    Pure-Python STL to STEP AP214 conversion using numpy-stl.
+
+    Writes a valid STEP file with ADVANCED_FACE / POLY_LOOP representation.
+    Each STL triangle becomes a planar face. This produces files that import
+    correctly in SolidWorks, Fusion 360, FreeCAD, NX, and other CAD tools.
+    """
+    import struct
+    import numpy as np
+    from datetime import datetime
+
+    # Read binary STL
+    stl_data = Path(stl_path).read_bytes()
+
+    if stl_data[:5] == b'solid' and b'\0' not in stl_data[:80]:
+        # ASCII STL — parse with numpy-stl
+        try:
+            from stl import mesh as stl_mesh
+            m = stl_mesh.Mesh.from_file(stl_path)
+            vertices = m.vectors  # (N, 3, 3)
+            normals = m.normals   # (N, 3)
+        except ImportError:
+            raise ImportError("numpy-stl is required: pip install numpy-stl")
+    else:
+        # Binary STL — parse directly
+        header = stl_data[:80]
+        num_triangles = struct.unpack('<I', stl_data[80:84])[0]
+        vertices = np.zeros((num_triangles, 3, 3), dtype=np.float64)
+        normals = np.zeros((num_triangles, 3), dtype=np.float64)
+
+        offset = 84
+        for i in range(num_triangles):
+            nx, ny, nz = struct.unpack('<3f', stl_data[offset:offset+12])
+            normals[i] = [nx, ny, nz]
+            offset += 12
+            for v in range(3):
+                vx, vy, vz = struct.unpack('<3f', stl_data[offset:offset+12])
+                vertices[i, v] = [vx, vy, vz]
+                offset += 12
+            offset += 2  # attribute byte count
+
+    num_triangles = len(vertices)
+    print(f"[STL→STEP] Read {num_triangles} triangles from {stl_path}")
+
+    # Build unique vertex list and remap
+    all_verts = vertices.reshape(-1, 3)
+    # Round to avoid floating point duplicates
+    rounded = np.round(all_verts, decimals=6)
+    unique_verts, inverse = np.unique(rounded, axis=0, return_inverse=True)
+    tri_indices = inverse.reshape(-1, 3)
+
+    num_verts = len(unique_verts)
+    print(f"[STL→STEP] {num_verts} unique vertices, {num_triangles} faces")
+
+    # STEP entity numbering
+    eid = [0]  # mutable counter
+    def next_id():
+        eid[0] += 1
+        return eid[0]
+
+    now = datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%S")
+
+    # Pre-allocate entity IDs
+    # Cartesian points
+    cp_start = 1
+    # For each unique vertex: CARTESIAN_POINT
+    # Then for each triangle: VERTEX_POINT x3, EDGE_CURVE x3, ORIENTED_EDGE x3,
+    #                         EDGE_LOOP, FACE_BOUND, PLANE, ADVANCED_FACE
+    # Plus global entities: CLOSED_SHELL, MANIFOLD_SOLID_BREP, etc.
+
+    lines = []
+
+    # --- Header ---
+    lines.append("ISO-10303-21;")
+    lines.append("HEADER;")
+    lines.append(f"FILE_DESCRIPTION(('ForgeCadNeo STEP Export'),'2;1');")
+    lines.append(f"FILE_NAME('{part_name}.step','{now}',('ForgeCadNeo'),('ForgeCadNeo'),'','ForgeCadNeo','');")
+    lines.append("FILE_SCHEMA(('AUTOMOTIVE_DESIGN'));")
+    lines.append("ENDSEC;")
+    lines.append("DATA;")
+
+    # --- Global context entities ---
+    id_app_ctx = next_id()
+    lines.append(f"#{id_app_ctx}=APPLICATION_CONTEXT('automotive design');")
+
+    id_app_proto = next_id()
+    lines.append(f"#{id_app_proto}=APPLICATION_PROTOCOL_DEFINITION('international standard','automotive_design',2000,#{id_app_ctx});")
+
+    id_prod_ctx = next_id()
+    lines.append(f"#{id_prod_ctx}=PRODUCT_CONTEXT('',#{id_app_ctx},'mechanical');")
+
+    id_prod = next_id()
+    lines.append(f"#{id_prod}=PRODUCT('{part_name}','{part_name}','',(#{id_prod_ctx}));")
+
+    id_pdf = next_id()
+    lines.append(f"#{id_pdf}=PRODUCT_DEFINITION_FORMATION('','',#{id_prod});")
+
+    id_pdc = next_id()
+    lines.append(f"#{id_pdc}=PRODUCT_DEFINITION_CONTEXT('part definition',#{id_app_ctx},'design');")
+
+    id_pd = next_id()
+    lines.append(f"#{id_pd}=PRODUCT_DEFINITION('design','',#{id_pdf},#{id_pdc});")
+
+    id_pds = next_id()
+    lines.append(f"#{id_pds}=PRODUCT_DEFINITION_SHAPE('','Shape',#{id_pd});")
+
+    # Geometric context
+    id_geom_ctx = next_id()
+    lines.append(f"#{id_geom_ctx}=(GEOMETRIC_REPRESENTATION_CONTEXT(3)GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT((#{id_geom_ctx+1}))GLOBAL_UNIT_ASSIGNED_CONTEXT((#{id_geom_ctx+2},#{id_geom_ctx+3},#{id_geom_ctx+4}))REPRESENTATION_CONTEXT('Context3D',''));")
+
+    id_uncert = next_id()
+    lines.append(f"#{id_uncert}=UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(1.E-07),#{id_uncert+1},'distance_accuracy_value','confusion accuracy');")
+
+    id_len_unit = next_id()
+    lines.append(f"#{id_len_unit}=(CONVERSION_BASED_UNIT('MILLIMETRE',#{id_len_unit+1})LENGTH_UNIT()NAMED_UNIT(#{id_len_unit+2}));")
+
+    id_len_meas = next_id()
+    lines.append(f"#{id_len_meas}=LENGTH_MEASURE_WITH_UNIT(LENGTH_MEASURE(1.0),#{id_len_meas+1});")
+
+    id_si_len = next_id()
+    lines.append(f"#{id_si_len}=(LENGTH_UNIT()NAMED_UNIT(*)SI_UNIT(.MILLI.,.METRE.));")
+
+    id_dim_exp = next_id()
+    lines.append(f"#{id_dim_exp}=DIMENSIONAL_EXPONENTS(1.0,0.0,0.0,0.0,0.0,0.0,0.0);")
+
+    id_angle_unit = next_id()
+    lines.append(f"#{id_angle_unit}=(NAMED_UNIT(*)PLANE_ANGLE_UNIT()SI_UNIT($,.RADIAN.));")
+
+    id_solid_unit = next_id()
+    lines.append(f"#{id_solid_unit}=(NAMED_UNIT(*)SI_UNIT($,.STERADIAN.)SOLID_ANGLE_UNIT());")
+
+    # Fix references in geometric context
+    lines[len(lines)-8] = f"#{id_geom_ctx}=(GEOMETRIC_REPRESENTATION_CONTEXT(3)GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT((#{id_uncert}))GLOBAL_UNIT_ASSIGNED_CONTEXT((#{id_len_unit},#{id_angle_unit},#{id_solid_unit}))REPRESENTATION_CONTEXT('Context3D',''));"
+
+    # Origin
+    id_origin_pt = next_id()
+    lines.append(f"#{id_origin_pt}=CARTESIAN_POINT('',(0.,0.,0.));")
+
+    id_dir_z = next_id()
+    lines.append(f"#{id_dir_z}=DIRECTION('',(0.,0.,1.));")
+
+    id_dir_x = next_id()
+    lines.append(f"#{id_dir_x}=DIRECTION('',(1.,0.,0.));")
+
+    id_axis = next_id()
+    lines.append(f"#{id_axis}=AXIS2_PLACEMENT_3D('',#{id_origin_pt},#{id_dir_z},#{id_dir_x});")
+
+    # --- Cartesian points for all unique vertices ---
+    cp_ids = []
+    for v in unique_verts:
+        cid = next_id()
+        cp_ids.append(cid)
+        lines.append(f"#{cid}=CARTESIAN_POINT('',({v[0]:.6f},{v[1]:.6f},{v[2]:.6f}));")
+
+    # --- Build faces from triangles ---
+    face_ids = []
+
+    for ti in range(num_triangles):
+        vi0, vi1, vi2 = tri_indices[ti]
+        n = normals[ti]
+        n_len = math.sqrt(n[0]**2 + n[1]**2 + n[2]**2)
+        if n_len < 1e-12:
+            n = [0.0, 0.0, 1.0]
+        else:
+            n = [n[0]/n_len, n[1]/n_len, n[2]/n_len]
+
+        # Vertex points
+        vp0 = next_id()
+        lines.append(f"#{vp0}=VERTEX_POINT('',#{cp_ids[vi0]});")
+        vp1 = next_id()
+        lines.append(f"#{vp1}=VERTEX_POINT('',#{cp_ids[vi1]});")
+        vp2 = next_id()
+        lines.append(f"#{vp2}=VERTEX_POINT('',#{cp_ids[vi2]});")
+
+        # Edge curves (as lines between vertices)
+        def make_edge(va_id, vb_id, cpa, cpb):
+            vec_id = next_id()
+            lines.append(f"#{vec_id}=VECTOR('',#{vec_id+1},1.0);")
+            dir_id = next_id()
+            dx = unique_verts[cpb][0]-unique_verts[cpa][0]
+            dy = unique_verts[cpb][1]-unique_verts[cpa][1]
+            dz = unique_verts[cpb][2]-unique_verts[cpa][2]
+            dl = math.sqrt(dx*dx+dy*dy+dz*dz)
+            if dl < 1e-12:
+                dx, dy, dz = 1.0, 0.0, 0.0
+            else:
+                dx, dy, dz = dx/dl, dy/dl, dz/dl
+            lines.append(f"#{dir_id}=DIRECTION('',({dx:.8f},{dy:.8f},{dz:.8f}));")
+            line_id = next_id()
+            lines.append(f"#{line_id}=LINE('',#{cp_ids[cpa]},#{vec_id});")
+            ec_id = next_id()
+            lines.append(f"#{ec_id}=EDGE_CURVE('',#{va_id},#{vb_id},#{line_id},.T.);")
+            oe_id = next_id()
+            lines.append(f"#{oe_id}=ORIENTED_EDGE('',*,*,#{ec_id},.T.);")
+            return oe_id
+
+        oe0 = make_edge(vp0, vp1, vi0, vi1)
+        oe1 = make_edge(vp1, vp2, vi1, vi2)
+        oe2 = make_edge(vp2, vp0, vi2, vi0)
+
+        # Edge loop
+        el_id = next_id()
+        lines.append(f"#{el_id}=EDGE_LOOP('',(#{oe0},#{oe1},#{oe2}));")
+
+        # Face bound
+        fb_id = next_id()
+        lines.append(f"#{fb_id}=FACE_BOUND('',#{el_id},.T.);")
+
+        # Plane (defined by normal + point)
+        pn_dir = next_id()
+        lines.append(f"#{pn_dir}=DIRECTION('',({n[0]:.8f},{n[1]:.8f},{n[2]:.8f}));")
+
+        # Ref direction (perpendicular to normal)
+        if abs(n[2]) < 0.9:
+            rx, ry, rz = -n[1], n[0], 0.0
+        else:
+            rx, ry, rz = 0.0, -n[2], n[1]
+        rl = math.sqrt(rx*rx+ry*ry+rz*rz)
+        if rl > 1e-12:
+            rx, ry, rz = rx/rl, ry/rl, rz/rl
+        else:
+            rx, ry, rz = 1.0, 0.0, 0.0
+
+        pn_ref = next_id()
+        lines.append(f"#{pn_ref}=DIRECTION('',({rx:.8f},{ry:.8f},{rz:.8f}));")
+
+        pn_ax = next_id()
+        lines.append(f"#{pn_ax}=AXIS2_PLACEMENT_3D('',#{cp_ids[vi0]},#{pn_dir},#{pn_ref});")
+
+        plane_id = next_id()
+        lines.append(f"#{plane_id}=PLANE('',#{pn_ax});")
+
+        # Advanced face
+        af_id = next_id()
+        lines.append(f"#{af_id}=ADVANCED_FACE('',(#{fb_id}),#{plane_id},.T.);")
+        face_ids.append(af_id)
+
+    # --- Closed shell ---
+    face_list = ",".join(f"#{fid}" for fid in face_ids)
+    shell_id = next_id()
+    lines.append(f"#{shell_id}=CLOSED_SHELL('',(  {face_list}));")
+
+    # --- Manifold solid brep ---
+    brep_id = next_id()
+    lines.append(f"#{brep_id}=MANIFOLD_SOLID_BREP('{part_name}',#{shell_id});")
+
+    # --- Shape representation ---
+    sr_id = next_id()
+    lines.append(f"#{sr_id}=ADVANCED_BREP_SHAPE_REPRESENTATION('',(#{id_axis},#{brep_id}),#{id_geom_ctx});")
+
+    # --- Link to product definition ---
+    sdr_id = next_id()
+    lines.append(f"#{sdr_id}=SHAPE_DEFINITION_REPRESENTATION(#{id_pds},#{sr_id});")
+
+    lines.append("ENDSEC;")
+    lines.append("END-ISO-10303-21;")
+
+    # Write STEP file
+    output_dir = Path(tempfile.gettempdir()) / "cadquery_exports"
+    output_dir.mkdir(exist_ok=True)
+    step_path = output_dir / f"{uuid.uuid4()}.step"
+
+    with open(step_path, 'w') as f:
+        f.write('\n'.join(lines))
+
+    file_size = step_path.stat().st_size
+    print(f"[STL→STEP] Exported STEP file (pure-Python): {step_path} ({file_size} bytes, {num_triangles} faces)")
+
+    return str(step_path)

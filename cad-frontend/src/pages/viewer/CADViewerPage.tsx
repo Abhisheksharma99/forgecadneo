@@ -27,12 +27,41 @@ export default function CADViewerPage() {
   const reset = useEditorStore((s) => s.reset);
   const leadCaptured = useEditorStore((s) => s.leadCaptured);
   const setShowLeadModal = useEditorStore((s) => s.setShowLeadModal);
+  const restoredFromStorage = useEditorStore((s) => s.restoredFromStorage);
+  const clearRestoredFlag = useEditorStore((s) => s.clearRestoredFlag);
 
   const navigate = useNavigate();
   const isMobile = useIsMobile();
   const leadTimerRef = useRef<ReturnType<typeof setTimeout>>();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [mobileEditorOpen, setMobileEditorOpen] = useState(false);
+
+  // Validate restored session — check that the backend session is still alive
+  useEffect(() => {
+    if (!restoredFromStorage || !session || !stlUrl) return;
+    clearRestoredFlag();
+    fetch(stlUrl, { method: 'HEAD' })
+      .then((res) => {
+        if (!res.ok) {
+          toast.error('Previous session expired. Please re-upload your file.');
+          reset();
+        }
+      })
+      .catch(() => {
+        toast.error('Could not restore previous session. Please re-upload.');
+        reset();
+      });
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Warn before leaving when there's an active session
+  useEffect(() => {
+    if (!session) return;
+    const handler = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+    };
+    window.addEventListener('beforeunload', handler);
+    return () => window.removeEventListener('beforeunload', handler);
+  }, [session]);
 
   const handleFileSelected = useCallback(async (file: File) => {
     const ext = file.name.split('.').pop()?.toLowerCase();

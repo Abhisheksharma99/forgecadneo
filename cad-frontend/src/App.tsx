@@ -16,6 +16,7 @@ import { lazy, Suspense, useState, useEffect } from 'react';
 import { CreditsExhaustedModal } from './components/CreditsExhaustedModal';
 import { CommandPalette } from './components/CommandPalette';
 import { KeyboardShortcutsHelp } from './components/KeyboardShortcutsHelp';
+import { CookieConsentBanner } from './components/CookieConsentBanner';
 import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts';
 
 // Lazy-load heavy pages (opencv-ts, three.js, openscad stay out of initial bundle)
@@ -111,6 +112,7 @@ function AppShell() {
       <CreditsExhaustedModal open={showCreditsModal} onClose={() => setShowCreditsModal(false)} />
       <CommandPalette />
       <KeyboardShortcutsHelp isOpen={showShortcutsHelp} onClose={() => setShowShortcutsHelp(false)} />
+      <CookieConsentBanner />
 
       <Routes>
           {/* Public Routes - Redirect to dashboard if already logged in */}

@@ -227,7 +227,6 @@ export function FloatingEditPanel({ stlBlob, onModelUpdated }: FloatingEditPanel
   const [isOpen, setIsOpen] = useState(false);
   const [session, setSession] = useState<UploadResult | null>(null);
   const [loading, setLoading] = useState(false);
-  const [historyLength, setHistoryLength] = useState(0);
   const [sessionCreating, setSessionCreating] = useState(false);
   const [converting, setConverting] = useState(false);
   const prevBlobRef = useRef<Blob | null>(null);
@@ -269,7 +268,6 @@ export function FloatingEditPanel({ stlBlob, onModelUpdated }: FloatingEditPanel
       const hadStep = wasStepRef.current;
       const panelOpen = isOpen;
       setSession(null);
-      setHistoryLength(0);
       setFeatures([]);
       prevBlobRef.current = stlBlob;
 
@@ -389,7 +387,6 @@ export function FloatingEditPanel({ stlBlob, onModelUpdated }: FloatingEditPanel
         faces: result.faces ?? prev.faces,
         edges: result.edges ?? prev.edges,
       } : null);
-      setHistoryLength(result.history_length);
       // Add to feature tree
       const meta = getFeatureMeta(toolType);
       setFeatures((prev) => [...prev, { name, tool: toolType, icon: meta.icon }]);
@@ -410,7 +407,6 @@ export function FloatingEditPanel({ stlBlob, onModelUpdated }: FloatingEditPanel
     if (!sessionId) return;
     setLoading(true);
     applyUndo(sessionId).then((result) => {
-      setHistoryLength(result.history_length);
       setFeatures((prev) => prev.slice(0, -1));
       if (result.stl_url && onModelUpdated) {
         const fullUrl = result.stl_url.startsWith('http') ? result.stl_url : getStlUrl(sessionId);
@@ -443,7 +439,6 @@ export function FloatingEditPanel({ stlBlob, onModelUpdated }: FloatingEditPanel
           faces: result.faces ?? prev.faces,
           edges: result.edges ?? prev.edges,
         } : null);
-        setHistoryLength(0);
         setFeatures([]);
         if (onModelUpdated) {
           onModelUpdated(getStlUrl(sid) + '?t=' + Date.now());

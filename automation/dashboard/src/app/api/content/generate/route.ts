@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 
-const OPENAI_API_KEY = process.env.OPENAI_API_KEY || "";
+import { callClaude, isClaudeConfigured, PRODUCT_CONTEXT } from "@/lib/claude";
 
 interface ContentGenerateRequest {
   platform: string;
@@ -57,7 +57,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    if (!OPENAI_API_KEY) {
+    if (!isClaudeConfigured()) {
       const fallback = generateTemplateContent({ platform, contentType, topic, productName });
       return NextResponse.json({
         data: {
@@ -66,12 +66,12 @@ export async function POST(request: NextRequest) {
           contentType,
           characterCount: fallback.length,
           method: "template",
-          message: "Generated using templates (add OPENAI_API_KEY for AI-powered content)",
+          message: "Generated using templates (add ANTHROPIC_API_KEY for Claude-powered content)",
         },
       });
     }
 
-    const systemPrompt = PLATFORM_PROMPTS[platform] || DEFAULT_PROMPT;
+    const systemPrompt = `${PLATFORM_PROMPTS[platform] || DEFAULT_PROMPT}\n\n${PRODUCT_CONTEXT}`;
     const productContext = productName
       ? `\nProduct: ${productName}${productDescription ? ` — ${productDescription}` : ""}`
       : "";
@@ -82,44 +82,22 @@ Tone: ${tone}${productContext}${extra}
 
 Generate the content now. Only output the content.`;
 
-    const response = await fetch("https://api.openai.com/v1/chat/completions", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${OPENAI_API_KEY}`,
-      },
-      body: JSON.stringify({
-        model: "gpt-4o",
-        messages: [
-          { role: "system", content: systemPrompt },
-          { role: "user", content: userPrompt },
-        ],
-        temperature: 0.7,
-        max_tokens: 1024,
-      }),
+    const result = await callClaude({
+      system: systemPrompt,
+      prompt: userPrompt,
+      temperature: 0.7,
     });
-
-    if (!response.ok) {
-      const errText = await response.text();
-      throw new Error(`OpenAI API error ${response.status}: ${errText}`);
-    }
-
-    const completion = (await response.json()) as {
-      choices: Array<{ message: { content: string } }>;
-      usage?: { total_tokens: number };
-    };
-
-    const content = completion.choices?.[0]?.message?.content?.trim() || "";
 
     return NextResponse.json({
       data: {
-        content,
+        content: result.text,
         platform,
         contentType,
-        characterCount: content.length,
-        method: "ai",
-        tokens: completion.usage?.total_tokens,
-        message: `AI-generated ${platform} content`,
+        characterCount: result.text.length,
+        method: "claude",
+        model: result.model,
+        tokens: result.inputTokens + result.outputTokens,
+        message: `Claude-generated ${platform} content`,
       },
     });
   } catch (error) {

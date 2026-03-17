@@ -29,8 +29,6 @@ import {
   FileCode,
   Sparkles,
   Check,
-  MessageSquare,
-  SlidersHorizontal,
 } from 'lucide-react';
 import { Logo } from './Logo';
 
@@ -341,17 +339,19 @@ export const LandingPage: React.FC = () => {
   ];
 
   const techCapabilities = [
+    '2D to 3D Conversion',
+    'Dimension Extraction',
+    'GD&T Recognition',
+    'Multi-View Detection',
+    'STEP AP242 Export',
+    'STL Generation',
+    'Legacy Drawing Digitization',
+    'Parametric Code',
     'OpenSCAD WebAssembly',
     'GPT-4 Vision',
-    'Claude 3.5 Sonnet',
+    'Claude Sonnet',
     'Gemini Pro',
-    'STEP Export',
-    'STL Generation',
-    'Parametric Code',
-    'Multi-View Detection',
-    'Dimension Extraction',
     'Feature Tree Builder',
-    'Real-Time Preview',
     'Chat Refinement',
   ];
 
@@ -477,7 +477,7 @@ export const LandingPage: React.FC = () => {
               initial={{ opacity: 0, scale: 0.9 }}
               animate={{ opacity: 1, scale: 1 }}
               transition={{ delay: 0.2 }}
-              className="inline-flex items-center gap-2.5 px-4 py-2 rounded-full border border-[var(--border-default)] bg-[var(--bg-elevated)] mb-10"
+              className="inline-flex items-center gap-2.5 px-4 py-2 rounded-full border border-[var(--border-default)] bg-[var(--bg-elevated)] mb-6"
             >
               <div className="relative flex h-2 w-2">
                 <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[var(--success)] opacity-75" />
@@ -487,13 +487,13 @@ export const LandingPage: React.FC = () => {
                 className="text-xs font-medium text-[var(--text-secondary)]"
                 style={{ fontFamily: 'var(--font-mono)' }}
               >
-                Powered by 6 frontier AI models
+                Trusted by mechanical engineers worldwide
               </span>
             </motion.div>
 
             {/* Headline */}
             <h1
-              className="text-3xl sm:text-5xl md:text-6xl lg:text-[80px] font-bold leading-[1.05] tracking-[-0.03em] mb-8"
+              className="text-3xl sm:text-5xl md:text-6xl lg:text-[80px] font-bold leading-[1.05] tracking-[-0.03em] mb-6"
               style={{ fontFamily: 'var(--font-heading)' }}
             >
               <motion.span
@@ -501,24 +501,32 @@ export const LandingPage: React.FC = () => {
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ delay: 0.3, duration: 0.7 }}
               >
-                Engineering drawings
+                2D drawings
+              </motion.span>{' '}
+              <motion.span
+                initial={{ opacity: 0, y: 20 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ delay: 0.4, duration: 0.7 }}
+                className="text-[var(--text-muted)]"
+              >
+                to
               </motion.span>
               <br />
               <motion.span
                 initial={{ opacity: 0, y: 20 }}
                 animate={{ opacity: 1, y: 0 }}
-                transition={{ delay: 0.45, duration: 0.7 }}
+                transition={{ delay: 0.5, duration: 0.7 }}
                 className="text-gradient-amber"
               >
-                to 3D models
+                3D STEP files
               </motion.span>{' '}
               <motion.span
                 initial={{ opacity: 0, y: 20 }}
                 animate={{ opacity: 1, y: 0 }}
-                transition={{ delay: 0.55, duration: 0.7 }}
+                transition={{ delay: 0.6, duration: 0.7 }}
                 className="text-[var(--text-muted)]"
               >
-                in seconds
+                in minutes
               </motion.span>
             </h1>
 
@@ -526,21 +534,48 @@ export const LandingPage: React.FC = () => {
             <motion.p
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
-              transition={{ delay: 0.65 }}
-              className="text-lg sm:text-xl text-[var(--text-secondary)] leading-relaxed max-w-2xl mx-auto mb-12"
+              transition={{ delay: 0.7 }}
+              className="text-lg sm:text-xl text-[var(--text-secondary)] leading-relaxed max-w-2xl mx-auto mb-6"
             >
-              Upload a technical drawing or describe your part. AI generates parametric
-              OpenSCAD code, compiled to 3D in your browser.{' '}
+              Upload your legacy engineering drawings — orthographic projections, blueprints,
+              or scanned PDFs. Our AI reads dimensions, tolerances, and GD&T annotations to
+              generate{' '}
               <span className="text-[var(--text-primary)] font-medium">
-                Refine with chat. Export to STEP or STL.
-              </span>
+                manufacturing-grade 3D STEP files
+              </span>{' '}
+              with precise geometry.
             </motion.p>
+
+            {/* Sub-features row */}
+            <motion.div
+              initial={{ opacity: 0, y: 10 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ delay: 0.8 }}
+              className="flex flex-wrap items-center justify-center gap-x-6 gap-y-2 mb-10"
+            >
+              {[
+                { icon: Scan, text: 'Upload 2D drawing or describe in text' },
+                { icon: Brain, text: '6 AI models extract dimensions & geometry' },
+                { icon: Download, text: 'Export STEP for CNC, STL for 3D printing' },
+              ].map((item, i) => (
+                <motion.div
+                  key={item.text}
+                  initial={{ opacity: 0 }}
+                  animate={{ opacity: 1 }}
+                  transition={{ delay: 0.85 + i * 0.1 }}
+                  className="flex items-center gap-2 text-sm text-[var(--text-muted)]"
+                >
+                  <item.icon className="w-3.5 h-3.5 text-[var(--accent)]" />
+                  <span>{item.text}</span>
+                </motion.div>
+              ))}
+            </motion.div>
 
             {/* CTA */}
             <motion.div
               initial={{ opacity: 0, y: 20 }}
               animate={{ opacity: 1, y: 0 }}
-              transition={{ delay: 0.8 }}
+              transition={{ delay: 1.0 }}
               className="flex flex-col sm:flex-row items-center justify-center gap-4 mb-16"
             >
               <motion.button
@@ -550,7 +585,7 @@ export const LandingPage: React.FC = () => {
                 className="group flex items-center gap-2.5 px-8 py-4 bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--bg-root)] text-[15px] font-semibold rounded-xl transition-all shadow-lg shadow-[var(--accent-glow)] hover:shadow-xl hover:shadow-[var(--accent-glow)]"
                 style={{ fontFamily: 'var(--font-heading)' }}
               >
-                Start Building Free
+                Upload Your First Drawing
                 <ArrowRight className="w-4 h-4 group-hover:translate-x-0.5 transition-transform" />
               </motion.button>
               <motion.button
@@ -595,46 +630,59 @@ export const LandingPage: React.FC = () => {
                   <div className="w-14" />
                 </div>
 
-                {/* Content: split view */}
+                {/* Content: split view — 2D Input → 3D Output */}
                 <div className="grid grid-cols-1 md:grid-cols-2 divide-x divide-[var(--border-subtle)]">
-                  {/* Left: Prompt */}
+                  {/* Left: 2D Drawing Upload */}
                   <div className="p-6">
                     <div className="flex items-center gap-2 mb-4">
-                      <MessageSquare className="w-3.5 h-3.5 text-[var(--accent)]" />
+                      <Scan className="w-3.5 h-3.5 text-[var(--accent)]" />
                       <span
                         className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]"
                         style={{ fontFamily: 'var(--font-mono)' }}
                       >
-                        Prompt
+                        2D Drawing Input
                       </span>
                     </div>
+                    {/* Simulated engineering drawing */}
                     <div className="rounded-xl bg-[var(--bg-root)] border border-[var(--border-subtle)] p-4 mb-4">
-                      <p className="text-sm text-[var(--text-secondary)] leading-relaxed">
-                        "Create a{' '}
-                        <span className="text-[var(--accent)] font-medium">
-                          mounting bracket
-                        </span>{' '}
-                        with 4 bolt holes, 80mm wide, 3mm thick,
-                        with a center bore of 25mm diameter"
-                      </p>
+                      <div className="border border-dashed border-[var(--text-subtle)]/30 rounded-lg p-3 relative">
+                        {/* Simplified orthographic projection lines */}
+                        <svg viewBox="0 0 200 120" className="w-full h-auto" style={{ maxHeight: '100px' }}>
+                          {/* Front view - rectangle with center hole */}
+                          <rect x="10" y="10" width="80" height="50" fill="none" stroke="var(--text-subtle)" strokeWidth="1.5" />
+                          <circle cx="50" cy="35" r="12" fill="none" stroke="var(--text-subtle)" strokeWidth="1.5" />
+                          {/* Dimension lines */}
+                          <line x1="10" y1="70" x2="90" y2="70" stroke="var(--accent)" strokeWidth="0.8" />
+                          <text x="50" y="78" textAnchor="middle" fill="var(--accent)" fontSize="8" fontFamily="var(--font-mono)">80mm</text>
+                          {/* Side view */}
+                          <rect x="110" y="10" width="15" height="50" fill="none" stroke="var(--text-subtle)" strokeWidth="1.5" />
+                          <line x1="110" y1="70" x2="125" y2="70" stroke="var(--accent)" strokeWidth="0.8" />
+                          <text x="117" y="78" textAnchor="middle" fill="var(--accent)" fontSize="7" fontFamily="var(--font-mono)">3mm</text>
+                          {/* GD&T callout */}
+                          <rect x="140" y="15" width="55" height="18" rx="3" fill="var(--accent)" fillOpacity="0.1" stroke="var(--accent)" strokeWidth="0.5" />
+                          <text x="167" y="27" textAnchor="middle" fill="var(--accent)" fontSize="7" fontFamily="var(--font-mono)">R10 &#xB1;0.1</text>
+                          {/* Diameter callout */}
+                          <text x="50" y="100" textAnchor="middle" fill="var(--text-subtle)" fontSize="7" fontFamily="var(--font-mono)">&#x2300;25 THRU</text>
+                        </svg>
+                      </div>
                     </div>
-                    <div className="flex items-center gap-3">
+                    <div className="flex items-center gap-3 flex-wrap">
                       <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[var(--success)]/10 border border-[var(--success)]/20">
                         <Check className="w-3 h-3 text-[var(--success)]" />
                         <span
                           className="text-[10px] font-medium text-[var(--success)]"
                           style={{ fontFamily: 'var(--font-mono)' }}
                         >
-                          Generated in 12s
+                          Dimensions extracted
                         </span>
                       </div>
                       <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[var(--accent)]/10 border border-[var(--accent)]/20">
-                        <SlidersHorizontal className="w-3 h-3 text-[var(--accent)]" />
+                        <Ruler className="w-3 h-3 text-[var(--accent)]" />
                         <span
                           className="text-[10px] font-medium text-[var(--accent)]"
                           style={{ fontFamily: 'var(--font-mono)' }}
                         >
-                          5 Parameters
+                          GD&T detected
                         </span>
                       </div>
                     </div>
@@ -677,10 +725,10 @@ export const LandingPage: React.FC = () => {
               className="grid grid-cols-2 sm:grid-cols-4 gap-3 max-w-3xl mx-auto"
             >
               {[
-                { label: 'Time Saved', value: 90, suffix: '%' },
-                { label: 'Accuracy', value: 95, suffix: '%' },
-                { label: 'Generation', value: 30, suffix: 's' },
-                { label: 'Satisfaction', value: 98, suffix: '%' },
+                { label: 'Faster Than Manual', value: 90, suffix: '%' },
+                { label: 'Dimensional Accuracy', value: 95, suffix: '%' },
+                { label: 'Avg Conversion Time', value: 30, suffix: 's' },
+                { label: 'Drawings Converted', value: 10, suffix: 'k+' },
               ].map((stat, i) => (
                 <motion.div
                   key={stat.label}
@@ -772,14 +820,61 @@ export const LandingPage: React.FC = () => {
           <SectionHeader
             tag="Two Paths"
             title="Two paths to 3D"
-            description="Choose the workflow that fits your input — both produce parametric, export-ready models."
+            description="Upload a 2D engineering drawing for precise conversion, or describe a part from scratch. Both produce manufacturing-ready STEP files."
           />
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-5 max-w-5xl mx-auto">
-            {/* Card 1 — Prompt to Part */}
+            {/* Card 1 — Drawing to Model (PRIMARY) */}
             <motion.div
               {...fadeUp}
               transition={{ delay: 0.1, duration: 0.5 }}
+              whileHover={{ y: -6, transition: { duration: 0.25 } }}
+              className="group relative rounded-2xl border border-[var(--accent)]/15 bg-[var(--bg-surface)]/60 backdrop-blur-sm p-8 hover:border-[var(--accent)]/30 transition-all duration-300"
+            >
+              <div className="absolute inset-0 rounded-2xl bg-gradient-to-br from-[var(--accent)]/[0.05] to-transparent opacity-60 group-hover:opacity-100 transition-opacity duration-500" />
+              <div className="relative">
+                <div className="flex items-center gap-3 mb-6">
+                  <div className="w-12 h-12 rounded-xl bg-[var(--accent-muted)] flex items-center justify-center group-hover:bg-[var(--accent-subtle)] transition-colors">
+                    <Ruler className="w-5.5 h-5.5 text-[var(--accent)]" />
+                  </div>
+                  <span
+                    className="text-xs font-bold text-[var(--bg-root)] px-2.5 py-1 rounded-full bg-[var(--accent)]"
+                    style={{ fontFamily: 'var(--font-mono)' }}
+                  >
+                    Primary
+                  </span>
+                </div>
+                <h3
+                  className="text-xl font-semibold text-[var(--text-primary)] mb-3"
+                  style={{ fontFamily: 'var(--font-heading)' }}
+                >
+                  2D Drawing to 3D Model
+                </h3>
+                <p className="text-sm text-[var(--text-secondary)] leading-relaxed mb-6">
+                  Upload legacy engineering drawings — orthographic projections, blueprints,
+                  scanned PDFs. AI extracts dimensions, tolerances, and GD&T to build
+                  manufacturing-grade 3D geometry.
+                </p>
+                <ul className="space-y-2 text-sm text-[var(--text-muted)]">
+                  {[
+                    'Multi-view detection & alignment',
+                    'Dimension & GD&T extraction',
+                    'Parametric feature tree',
+                    'STEP / STL / SCAD export',
+                  ].map((item) => (
+                    <li key={item} className="flex items-center gap-2">
+                      <div className="w-1 h-1 rounded-full bg-[var(--accent)]" />
+                      {item}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            </motion.div>
+
+            {/* Card 2 — Prompt to Part */}
+            <motion.div
+              {...fadeUp}
+              transition={{ delay: 0.2, duration: 0.5 }}
               whileHover={{ y: -6, transition: { duration: 0.25 } }}
               className="group relative rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/60 backdrop-blur-sm p-8 hover:border-[var(--accent)]/20 transition-all duration-300"
             >
@@ -800,64 +895,18 @@ export const LandingPage: React.FC = () => {
                   className="text-xl font-semibold text-[var(--text-primary)] mb-3"
                   style={{ fontFamily: 'var(--font-heading)' }}
                 >
-                  Prompt to Part
+                  Text to Part
                 </h3>
                 <p className="text-sm text-[var(--text-secondary)] leading-relaxed mb-6">
-                  Describe your part in text, upload an image, or drop a PDF. AI generates
-                  OpenSCAD code, then refine through chat.
+                  No drawing? Describe your part in plain English. AI generates
+                  parametric OpenSCAD code, then refine through conversational chat.
                 </p>
                 <ul className="space-y-2 text-sm text-[var(--text-muted)]">
                   {[
-                    'Text / image / PDF input',
+                    'Natural language input',
                     'Chat refinement',
                     'Parameter sliders',
                     'STEP / STL / SCAD export',
-                  ].map((item) => (
-                    <li key={item} className="flex items-center gap-2">
-                      <div className="w-1 h-1 rounded-full bg-[var(--accent)]" />
-                      {item}
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            </motion.div>
-
-            {/* Card 2 — Drawing to Model */}
-            <motion.div
-              {...fadeUp}
-              transition={{ delay: 0.2, duration: 0.5 }}
-              whileHover={{ y: -6, transition: { duration: 0.25 } }}
-              className="group relative rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/60 backdrop-blur-sm p-8 hover:border-[var(--accent)]/20 transition-all duration-300"
-            >
-              <div className="absolute inset-0 rounded-2xl bg-gradient-to-br from-[var(--accent)]/[0.03] to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-500" />
-              <div className="relative">
-                <div className="flex items-center gap-3 mb-6">
-                  <div className="w-12 h-12 rounded-xl bg-[var(--accent-muted)] flex items-center justify-center group-hover:bg-[var(--accent-subtle)] transition-colors">
-                    <Ruler className="w-5.5 h-5.5 text-[var(--accent)]" />
-                  </div>
-                  <span
-                    className="text-xs font-bold text-[var(--accent)] px-2.5 py-1 rounded-full bg-[var(--accent-subtle)]"
-                    style={{ fontFamily: 'var(--font-mono)' }}
-                  >
-                    7 Steps
-                  </span>
-                </div>
-                <h3
-                  className="text-xl font-semibold text-[var(--text-primary)] mb-3"
-                  style={{ fontFamily: 'var(--font-heading)' }}
-                >
-                  Drawing to Model
-                </h3>
-                <p className="text-sm text-[var(--text-secondary)] leading-relaxed mb-6">
-                  Upload a multi-view engineering drawing. AI identifies views, extracts
-                  dimensions, builds sketches, and constructs a feature tree.
-                </p>
-                <ul className="space-y-2 text-sm text-[var(--text-muted)]">
-                  {[
-                    'Multi-view detection',
-                    'Dimension extraction',
-                    'Feature tree',
-                    'Reference comparison',
                   ].map((item) => (
                     <li key={item} className="flex items-center gap-2">
                       <div className="w-1 h-1 rounded-full bg-[var(--accent)]" />

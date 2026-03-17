@@ -516,5 +516,33 @@
     "created_utc": 1772790725.0,
     "hours_old": 10.1,
     "found_at": "2026-03-06T20:29:44.095531+00:00"
+  },
+  {
+    "id": "1rolyfr",
+    "title": "Where did my browser go?",
+    "subreddit": "Fusion360",
+    "url": "https://www.reddit.com/r/Fusion360/comments/1rolyfr/where_did_my_browser_go/",
+    "author": "Killermelon1458",
+    "score": 1,
+    "num_comments": 1,
+    "selftext_preview": "https://preview.redd.it/ut3rfeix2xng1.png?width=1916&format=png&auto=webp&s=68cef94f35e9fa1ae4d0bc48cfaeb33e2e808f21\n\nI opened fusion and edited an old model and never clicked the browser at all, didnt even realize it was gone till i went to save as mesh. How do i get the browser back? How do i save",
+    "matched_keyword": "STEP file",
+    "created_utc": 1773017564.0,
+    "hours_old": 19.1,
+    "found_at": "2026-03-09T20:00:14.384508+00:00"
+  },
+  {
+    "id": "1rtjxm9",
+    "title": "What algorithms do you use on STEP files to confirm printability quality?",
+    "subreddit": "3Dprinting",
+    "url": "https://www.reddit.com/r/3Dprinting/comments/1rtjxm9/what_algorithms_do_you_use_on_step_files_to/",
+    "author": "WorkshopsTheFuture",
+    "score": 0,
+    "num_comments": 19,
+    "selftext_preview": "Hey 3D printer people. Everybody knows about printer requirements against overhangs, and most slicers (e.g. Bambu Studio, Orca Slicer) flag form factors that contain floating regions or need supports. What exists in the third-party algorithm sector for analyzing STEP files more completely, or with c",
+    "matched_keyword": "STEP file",
+    "created_utc": 1773496217.0,
+    "hours_old": 17.9,
+    "found_at": "2026-03-15T07:43:10.002496+00:00"
   }
 ]

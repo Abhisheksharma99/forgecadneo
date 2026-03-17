@@ -118,3 +118,11 @@ htmlcov/
 # Generated files and caches
 *.cache
 .cache/
+
+# Automation agent runtime files
+automation/agent-state.json
+automation/agent-log.json
+automation/agent.pid
+automation/agent.log
+automation/agent-reports/
+automation/.env

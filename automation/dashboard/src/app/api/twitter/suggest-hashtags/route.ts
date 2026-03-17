@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 
-const OPENAI_API_KEY = process.env.OPENAI_API_KEY || "";
+import { callClaude, isClaudeConfigured } from "@/lib/claude";
 
 interface SuggestHashtagsRequest {
   topic: string;
@@ -39,7 +39,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    if (!OPENAI_API_KEY) {
+    if (!isClaudeConfigured()) {
       const fallback = generateTemplateHashtags(topic, platform, count);
       return NextResponse.json({
         data: {
@@ -47,7 +47,7 @@ export async function POST(request: NextRequest) {
           topic,
           platform,
           method: "template",
-          message: "Generated using templates (add OPENAI_API_KEY for AI-powered suggestions)",
+          message: "Generated using templates (add ANTHROPIC_API_KEY for Claude-powered suggestions)",
         },
       });
     }
@@ -56,37 +56,16 @@ export async function POST(request: NextRequest) {
 
 Return the JSON array now.`;
 
-    const response = await fetch("https://api.openai.com/v1/chat/completions", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${OPENAI_API_KEY}`,
-      },
-      body: JSON.stringify({
-        model: "gpt-4o",
-        messages: [
-          { role: "system", content: SYSTEM_PROMPT },
-          { role: "user", content: userPrompt },
-        ],
-        temperature: 0.6,
-        max_tokens: 512,
-      }),
+    const result = await callClaude({
+      system: SYSTEM_PROMPT,
+      prompt: userPrompt,
+      temperature: 0.6,
+      maxTokens: 512,
     });
 
-    if (!response.ok) {
-      const errText = await response.text();
-      throw new Error(`OpenAI API error ${response.status}: ${errText}`);
-    }
-
-    const completion = (await response.json()) as {
-      choices: Array<{ message: { content: string } }>;
-      usage?: { total_tokens: number };
-    };
-
-    const raw = completion.choices?.[0]?.message?.content?.trim() || "[]";
     let suggestions;
     try {
-      const cleaned = raw.replace(/```json?\n?/g, "").replace(/```/g, "").trim();
+      const cleaned = result.text.replace(/```json?\n?/g, "").replace(/```/g, "").trim();
       suggestions = JSON.parse(cleaned);
     } catch {
       suggestions = generateTemplateHashtags(topic, platform, count);
@@ -97,9 +76,10 @@ Return the JSON array now.`;
         suggestions,
         topic,
         platform,
-        method: "ai",
-        tokens: completion.usage?.total_tokens,
-        message: "AI-generated hashtag suggestions",
+        method: "claude",
+        model: result.model,
+        tokens: result.inputTokens + result.outputTokens,
+        message: "Claude-generated hashtag suggestions",
       },
     });
   } catch (error) {

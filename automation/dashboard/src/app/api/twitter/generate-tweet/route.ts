@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 
-const OPENAI_API_KEY = process.env.OPENAI_API_KEY || "";
+import { callClaude, isClaudeConfigured } from "@/lib/claude";
 
 interface GenerateTweetRequest {
   topic: string;
@@ -58,7 +58,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    if (!OPENAI_API_KEY) {
+    if (!isClaudeConfigured()) {
       const fallback = generateTemplateTweet({ topic, isThread, threadLength, hashtags, productName });
       const parts = isThread ? fallback.split("---").map(s => s.trim()) : [fallback];
       return NextResponse.json({
@@ -69,7 +69,7 @@ export async function POST(request: NextRequest) {
           hashtags,
           characterCount: isThread ? parts[0].length : fallback.length,
           method: "template",
-          message: "Generated using templates (add OPENAI_API_KEY for AI-powered tweets)",
+          message: "Generated using templates (add ANTHROPIC_API_KEY for Claude-powered tweets)",
         },
       });
     }
@@ -88,34 +88,14 @@ Tone: ${tone}${productContext}${hashtagStr}
 
 Generate now. Only output the tweet(s).`;
 
-    const response = await fetch("https://api.openai.com/v1/chat/completions", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${OPENAI_API_KEY}`,
-      },
-      body: JSON.stringify({
-        model: "gpt-4o",
-        messages: [
-          { role: "system", content: SYSTEM_PROMPT },
-          { role: "user", content: userPrompt },
-        ],
-        temperature: 0.8,
-        max_tokens: isThread ? 1024 : 256,
-      }),
+    const result = await callClaude({
+      system: SYSTEM_PROMPT,
+      prompt: userPrompt,
+      temperature: 0.8,
+      maxTokens: isThread ? 1024 : 256,
     });
 
-    if (!response.ok) {
-      const errText = await response.text();
-      throw new Error(`OpenAI API error ${response.status}: ${errText}`);
-    }
-
-    const completion = (await response.json()) as {
-      choices: Array<{ message: { content: string } }>;
-      usage?: { total_tokens: number };
-    };
-
-    const content = completion.choices?.[0]?.message?.content?.trim() || "";
+    const content = result.text;
     const parts = isThread ? content.split("---").map(s => s.trim()).filter(Boolean) : [content];
 
     return NextResponse.json({
@@ -125,9 +105,10 @@ Generate now. Only output the tweet(s).`;
         threadParts: parts,
         hashtags,
         characterCount: parts[0]?.length || 0,
-        method: "ai",
-        tokens: completion.usage?.total_tokens,
-        message: isThread ? "AI-generated Twitter thread" : "AI-generated tweet",
+        method: "claude",
+        model: result.model,
+        tokens: result.inputTokens + result.outputTokens,
+        message: isThread ? "Claude-generated Twitter thread" : "Claude-generated tweet",
       },
     });
   } catch (error) {

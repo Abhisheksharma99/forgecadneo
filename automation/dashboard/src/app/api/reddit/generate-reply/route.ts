@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 
-const OPENAI_API_KEY = process.env.OPENAI_API_KEY || "";
+const ANTHROPIC_API_KEY = process.env.ANTHROPIC_API_KEY || "";
+const ANTHROPIC_MODEL = process.env.ANTHROPIC_MODEL || "claude-sonnet-4-6";
 
 interface GenerateReplyRequest {
   postTitle: string;
@@ -67,7 +68,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    if (!OPENAI_API_KEY) {
+    if (!ANTHROPIC_API_KEY) {
       // Generate a template-based reply without AI
       const fallbackReply = generateTemplatereply({
         postTitle,
@@ -82,7 +83,7 @@ export async function POST(request: NextRequest) {
         data: {
           reply: fallbackReply,
           method: "template",
-          message: "Generated using templates (add OPENAI_API_KEY for AI-powered replies)",
+          message: "Generated using templates (add ANTHROPIC_API_KEY for AI-powered replies)",
         },
       });
     }
@@ -116,41 +117,46 @@ ${productContext}
 
 Generate the reply now. Only output the reply text, nothing else.`;
 
-    const response = await fetch("https://api.openai.com/v1/chat/completions", {
+    const response = await fetch("https://api.anthropic.com/v1/messages", {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        Authorization: `Bearer ${OPENAI_API_KEY}`,
+        "x-api-key": ANTHROPIC_API_KEY,
+        "anthropic-version": "2023-06-01",
       },
       body: JSON.stringify({
-        model: "gpt-4o",
+        model: ANTHROPIC_MODEL,
+        max_tokens: 1024,
+        temperature: 0.7,
+        system: SYSTEM_PROMPT,
         messages: [
-          { role: "system", content: SYSTEM_PROMPT },
           { role: "user", content: userPrompt },
         ],
-        temperature: 0.7,
-        max_tokens: 1024,
       }),
     });
 
     if (!response.ok) {
       const errText = await response.text();
-      throw new Error(`OpenAI API error ${response.status}: ${errText}`);
+      throw new Error(`Anthropic API error ${response.status}: ${errText}`);
     }
 
     const completion = (await response.json()) as {
-      choices: Array<{ message: { content: string } }>;
-      usage?: { total_tokens: number };
+      content: Array<{ type: string; text: string }>;
+      usage?: { input_tokens: number; output_tokens: number };
     };
 
-    const reply = completion.choices?.[0]?.message?.content?.trim() || "";
+    const reply = completion.content?.[0]?.text?.trim() || "";
+    const totalTokens = completion.usage
+      ? completion.usage.input_tokens + completion.usage.output_tokens
+      : undefined;
 
     return NextResponse.json({
       data: {
         reply,
-        method: "ai",
-        tokens: completion.usage?.total_tokens,
-        message: "AI-generated contextual reply",
+        method: "claude",
+        model: ANTHROPIC_MODEL,
+        tokens: totalTokens,
+        message: "Claude-generated contextual reply",
       },
     });
   } catch (error) {

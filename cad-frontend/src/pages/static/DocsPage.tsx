@@ -132,6 +132,8 @@ export default function DocsPage() {
     <StaticPageLayout
       title="Documentation"
       subtitle="Everything you need to know to get the most out of ForgeCadNeo."
+      seoDescription="ForgeCadNeo documentation - guides, API reference, and tutorials for AI-powered CAD generation, 3D model creation, and engineering workflow automation."
+      seoKeywords="ForgeCadNeo docs, CAD API documentation, 3D modeling guide, OpenSCAD tutorial"
     >
       {/* Quick nav */}
       <div className="flex flex-wrap gap-2 mt-8 mb-10">

@@ -72,6 +72,8 @@ export default function SupportPage() {
     <StaticPageLayout
       title="Support Center"
       subtitle="Find help, report issues, and learn how to get the most out of ForgeCadNeo."
+      seoDescription="ForgeCadNeo support center - get help, report issues, and access troubleshooting guides for AI-powered CAD."
+      seoKeywords="ForgeCadNeo support, CAD help, 3D modeling support, troubleshooting"
     >
       {/* Resources grid */}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mt-10 mb-12">

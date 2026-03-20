@@ -2,22 +2,32 @@
  * Shared layout for all static/informational pages.
  * Provides consistent nav, footer, and page chrome.
  */
-import { useNavigate, Link } from 'react-router-dom';
+import { useNavigate, Link, useLocation } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import { ArrowLeft } from 'lucide-react';
 import { Logo } from '../../components/Logo';
+import { SEO } from '../../components/SEO';
 
 interface StaticPageLayoutProps {
   children: React.ReactNode;
   title: string;
   subtitle?: string;
+  seoDescription?: string;
+  seoKeywords?: string;
 }
 
-export default function StaticPageLayout({ children, title, subtitle }: StaticPageLayoutProps) {
+export default function StaticPageLayout({ children, title, subtitle, seoDescription, seoKeywords }: StaticPageLayoutProps) {
   const navigate = useNavigate();
+  const location = useLocation();
 
   return (
     <div className="min-h-screen bg-[var(--bg-root)] text-[var(--text-primary)] grain-overlay">
+      <SEO
+        title={title}
+        description={seoDescription || subtitle || `${title} - ForgeCadNeo AI-Powered CAD Engine`}
+        keywords={seoKeywords}
+        url={location.pathname}
+      />
       <div className="fixed inset-0 dot-grid pointer-events-none" />
 
       {/* Nav */}

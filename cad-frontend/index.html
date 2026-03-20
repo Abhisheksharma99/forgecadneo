@@ -2,16 +2,113 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+
+    <!-- Primary Meta Tags -->
+    <title>ForgeCadNeo - AI-Powered CAD Reconstruction Engine</title>
+    <meta name="title" content="ForgeCadNeo - AI-Powered CAD Reconstruction Engine" />
+    <meta name="description" content="Transform 2D engineering drawings and text prompts into parametric 3D CAD models using multi-model AI. Generate STEP, STL, and IGES files in under 30 seconds." />
+    <meta name="keywords" content="CAD, 3D modeling, AI, engineering drawings, OpenSCAD, STEP, STL, IGES, parametric design, CAD reconstruction, 3D printing, mechanical engineering" />
+    <meta name="author" content="ForgeCadNeo" />
+    <meta name="robots" content="index, follow" />
+    <meta name="googlebot" content="index, follow, max-video-preview:-1, max-image-preview:large, max-snippet:-1" />
+
+    <!-- Canonical URL -->
+    <link rel="canonical" href="https://forgecadneo.com" />
+
+    <!-- Open Graph / Facebook -->
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://forgecadneo.com/" />
+    <meta property="og:title" content="ForgeCadNeo - AI-Powered CAD Reconstruction Engine" />
+    <meta property="og:description" content="Transform 2D engineering drawings and text prompts into parametric 3D CAD models using multi-model AI. Generate STEP, STL, and IGES files in under 30 seconds." />
+    <meta property="og:image" content="https://forgecadneo.com/og-image.png" />
+    <meta property="og:site_name" content="ForgeCadNeo" />
+    <meta property="og:locale" content="en_US" />
+
+    <!-- Twitter -->
+    <meta property="twitter:card" content="summary_large_image" />
+    <meta property="twitter:url" content="https://forgecadneo.com/" />
+    <meta property="twitter:title" content="ForgeCadNeo - AI-Powered CAD Reconstruction Engine" />
+    <meta property="twitter:description" content="Transform 2D engineering drawings and text prompts into parametric 3D CAD models using multi-model AI." />
+    <meta property="twitter:image" content="https://forgecadneo.com/og-image.png" />
+
+    <!-- Favicon & Icons -->
     <link rel="icon" type="image/svg+xml" href="/logo.svg" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="description" content="ForgeCadNeo - AI-Powered CAD Reconstruction Engine" />
-    <title>ForgeCadNeo - AI CAD Engine</title>
+    <link rel="icon" type="image/svg+xml" sizes="32x32" href="/logo.svg" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.svg" />
+
+    <!-- PWA -->
+    <link rel="manifest" href="/manifest.json" />
+    <meta name="theme-color" content="#e8a23e" />
+    <meta name="mobile-web-app-capable" content="yes" />
+
+    <!-- iOS PWA specific -->
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="ForgeCadNeo" />
+
+    <!-- Microsoft Tiles -->
+    <meta name="msapplication-TileColor" content="#050506" />
+    <meta name="msapplication-config" content="none" />
+
+    <!-- Preconnect for performance -->
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <!-- Load fonts non-blocking: preload as style, then apply -->
+
+    <!-- Load fonts non-blocking -->
     <link rel="preload" as="style" href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" />
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" media="print" onload="this.media='all'" />
     <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" /></noscript>
+
+    <!-- Structured Data - Organization -->
+    <script type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@type": "SoftwareApplication",
+      "name": "ForgeCadNeo",
+      "applicationCategory": "DesignApplication",
+      "operatingSystem": "Web, iOS",
+      "description": "AI-powered CAD reconstruction engine that transforms 2D engineering drawings and text prompts into parametric 3D CAD models.",
+      "url": "https://forgecadneo.com",
+      "offers": {
+        "@type": "Offer",
+        "price": "0",
+        "priceCurrency": "USD",
+        "description": "Free tier with credits"
+      },
+      "featureList": [
+        "Multi-Model AI (Gemini, Claude, GPT)",
+        "2D Drawing to 3D CAD Conversion",
+        "Text Prompt to 3D Model",
+        "STEP, STL, IGES Export",
+        "Real-time 3D Viewer",
+        "Assembly Viewer",
+        "Parametric Editing",
+        "Version History"
+      ],
+      "screenshot": "https://forgecadneo.com/og-image.png",
+      "author": {
+        "@type": "Organization",
+        "name": "ForgeCadNeo"
+      }
+    }
+    </script>
+
+    <!-- Structured Data - WebSite for search box -->
+    <script type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@type": "WebSite",
+      "name": "ForgeCadNeo",
+      "url": "https://forgecadneo.com",
+      "description": "AI-Powered CAD Reconstruction Engine",
+      "potentialAction": {
+        "@type": "SearchAction",
+        "target": "https://forgecadneo.com/search?q={search_term_string}",
+        "query-input": "required name=search_term_string"
+      }
+    }
+    </script>
   </head>
   <body>
     <div id="root"></div>

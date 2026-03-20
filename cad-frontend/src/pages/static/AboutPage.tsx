@@ -35,6 +35,8 @@ export default function AboutPage() {
     <StaticPageLayout
       title="About ForgeCadNeo"
       subtitle="We are building the future of AI-assisted CAD — where engineering drawings and natural language become manufacturing-ready 3D models in seconds."
+      seoDescription="Learn about ForgeCadNeo - the AI-powered CAD reconstruction engine transforming engineering drawings into 3D models using multi-model AI."
+      seoKeywords="about ForgeCadNeo, AI CAD company, engineering AI, CAD reconstruction"
     >
       {/* Mission */}
       <div className="mt-12 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/60 p-8 mb-12">

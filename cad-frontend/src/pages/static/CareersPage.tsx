@@ -53,6 +53,8 @@ export default function CareersPage() {
     <StaticPageLayout
       title="Careers"
       subtitle="Join us in building the future of AI-powered engineering. We are looking for people who ship."
+      seoDescription="Join ForgeCadNeo - careers in AI, engineering, and 3D CAD technology. Remote-first team building the future of AI-powered manufacturing."
+      seoKeywords="ForgeCadNeo careers, AI jobs, CAD engineering jobs, remote engineering"
     >
       {/* Perks */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mt-10 mb-14">

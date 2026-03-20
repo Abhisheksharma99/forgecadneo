@@ -16,6 +16,7 @@ import { LeadCaptureModal } from '../../components/cad-viewer/LeadCaptureModal';
 import { useEditorStore } from '../../components/cad-viewer/useEditorStore';
 import { useIsMobile } from '../../hooks/useIsMobile';
 import { uploadFile, getStlUrl } from '../../api/viewerAPI';
+import { SEO } from '../../components/SEO';
 
 export default function CADViewerPage() {
   const session = useEditorStore((s) => s.session);
@@ -114,6 +115,12 @@ export default function CADViewerPage() {
   // File loaded -- show viewer + editor
   return (
     <div className="h-screen flex flex-col bg-[var(--bg-root)]">
+      <SEO
+        title="Free Online 3D CAD Viewer - STL & STEP Files"
+        description="Free online 3D CAD file viewer. Upload and view STL, STEP, and IGES files directly in your browser. No software installation required."
+        keywords="3D viewer, STL viewer, STEP viewer, CAD viewer online, free 3D viewer, IGES viewer, 3D file viewer"
+        url="/viewer"
+      />
       {/* Top bar — responsive */}
       <header className="flex items-center justify-between px-3 md:px-4 py-2 md:py-2.5 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] shrink-0 z-20">
         <div className="flex items-center gap-2 md:gap-3 min-w-0">

@@ -31,6 +31,7 @@ import {
   Check,
 } from 'lucide-react';
 import { Logo } from './Logo';
+import { SEO } from './SEO';
 
 /* ═══════════════════════════════════════
    UTILITY COMPONENTS
@@ -396,6 +397,28 @@ export const LandingPage: React.FC = () => {
 
   return (
     <div className="min-h-screen bg-[var(--bg-root)] text-[var(--text-primary)] overflow-hidden grain-overlay">
+      <SEO
+        title="AI-Powered CAD Reconstruction Engine"
+        description="Transform 2D engineering drawings and text prompts into parametric 3D CAD models using multi-model AI. Generate STEP, STL, and IGES files in under 30 seconds."
+        keywords="CAD, 3D modeling, AI, engineering drawings, OpenSCAD, STEP, STL, IGES, parametric design, text to 3D, drawing to CAD, AI CAD, 3D printing"
+        url="/"
+        structuredData={{
+          "@context": "https://schema.org",
+          "@type": "SoftwareApplication",
+          "name": "ForgeCadNeo",
+          "applicationCategory": "DesignApplication",
+          "operatingSystem": "Web, iOS",
+          "description": "AI-powered CAD reconstruction engine that transforms 2D engineering drawings and text prompts into parametric 3D CAD models.",
+          "url": "https://forgecadneo.com",
+          "offers": {
+            "@type": "AggregateOffer",
+            "lowPrice": "0",
+            "highPrice": "29",
+            "priceCurrency": "USD",
+            "offerCount": "3"
+          }
+        }}
+      />
       {/* Dot grid background */}
       <div className="fixed inset-0 dot-grid pointer-events-none" />
 

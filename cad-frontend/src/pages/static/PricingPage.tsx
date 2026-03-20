@@ -71,6 +71,8 @@ export default function PricingPage() {
     <StaticPageLayout
       title="Pricing"
       subtitle="Start free. Scale as you grow. No hidden fees."
+      seoDescription="ForgeCadNeo pricing plans - Free, Pro ($29/mo), and Enterprise. AI-powered CAD generation with text-to-3D, drawing-to-model, and multi-format export."
+      seoKeywords="CAD pricing, 3D modeling plans, AI CAD cost, engineering software pricing"
     >
       <div className="grid grid-cols-1 md:grid-cols-3 gap-5 mt-10">
         {tiers.map((tier, i) => {

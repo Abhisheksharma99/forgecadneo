@@ -94,6 +94,8 @@ export default function ContactPage() {
     <StaticPageLayout
       title="Contact Us"
       subtitle="Have a question, feedback, or partnership inquiry? We would love to hear from you."
+      seoDescription="Contact ForgeCadNeo for support, partnerships, or inquiries about our AI-powered CAD platform."
+      seoKeywords="contact ForgeCadNeo, CAD support, engineering software support"
     >
       <div className="grid grid-cols-1 md:grid-cols-3 gap-8 mt-10">
         {/* Contact info cards */}

@@ -1,0 +1,25 @@
+# ForgeCadNeo Robots.txt
+User-agent: *
+Allow: /
+Allow: /pricing
+Allow: /about
+Allow: /docs
+Allow: /blog
+Allow: /changelog
+Allow: /careers
+Allow: /viewer
+Allow: /contact
+Allow: /support
+Allow: /terms
+Allow: /privacy
+
+# Disallow authenticated/internal pages
+Disallow: /dashboard
+Disallow: /app
+Disallow: /create
+Disallow: /profile
+Disallow: /admin
+Disallow: /api/
+
+# Sitemap
+Sitemap: https://forgecadneo.com/sitemap.xml

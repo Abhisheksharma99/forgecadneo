@@ -65,6 +65,8 @@ export default function BlogPage() {
     <StaticPageLayout
       title="Blog"
       subtitle="Engineering insights, product updates, and technical deep-dives from the ForgeCadNeo team."
+      seoDescription="ForgeCadNeo blog - engineering insights, AI CAD updates, technical deep-dives, and product announcements."
+      seoKeywords="CAD blog, AI engineering, 3D modeling blog, ForgeCadNeo updates"
     >
       <div className="grid grid-cols-1 md:grid-cols-2 gap-5 mt-10">
         {posts.map((post, i) => {

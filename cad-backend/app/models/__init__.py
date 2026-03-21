@@ -4,3 +4,4 @@ from app.models.session import CADSession, SessionHistory
 from app.models.organization import Organization, OrganizationMember, OrgInvite
 from app.models.api_key import ApiKey
 from app.models.login_attempt import LoginAttempt
+from app.models.outreach import OutreachCampaign, OutreachLog

@@ -264,6 +264,112 @@ async def send_password_reset_email(email: str, username: str, reset_token: str,
         return False
 
 
+async def send_feedback_outreach_email(
+    email: str,
+    username: str,
+    tier: str,
+    credits_remaining: int,
+    bonus_credits: int = 5,
+    frontend_url: str | None = None,
+) -> bool:
+    """
+    Send personalized feedback outreach email to an existing user.
+    Asks for feedback, improvement suggestions, and offers bonus credits.
+    Returns True on success.
+    """
+    if not settings.BREVO_API_KEY:
+        logger.warning("BREVO_API_KEY not set — skipping outreach email")
+        return False
+
+    base_url = frontend_url or settings.FRONTEND_URL
+    display_name = username or "there"
+    tier_label = tier.capitalize() if tier else "Free"
+
+    # Build personalized credit offer section
+    credit_section = ""
+    if bonus_credits > 0:
+        credit_section = f"""
+    <div style="margin-bottom:28px;padding:24px;background:rgba(232,162,62,0.08);border:1px solid rgba(232,162,62,0.2);border-radius:12px;text-align:center;">
+      <p style="color:#6b6b67;font-size:12px;margin:0 0 8px;text-transform:uppercase;letter-spacing:1px;">Your bonus reward</p>
+      <p style="color:#e8a23e;font-size:42px;font-weight:800;margin:0;">+{bonus_credits}</p>
+      <p style="color:#a8a8a3;font-size:14px;margin:8px 0 0;">free AI generation credits</p>
+      <p style="color:#6b6b67;font-size:12px;margin:4px 0 0;">Just reply to this email with your feedback to claim them!</p>
+    </div>"""
+
+    html_body = f"""<!DOCTYPE html>
+<html>
+<head><meta charset="utf-8"></head>
+<body style="margin:0;padding:0;background:#050506;font-family:'Plus Jakarta Sans',system-ui,sans-serif;">
+  <div style="max-width:520px;margin:40px auto;padding:40px 32px;background:#0c0c0e;border:1px solid rgba(255,255,255,0.06);border-radius:16px;">
+    <div style="text-align:center;margin-bottom:32px;">
+      <div style="display:inline-block;width:48px;height:48px;background:rgba(232,162,62,0.15);border-radius:12px;line-height:48px;font-size:24px;">&#x2B21;</div>
+      <h1 style="color:#fafaf9;font-size:22px;margin:16px 0 4px;font-weight:700;">Hi {display_name}, we'd love your feedback!</h1>
+      <p style="color:#6b6b67;font-size:14px;margin:0;">You're on the <strong style="color:#e8a23e;">{tier_label}</strong> plan &bull; {credits_remaining} credits remaining</p>
+    </div>
+
+    <p style="color:#a8a8a3;font-size:14px;line-height:1.7;margin-bottom:8px;">
+      Thank you for being part of ForgeCad Neo! We're building this for engineers like you, and your input directly shapes what we build next.
+    </p>
+
+    <p style="color:#a8a8a3;font-size:14px;line-height:1.7;margin-bottom:24px;">
+      We'd love to hear from you on:
+    </p>
+
+    <div style="margin-bottom:24px;padding:20px;background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.06);border-radius:12px;">
+      <p style="color:#fafaf9;font-size:14px;margin:0 0 12px;font-weight:600;">Quick questions:</p>
+      <ul style="color:#a8a8a3;font-size:13px;line-height:2;margin:0;padding-left:20px;">
+        <li>How has your experience been so far with ForgeCad Neo?</li>
+        <li>What feature would make the biggest difference in your workflow?</li>
+        <li>Is there anything confusing or frustrating about the tool?</li>
+        <li>What CAD formats or operations do you wish we supported?</li>
+      </ul>
+    </div>
+    {credit_section}
+    <div style="text-align:center;margin-bottom:28px;">
+      <a href="{base_url}"
+         style="display:inline-block;padding:14px 36px;background:#e8a23e;color:#050506;text-decoration:none;border-radius:12px;font-weight:700;font-size:14px;">
+        Open ForgeCad Neo
+      </a>
+    </div>
+
+    <p style="color:#6b6b67;font-size:13px;line-height:1.6;text-align:center;">
+      Simply <strong style="color:#a8a8a3;">reply to this email</strong> with your thoughts — even a one-liner helps!
+    </p>
+
+    <hr style="border:none;border-top:1px solid rgba(255,255,255,0.06);margin:28px 0;">
+    <p style="color:#3d3d3a;font-size:11px;text-align:center;">
+      You're receiving this because you signed up for ForgeCad Neo. We respect your time and won't spam you.
+    </p>
+  </div>
+</body>
+</html>"""
+
+    payload = {
+        "sender": {"name": settings.BREVO_FROM_NAME, "email": settings.BREVO_FROM_EMAIL},
+        "to": [{"email": email, "name": username or email}],
+        "replyTo": {"email": "abhisheksharma999r@gmail.com", "name": "Abhishek — ForgeCad Neo"},
+        "subject": f"{display_name}, we'd love your feedback on ForgeCad Neo (+{bonus_credits} free credits!)" if bonus_credits > 0 else f"{display_name}, we'd love your feedback on ForgeCad Neo",
+        "htmlContent": html_body,
+    }
+
+    try:
+        async with httpx.AsyncClient(timeout=15) as client:
+            resp = await client.post(BREVO_API_URL, json=payload, headers={
+                "api-key": settings.BREVO_API_KEY,
+                "Content-Type": "application/json",
+                "Accept": "application/json",
+            })
+        if resp.status_code in (200, 201):
+            logger.info(f"Feedback outreach email sent to {email}")
+            return True
+        else:
+            logger.error(f"Brevo API error {resp.status_code}: {resp.text}")
+            return False
+    except Exception as e:
+        logger.error(f"Failed to send feedback outreach email to {email}: {e}")
+        return False
+
+
 async def send_admin_created_account_email(email: str, username: str, temp_password: str, org_name: str | None = None, frontend_url: str | None = None) -> bool:
     """Send welcome email with temp credentials for admin-created accounts."""
     if not settings.BREVO_API_KEY:

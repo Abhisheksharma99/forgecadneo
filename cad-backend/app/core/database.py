@@ -55,7 +55,7 @@ def init_db():
     """
     # Import all models to register them with Base.metadata
     from app.models import user, session, project, drawing, export, activity, credit
-    from app.models import organization, api_key, login_attempt
+    from app.models import organization, api_key, login_attempt, error_log
 
     try:
         # Verify connection to the remote database

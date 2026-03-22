@@ -4,7 +4,7 @@
  */
 import { useMemo, useState } from 'react';
 import { NavLink, Outlet, useNavigate } from 'react-router-dom';
-import { LayoutDashboard, Users, Coins, ScrollText, ArrowLeft, Menu, X, Building2, Key } from 'lucide-react';
+import { LayoutDashboard, Users, Coins, ScrollText, ArrowLeft, Menu, X, Building2, Key, Code, AlertTriangle } from 'lucide-react';
 import { Logo } from '../../components/Logo';
 import { useAuth } from '../../contexts/AuthContext';
 
@@ -13,6 +13,8 @@ const allNavItems = [
   { to: '/admin/users', icon: Users, label: 'Users', end: false, superAdminOnly: true },
   { to: '/admin/organizations', icon: Building2, label: 'Organizations', end: false, superAdminOnly: false },
   { to: '/admin/credits', icon: Coins, label: 'Credits', end: false, superAdminOnly: true },
+  { to: '/admin/sessions', icon: Code, label: 'Sessions', end: false, superAdminOnly: false },
+  { to: '/admin/errors', icon: AlertTriangle, label: 'Error Logs', end: false, superAdminOnly: false },
   { to: '/admin/logs', icon: ScrollText, label: 'Activity Logs', end: false, superAdminOnly: false },
   { to: '/admin/api-keys', icon: Key, label: 'API Keys', end: false, superAdminOnly: false },
 ];

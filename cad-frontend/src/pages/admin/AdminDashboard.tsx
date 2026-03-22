@@ -2,7 +2,7 @@
  * Admin dashboard — stat cards overview with quick links and system health
  */
 import { useState, useEffect } from 'react';
-import { Users, CheckCircle, Coins, Layers, Building2, FileText } from 'lucide-react';
+import { Users, CheckCircle, Coins, Layers, Building2, FileText, Code, AlertTriangle } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { adminAPI, type AdminStats } from '../../api/admin';
 
@@ -21,8 +21,8 @@ export default function AdminDashboard() {
         <h1 className="text-xl font-bold text-[var(--text-primary)]" style={{ fontFamily: 'var(--font-heading)' }}>
           Dashboard
         </h1>
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
-          {[1, 2, 3, 4, 5].map((i) => (
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4">
+          {[1, 2, 3, 4, 5, 6, 7].map((i) => (
             <div key={i} className="h-28 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/40 animate-pulse" />
           ))}
         </div>
@@ -36,6 +36,8 @@ export default function AdminDashboard() {
     { label: 'Organizations', value: stats?.total_organizations ?? 0, icon: Building2, color: 'text-purple-400' },
     { label: 'Credits Granted', value: stats?.total_credits_granted ?? 0, icon: Coins, color: 'text-[var(--accent)]' },
     { label: 'Credits Used', value: stats?.total_credits_used ?? 0, icon: Layers, color: 'text-[var(--warning)]' },
+    { label: 'Sessions', value: stats?.total_sessions ?? 0, icon: Code, color: 'text-cyan-400' },
+    { label: 'Unresolved Errors', value: stats?.unresolved_errors ?? 0, icon: AlertTriangle, color: (stats?.unresolved_errors ?? 0) > 0 ? 'text-red-400' : 'text-[var(--success)]' },
   ];
 
   return (
@@ -44,7 +46,7 @@ export default function AdminDashboard() {
         Dashboard
       </h1>
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4">
         {cards.map(({ label, value, icon: Icon, color }) => (
           <div
             key={label}
@@ -92,6 +94,8 @@ export default function AdminDashboard() {
             { label: 'Manage Users', path: '/admin/users', icon: Users },
             { label: 'Organizations', path: '/admin/organizations', icon: Building2 },
             { label: 'Credit Management', path: '/admin/credits', icon: Coins },
+            { label: 'User Sessions', path: '/admin/sessions', icon: Code },
+            { label: 'Error Logs', path: '/admin/errors', icon: AlertTriangle },
             { label: 'Activity Logs', path: '/admin/logs', icon: FileText },
           ] as const).map(({ label, path, icon: Icon }) => (
             <button

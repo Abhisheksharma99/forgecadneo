@@ -280,13 +280,84 @@ def has_geometry(code: str) -> bool:
     return False
 
 
+def sanitize_scad_code(code: str) -> str:
+    """
+    Clean up OpenSCAD code from common LLM artifacts that cause parse errors.
+    This is the final safety net before code reaches the WASM compiler.
+    """
+    if not code:
+        return code
+
+    text = code.strip()
+
+    # 1. Strip markdown code block wrappers (even if not at start/end of string)
+    #    Handles ```openscad\n...\n``` or ```scad\n...\n``` or just ```\n...\n```
+    block_match = re.search(r"```(?:openscad|scad)?\s*\n([\s\S]*?)\n```", text)
+    if block_match:
+        candidate = block_match.group(1).strip()
+        if score_openscad_code(candidate) >= 3:
+            text = candidate
+
+    # Also handle case where entire text is wrapped
+    full_match = re.match(r"^```(?:openscad|scad)?\s*\n?([\s\S]*?)\n?```\s*$", text)
+    if full_match:
+        text = full_match.group(1).strip()
+
+    # 2. Strip leading non-code text (LLM commentary before code)
+    #    Look for first line that looks like OpenSCAD (comment, variable decl, module, or primitive)
+    lines = text.split('\n')
+    first_code_line = 0
+    for i, line in enumerate(lines):
+        stripped = line.strip()
+        if not stripped:
+            continue
+        # Lines that look like OpenSCAD code
+        if (stripped.startswith('//')
+            or stripped.startswith('/*')
+            or stripped.startswith('$')
+            or re.match(r'^[a-zA-Z_]\w*\s*=', stripped)
+            or re.match(r'^(module|function|use|include|import)\b', stripped)
+            or re.match(r'^(cube|sphere|cylinder|translate|rotate|scale|difference|union|intersection|linear_extrude|rotate_extrude|hull|minkowski|color|mirror)\b', stripped)
+            or stripped.startswith('{')):
+            first_code_line = i
+            break
+    if first_code_line > 0:
+        text = '\n'.join(lines[first_code_line:])
+
+    # 3. Strip trailing non-code text (LLM commentary after code)
+    lines = text.split('\n')
+    last_code_line = len(lines) - 1
+    for i in range(len(lines) - 1, -1, -1):
+        stripped = lines[i].strip()
+        if not stripped:
+            continue
+        # Lines that end code blocks
+        if (stripped.endswith(';')
+            or stripped.endswith('}')
+            or stripped.endswith(')')
+            or stripped.startswith('//')
+            or stripped.startswith('*/')
+            or stripped.startswith('*')):
+            last_code_line = i
+            break
+    text = '\n'.join(lines[:last_code_line + 1])
+
+    # 4. Remove stray backtick lines (```)
+    text = re.sub(r'^```\w*\s*$', '', text, flags=re.MULTILINE)
+
+    # 5. Remove common LLM prefixes
+    text = re.sub(r'^(?:Here(?:\'s| is) (?:the|your|an?) .*?:)\s*\n', '', text, flags=re.IGNORECASE)
+
+    return text.strip()
+
+
 def extract_code_from_response(text: str) -> Optional[str]:
     """Extract OpenSCAD code from LLM response (handles markdown blocks)."""
     if not text:
         return None
 
     # Try markdown code blocks first
-    code_block_regex = re.compile(r"```(?:openscad)?\s*\n?([\s\S]*?)\n?```")
+    code_block_regex = re.compile(r"```(?:openscad|scad)?\s*\n?([\s\S]*?)\n?```")
     best_code = None
     best_score = 0
 
@@ -298,12 +369,12 @@ def extract_code_from_response(text: str) -> Optional[str]:
             best_code = code
 
     if best_code and best_score >= 3:
-        return best_code
+        return sanitize_scad_code(best_code)
 
     # Check if raw text is OpenSCAD code
     raw_score = score_openscad_code(text)
     if raw_score >= 5:
-        return text.strip()
+        return sanitize_scad_code(text.strip())
 
     return None
 
@@ -369,10 +440,8 @@ def call_inner_agent(
         code = (choice.get("message", {}).get("content") or "").strip()
         finish_reason = choice.get("finish_reason", "")
 
-    # Strip markdown code blocks if present
-    block_match = re.match(r"^```(?:openscad)?\n?([\s\S]*?)\n?```$", code)
-    if block_match:
-        code = block_match.group(1).strip()
+    # Sanitize: strip markdown wrappers, LLM commentary, stray backticks
+    code = sanitize_scad_code(code)
 
     # Detect truncation via finish_reason or unbalanced braces
     was_truncated = finish_reason == "length" or is_code_truncated(code)
@@ -399,14 +468,12 @@ def call_inner_agent(
         if retry_result.get("choices"):
             retry_code = (retry_result["choices"][0].get("message", {}).get("content") or "").strip()
 
-        block_match2 = re.match(r"^```(?:openscad)?\n?([\s\S]*?)\n?```$", retry_code)
-        if block_match2:
-            retry_code = block_match2.group(1).strip()
+        retry_code = sanitize_scad_code(retry_code)
 
         # Use retry code if it's better (has geometry and not truncated)
         if retry_code and has_geometry(retry_code) and not is_code_truncated(retry_code):
             print(f"[Inner Agent] Retry succeeded - complete code generated ({len(retry_code)} chars)")
-            return retry_code
+            return sanitize_scad_code(retry_code)
         elif retry_code and has_geometry(retry_code):
             # Still truncated but has geometry - try to auto-close braces
             print(f"[Inner Agent] Retry still truncated, attempting brace auto-close...")
@@ -583,6 +650,11 @@ def process_with_tools(
                     print(f"[Agent] ERROR in inner agent: {inner_err}")
                     import traceback
                     traceback.print_exc()
+                    try:
+                        from app.services.error_service import log_generation_error
+                        log_generation_error(message=str(inner_err), source="tool_based_agent.call_inner_agent", model_used=model)
+                    except Exception:
+                        pass
                     return {
                         "message": f"Code generation failed: {str(inner_err)}",
                         "code": current_code or "",
@@ -729,6 +801,11 @@ def process_with_tools(
     except Exception as e:
         print(f"[Agent] ERROR: {e}")
         traceback.print_exc()
+        try:
+            from app.services.error_service import log_generation_error
+            log_generation_error(message=str(e), source="tool_based_agent.process_with_tools", model_used=model)
+        except Exception:
+            pass
         return {
             "message": f"Sorry, I encountered an error: {str(e)}",
             "code": current_code or "",

@@ -75,6 +75,9 @@ class Settings(BaseSettings):
     ACCOUNT_LOCKOUT_DURATION_MINUTES: int = 30
     PASSWORD_MIN_LENGTH: int = 8
 
+    # Admin Notifications
+    ADMIN_NOTIFICATION_EMAIL: str = "abhisheksharma999r@gmail.com"
+
     # Super Admin (replaces hardcoded admin)
     SUPER_ADMIN_EMAIL: str = ""
     SUPER_ADMIN_PASSWORD: str = ""

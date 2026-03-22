@@ -150,7 +150,7 @@ class OpenSCADWrapper {
       parameters.push(`--enable=lazy-union`);
     }
 
-    const code = this.sanitizeTextFonts(data.code);
+    const code = this.sanitizeTextFonts(this.sanitizeLLMCode(data.code));
     return await this.executeOpenscad(code, data.fileType, parameters);
   }
 
@@ -166,6 +166,34 @@ class OpenSCADWrapper {
       /,\s*font\s*=\s*"[^"]*"/g,
       '',
     );
+  }
+
+  /**
+   * Strip common LLM artifacts that cause "Can't parse file" errors.
+   * This is the frontend safety net — backend should already clean this,
+   * but we double-check in case something slips through.
+   */
+  sanitizeLLMCode(code: string): string {
+    let text = code;
+
+    // Strip markdown code block wrappers
+    const blockMatch = text.match(/```(?:openscad|scad)?\s*\n([\s\S]*?)\n```/);
+    if (blockMatch) {
+      text = blockMatch[1];
+    }
+    // Also handle full-wrap
+    const fullMatch = text.match(/^```(?:openscad|scad)?\s*\n?([\s\S]*?)\n?```\s*$/);
+    if (fullMatch) {
+      text = fullMatch[1];
+    }
+
+    // Remove stray backtick lines
+    text = text.replace(/^```\w*\s*$/gm, '');
+
+    // Remove common LLM prefixes like "Here's the code:" or "Here is your OpenSCAD model:"
+    text = text.replace(/^(?:Here(?:'s| is) (?:the|your|an?) .*?:)\s*\n/i, '');
+
+    return text.trim();
   }
 
   /**
@@ -205,8 +233,8 @@ class OpenSCADWrapper {
           '--enable=roof',
         ];
 
-    // Pre-process: strip unavailable font references from text() calls
-    const code = this.sanitizeTextFonts(data.code);
+    // Pre-process: strip LLM artifacts and unavailable font references
+    const code = this.sanitizeTextFonts(this.sanitizeLLMCode(data.code));
 
     let render: OpenSCADWorkerResponseData;
 

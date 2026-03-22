@@ -1110,6 +1110,11 @@ CRITICAL INSTRUCTIONS:
         raise
     except Exception as e:
         traceback.print_exc()
+        try:
+            from app.services.error_service import log_generation_error
+            log_generation_error(message=str(e), source="correct_flow_api.step5_generate_openscad", session_id=session_id)
+        except Exception:
+            pass
         raise HTTPException(500, f"OpenSCAD generation failed: {str(e)}")
 
 
@@ -1397,6 +1402,11 @@ async def step5_chat_refine(
         raise
     except Exception as e:
         traceback.print_exc()
+        try:
+            from app.services.error_service import log_generation_error
+            log_generation_error(message=str(e), source="correct_flow_api.step5_chat", session_id=session_id)
+        except Exception:
+            pass
         raise HTTPException(500, f"Chat failed: {str(e)}")
 
 
@@ -1658,11 +1668,21 @@ async def step5_generate_from_feature_tree(
         }
 
     except asyncio.TimeoutError:
+        try:
+            from app.services.error_service import log_llm_timeout
+            log_llm_timeout(message="Feature tree generation timed out", model="pythonOCC", source="correct_flow_api.generate_from_feature_tree", session_id=session_id)
+        except Exception:
+            pass
         raise HTTPException(
             504,
             "3D model generation timed out. The feature tree may be too complex."
         )
     except Exception as e:
+        try:
+            from app.services.error_service import log_generation_error
+            log_generation_error(message=str(e), source="correct_flow_api.generate_from_feature_tree", session_id=session_id)
+        except Exception:
+            pass
         raise HTTPException(
             500,
             f"Failed to generate 3D model from feature tree: {str(e)}"

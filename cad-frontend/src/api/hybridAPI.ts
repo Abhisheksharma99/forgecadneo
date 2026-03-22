@@ -110,17 +110,25 @@ export async function generateFromDrawing(
     url.searchParams.set('model', model);
   }
 
-  const response = await authFetch(url.toString(), {
-    method: 'POST',
-    body: formData,
-  });
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 300000); // 5 minutes
 
-  if (!response.ok) {
-    const error = await safeResponseJson(response);
-    throw new Error(extractErrorMessage(error, 'Generation failed'));
+  try {
+    const response = await authFetch(url.toString(), {
+      method: 'POST',
+      body: formData,
+      signal: controller.signal,
+    });
+
+    if (!response.ok) {
+      const error = await safeResponseJson(response);
+      throw new Error(extractErrorMessage(error, 'Generation failed'));
+    }
+
+    return response.json();
+  } finally {
+    clearTimeout(timeoutId);
   }
-
-  return response.json();
 }
 
 /**
@@ -132,18 +140,26 @@ export async function generateFromText(
   description: string,
   dimensions?: Record<string, number>
 ): Promise<HybridGenerationResult> {
-  const response = await authFetch(`${API_BASE}/api/hybrid/generate-from-text`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ description, dimensions }),
-  });
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 300000); // 5 minutes
 
-  if (!response.ok) {
-    const error = await safeResponseJson(response);
-    throw new Error(extractErrorMessage(error, 'Generation failed'));
+  try {
+    const response = await authFetch(`${API_BASE}/api/hybrid/generate-from-text`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ description, dimensions }),
+      signal: controller.signal,
+    });
+
+    if (!response.ok) {
+      const error = await safeResponseJson(response);
+      throw new Error(extractErrorMessage(error, 'Generation failed'));
+    }
+
+    return response.json();
+  } finally {
+    clearTimeout(timeoutId);
   }
-
-  return response.json();
 }
 
 /**
@@ -329,25 +345,33 @@ export async function chatRefine(
     console.log('[chatRefine API] Reference crop IDs:', options.referenceCropIds);
   }
 
-  const response = await authFetch(`${API_BASE}/api/hybrid/chat/${sessionId}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      message,
-      error_message: options?.errorMessage,
-      image_data: options?.imageData,
-      reference_crop_ids: options?.referenceCropIds,
-    }),
-  });
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 300000); // 5 minutes
 
-  if (!response.ok) {
-    const error = await safeResponseJson(response);
-    console.error('[chatRefine API] Error response:', error);
-    console.error('[chatRefine API] Session ID that failed:', sessionId);
-    throw new Error(extractErrorMessage(error, 'Chat refinement failed'));
+  try {
+    const response = await authFetch(`${API_BASE}/api/hybrid/chat/${sessionId}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        message,
+        error_message: options?.errorMessage,
+        image_data: options?.imageData,
+        reference_crop_ids: options?.referenceCropIds,
+      }),
+      signal: controller.signal,
+    });
+
+    if (!response.ok) {
+      const error = await safeResponseJson(response);
+      console.error('[chatRefine API] Error response:', error);
+      console.error('[chatRefine API] Session ID that failed:', sessionId);
+      throw new Error(extractErrorMessage(error, 'Chat refinement failed'));
+    }
+
+    return response.json();
+  } finally {
+    clearTimeout(timeoutId);
   }
-
-  return response.json();
 }
 
 /**
@@ -528,32 +552,40 @@ export async function createFromPrompt(
     url.searchParams.set('model', model);
   }
 
-  let response: Response;
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 300000); // 5 minutes
 
-  if (file) {
-    // Use FormData when file is attached
-    const formData = new FormData();
-    formData.append('prompt', prompt);
-    formData.append('file', file);
+  try {
+    let response: Response;
 
-    response = await authFetch(url.toString(), {
-      method: 'POST',
-      body: formData,
-    });
-  } else {
-    response = await authFetch(url.toString(), {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ prompt }),
-    });
+    if (file) {
+      const formData = new FormData();
+      formData.append('prompt', prompt);
+      formData.append('file', file);
+
+      response = await authFetch(url.toString(), {
+        method: 'POST',
+        body: formData,
+        signal: controller.signal,
+      });
+    } else {
+      response = await authFetch(url.toString(), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ prompt }),
+        signal: controller.signal,
+      });
+    }
+
+    if (!response.ok) {
+      const error = await safeResponseJson(response);
+      throw new Error(extractErrorMessage(error, 'Creation failed'));
+    }
+
+    return response.json();
+  } finally {
+    clearTimeout(timeoutId);
   }
-
-  if (!response.ok) {
-    const error = await safeResponseJson(response);
-    throw new Error(extractErrorMessage(error, 'Creation failed'));
-  }
-
-  return response.json();
 }
 
 /**
@@ -566,18 +598,26 @@ export async function refineModel(
   message: string,
   model?: string
 ): Promise<ChatResult & { tool_used: string }> {
-  const response = await authFetch(`${API_BASE}/api/hybrid/refine/${sessionId}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ message, model }),
-  });
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 300000); // 5 minutes
 
-  if (!response.ok) {
-    const error = await safeResponseJson(response);
-    throw new Error(extractErrorMessage(error, 'Refinement failed'));
+  try {
+    const response = await authFetch(`${API_BASE}/api/hybrid/refine/${sessionId}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message, model }),
+      signal: controller.signal,
+    });
+
+    if (!response.ok) {
+      const error = await safeResponseJson(response);
+      throw new Error(extractErrorMessage(error, 'Refinement failed'));
+    }
+
+    return response.json();
+  } finally {
+    clearTimeout(timeoutId);
   }
-
-  return response.json();
 }
 
 /**

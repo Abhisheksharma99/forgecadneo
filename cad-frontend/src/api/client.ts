@@ -76,6 +76,7 @@ async function attemptRefresh(): Promise<boolean> {
  * - On 401: silently refresh token and retry the request ONCE
  * - On 402: dispatch `credits-exhausted` event
  * - On failure after retry: dispatch `auth-expired` event (triggers logout)
+ * - On AbortError (timeout): returns a synthetic 504 response
  */
 export async function authFetch(
   input: RequestInfo | URL,
@@ -86,7 +87,23 @@ export async function authFetch(
     credentials: 'include',
   };
 
-  let response = await fetch(input, opts);
+  let response: Response;
+  try {
+    response = await fetch(input, opts);
+  } catch (err: any) {
+    // Convert AbortError (from timeout AbortControllers) into a synthetic 504
+    if (err.name === 'AbortError') {
+      return new Response(
+        JSON.stringify({ detail: 'Request timed out. The AI model is taking too long — please try again or use a simpler prompt.' }),
+        { status: 504, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+    // Network errors (offline, DNS failure, etc.)
+    return new Response(
+      JSON.stringify({ detail: 'Network error — please check your connection and try again.' }),
+      { status: 0, headers: { 'Content-Type': 'application/json' } },
+    );
+  }
 
   if (response.status === 401) {
     // Deduplicate concurrent refreshes

@@ -54,6 +54,16 @@ def call_with_retry(func, max_retries=3, base_delay=2):
                 time.sleep(delay)
                 continue
 
+            # All retries exhausted — log the error
+            try:
+                from app.services.error_service import log_llm_error, log_llm_timeout
+                if is_rate_limit or any(t in error_str for t in ['timeout', '504', '408']):
+                    log_llm_timeout(message=str(e), model="unknown", source="scad_generator.call_with_retry")
+                else:
+                    log_llm_error(message=str(e), model="unknown", source="scad_generator.call_with_retry")
+            except Exception:
+                pass
+
             raise
 
     raise last_error
@@ -101,6 +111,9 @@ def extract_scad_code(response_text: str) -> str:
             extracted_code = text
         else:
             extracted_code = text
+
+    # Sanitize LLM artifacts (stray markdown, commentary, backticks)
+    extracted_code = sanitize_scad_code(extracted_code)
 
     # Apply post-processing fixes for common OpenSCAD issues
     extracted_code = fix_2d_3d_mixing(extracted_code)
@@ -321,7 +334,7 @@ def fix_2d_3d_mixing(code: str) -> str:
 # =============================================================================
 
 # Use the same STRICT_CODE_PROMPT from tool_based_agent
-from app.ai.tool_based_agent import STRICT_CODE_PROMPT
+from app.ai.tool_based_agent import STRICT_CODE_PROMPT, sanitize_scad_code
 
 
 class SCADGenerator:
@@ -373,6 +386,11 @@ class SCADGenerator:
         except Exception as e:
             print(f"[SCADGenerator] Error: {e}")
             traceback.print_exc()
+            try:
+                from app.services.error_service import log_generation_error
+                log_generation_error(message=str(e), source="scad_generator.generate_from_image", model_used=self.model_key)
+            except Exception:
+                pass
             return {"code": "", "success": False, "error": str(e), "parameters": []}
 
     def refine_code(
@@ -423,6 +441,11 @@ class SCADGenerator:
         except Exception as e:
             print(f"[SCADGenerator.refine_code] ERROR: {e}")
             traceback.print_exc()
+            try:
+                from app.services.error_service import log_generation_error
+                log_generation_error(message=str(e), source="scad_generator.refine_code", model_used=self.model_key)
+            except Exception:
+                pass
             return {
                 "code": current_code,
                 "success": False,
@@ -455,6 +478,11 @@ class SCADGenerator:
             return {"code": code, "success": True, "error": None, "parameters": parameters}
 
         except Exception as e:
+            try:
+                from app.services.error_service import log_generation_error
+                log_generation_error(message=str(e), source="scad_generator.generate_from_description", model_used=self.model_key)
+            except Exception:
+                pass
             return {"code": "", "success": False, "error": str(e), "parameters": []}
 
     def _extract_parameters(self, code: str) -> List[Dict[str, Any]]:

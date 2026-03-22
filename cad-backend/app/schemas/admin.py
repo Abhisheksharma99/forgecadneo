@@ -102,3 +102,82 @@ class AdminStatsResponse(BaseModel):
     total_credits_used: int
     tier_breakdown: dict
     total_organizations: int = 0
+    total_sessions: int = 0
+    unresolved_errors: int = 0
+
+
+# ─── Session Browser Schemas ─────────────────────────────────────────
+
+class AdminSessionSummary(BaseModel):
+    id: uuid.UUID
+    user_id: Optional[uuid.UUID] = None
+    username: Optional[str] = None
+    user_email: Optional[str] = None
+    name: Optional[str] = None
+    description: Optional[str] = None
+    workflow_mode: Optional[str] = None
+    has_drawing: bool = False
+    code_length: int = 0
+    chat_message_count: int = 0
+    created_at: Optional[datetime] = None
+    updated_at: Optional[datetime] = None
+
+    class Config:
+        from_attributes = True
+
+
+class AdminSessionDetail(BaseModel):
+    id: uuid.UUID
+    user_id: Optional[uuid.UUID] = None
+    username: Optional[str] = None
+    user_email: Optional[str] = None
+    scad_code: Optional[str] = None
+    parameters: Optional[list] = None
+    chat_history: Optional[list] = None
+    name: Optional[str] = None
+    description: Optional[str] = None
+    drawing_path: Optional[str] = None
+    workflow_mode: Optional[str] = None
+    workflow_step: Optional[str] = None
+    created_at: Optional[datetime] = None
+    updated_at: Optional[datetime] = None
+
+    class Config:
+        from_attributes = True
+
+
+# ─── Error Log Schemas ───────────────────────────────────────────────
+
+class AdminErrorLogResponse(BaseModel):
+    id: uuid.UUID
+    user_id: Optional[uuid.UUID] = None
+    username: Optional[str] = None
+    severity: str
+    error_type: str
+    source: str
+    message: str
+    traceback: Optional[str] = None
+    request_path: Optional[str] = None
+    request_method: Optional[str] = None
+    session_id: Optional[str] = None
+    model_used: Optional[str] = None
+    details: Optional[dict] = None
+    resolved: int = 0
+    resolved_at: Optional[datetime] = None
+    created_at: Optional[datetime] = None
+
+    class Config:
+        from_attributes = True
+
+
+class AdminErrorStatsResponse(BaseModel):
+    total_errors_24h: int = 0
+    total_errors_7d: int = 0
+    total_errors_all: int = 0
+    unresolved_count: int = 0
+    by_severity: dict = {}
+    by_error_type: dict = {}
+
+
+class ResolveErrorRequest(BaseModel):
+    resolved: int = Field(..., ge=0, le=2)  # 0=open, 1=resolved, 2=ignored

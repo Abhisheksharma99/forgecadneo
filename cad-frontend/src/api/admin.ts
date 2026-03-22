@@ -34,6 +34,59 @@ export interface AdminStats {
   total_credits_used: number;
   tier_breakdown: Record<string, number>;
   total_organizations: number;
+  total_sessions: number;
+  unresolved_errors: number;
+}
+
+export interface AdminSessionSummary {
+  id: string;
+  user_id: string | null;
+  username: string | null;
+  user_email: string | null;
+  name: string | null;
+  description: string | null;
+  workflow_mode: string | null;
+  has_drawing: boolean;
+  code_length: number;
+  chat_message_count: number;
+  created_at: string | null;
+  updated_at: string | null;
+}
+
+export interface AdminSessionDetail extends AdminSessionSummary {
+  scad_code: string | null;
+  parameters: any[] | null;
+  chat_history: any[] | null;
+  drawing_path: string | null;
+  workflow_step: string | null;
+}
+
+export interface AdminErrorLog {
+  id: string;
+  user_id: string | null;
+  username: string | null;
+  severity: string;
+  error_type: string;
+  source: string;
+  message: string;
+  traceback: string | null;
+  request_path: string | null;
+  request_method: string | null;
+  session_id: string | null;
+  model_used: string | null;
+  details: Record<string, any> | null;
+  resolved: number;
+  resolved_at: string | null;
+  created_at: string | null;
+}
+
+export interface AdminErrorStats {
+  total_errors_24h: number;
+  total_errors_7d: number;
+  total_errors_all: number;
+  unresolved_count: number;
+  by_severity: Record<string, number>;
+  by_error_type: Record<string, number>;
 }
 
 export interface ActivityLog {
@@ -197,5 +250,43 @@ export const adminAPI = {
     const qs = new URLSearchParams();
     if (page) qs.set('page', String(page));
     return adminFetch(`/api/admin/users/${userId}/credit-history?${qs}`);
+  },
+
+  // Session Browser
+  getSessions(params?: { user_id?: string; search?: string; workflow_mode?: string; page?: number }): Promise<AdminSessionSummary[]> {
+    const qs = new URLSearchParams();
+    if (params?.user_id) qs.set('user_id', params.user_id);
+    if (params?.search) qs.set('search', params.search);
+    if (params?.workflow_mode) qs.set('workflow_mode', params.workflow_mode);
+    if (params?.page) qs.set('page', String(params.page));
+    return adminFetch(`/api/admin/sessions?${qs}`);
+  },
+
+  getSessionDetail(sessionId: string): Promise<AdminSessionDetail> {
+    return adminFetch(`/api/admin/sessions/${sessionId}`);
+  },
+
+  // Error Logs
+  getErrorLogs(params?: { severity?: string; error_type?: string; source?: string; resolved?: number; start_date?: string; end_date?: string; page?: number }): Promise<AdminErrorLog[]> {
+    const qs = new URLSearchParams();
+    if (params?.severity) qs.set('severity', params.severity);
+    if (params?.error_type) qs.set('error_type', params.error_type);
+    if (params?.source) qs.set('source', params.source);
+    if (params?.resolved !== undefined) qs.set('resolved', String(params.resolved));
+    if (params?.start_date) qs.set('start_date', params.start_date);
+    if (params?.end_date) qs.set('end_date', params.end_date);
+    if (params?.page) qs.set('page', String(params.page));
+    return adminFetch(`/api/admin/error-logs?${qs}`);
+  },
+
+  getErrorStats(): Promise<AdminErrorStats> {
+    return adminFetch('/api/admin/error-stats');
+  },
+
+  resolveErrorLog(errorId: string, resolved: number): Promise<{ message: string }> {
+    return adminFetch(`/api/admin/error-logs/${errorId}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ resolved }),
+    });
   },
 };

@@ -235,6 +235,14 @@ async def generate_from_drawing(
         raise
     except Exception as e:
         traceback.print_exc()
+        try:
+            from app.services.error_service import log_generation_error
+            log_generation_error(
+                message=str(e), source="hybrid_api.generate_from_drawing",
+                request=request, user_id=str(current_user.id), session_id=session_id,
+            )
+        except Exception:
+            pass
         raise HTTPException(500, f"Generation failed: {str(e)}")
 
 
@@ -310,6 +318,14 @@ async def generate_from_intent(
 
     except Exception as e:
         traceback.print_exc()
+        try:
+            from app.services.error_service import log_generation_error
+            log_generation_error(
+                message=str(e), source="hybrid_api.generate_from_intent",
+                request=request, user_id=str(current_user.id), session_id=session_id,
+            )
+        except Exception:
+            pass
         raise HTTPException(500, f"Generation failed: {str(e)}")
 
 
@@ -378,6 +394,14 @@ async def generate_from_text(
         raise
     except Exception as e:
         traceback.print_exc()
+        try:
+            from app.services.error_service import log_generation_error
+            log_generation_error(
+                message=str(e), source="hybrid_api.generate_from_text",
+                request=request, user_id=str(current_user.id), session_id=session_id,
+            )
+        except Exception:
+            pass
         raise HTTPException(500, f"Generation failed: {str(e)}")
 
 
@@ -507,6 +531,14 @@ async def create_from_prompt(
         raise
     except Exception as e:
         traceback.print_exc()
+        try:
+            from app.services.error_service import log_generation_error
+            log_generation_error(
+                message=str(e), source="hybrid_api.create_from_prompt",
+                request=request, user_id=str(current_user.id), session_id=session_id,
+            )
+        except Exception:
+            pass
         raise HTTPException(500, f"Creation failed: {str(e)}")
 
 

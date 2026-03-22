@@ -444,8 +444,51 @@ export const ModernWorkflow: React.FC = () => {
       toast.success('3D model generated! Review and export.');
     } catch (err: any) {
       toast.dismiss('hybrid-gen');
-      store.setError(err.message || 'Hybrid generation failed');
-      toast.error('Generation failed. Try again or use legacy workflow.');
+      toast.dismiss('hybrid-compile');
+
+      // On timeout/network error, the backend may have already saved the session
+      const isTimeout = err.message?.toLowerCase().includes('timed out')
+        || err.message?.toLowerCase().includes('timeout')
+        || err.message?.toLowerCase().includes('network error')
+        || err.message?.includes('504');
+
+      if (isTimeout) {
+        try {
+          toast.loading('Connection interrupted — checking if your model was generated...', { id: 'timeout-recovery' });
+          await new Promise(r => setTimeout(r, 3000));
+          const recent = await hybridAPI.getRecentSessions(1);
+          if (recent.sessions?.length > 0) {
+            const latest = recent.sessions[0];
+            const createdAt = new Date(latest.created_at).getTime();
+            if (Date.now() - createdAt < 5 * 60 * 1000) {
+              toast.dismiss('timeout-recovery');
+              toast.success('Model was generated! Recovering session...');
+              const session = await hybridAPI.getSession(latest.session_id);
+              store.setHybridSessionId(latest.session_id);
+              store.setScadCode(session.scad_code);
+              store.setScadParameters(session.parameters);
+              setLocalParameters(session.parameters || []);
+              setChatHistory(session.chat_history || []);
+              toast.loading('Compiling 3D model...', { id: 'recovery-compile' });
+              await compileScad(session.scad_code);
+              toast.dismiss('recovery-compile');
+              const url = new URL(window.location.href);
+              url.searchParams.set('session', latest.session_id);
+              window.history.replaceState({}, '', url.toString());
+              store.setCurrentStep('hybrid_preview');
+              toast.success('3D model recovered successfully!');
+              return;
+            }
+          }
+        } catch {
+          // Recovery failed
+        }
+        toast.dismiss('timeout-recovery');
+        toast.error('The AI model took too long. Your model may still be processing — try refreshing in a moment.');
+      } else {
+        store.setError(err.message || 'Hybrid generation failed');
+        toast.error('Generation failed. Try again or use legacy workflow.');
+      }
       store.setCurrentStep('upload');
     }
   };
@@ -559,7 +602,34 @@ export const ModernWorkflow: React.FC = () => {
         toast.success('Model updated!');
       }
     } catch (err: any) {
-      toast.error(err.message || 'Refinement failed');
+      const isTimeout = err.message?.toLowerCase().includes('timed out')
+        || err.message?.toLowerCase().includes('timeout')
+        || err.message?.toLowerCase().includes('network error')
+        || err.message?.includes('504');
+
+      if (isTimeout && currentSessionId) {
+        try {
+          toast.loading('Checking for updates...', { id: 'refine-recovery' });
+          await new Promise(r => setTimeout(r, 3000));
+          const session = await hybridAPI.getSession(currentSessionId);
+          const currentCode = useWorkflowStore.getState().scadCode;
+          if (session.scad_code && session.scad_code !== currentCode) {
+            toast.dismiss('refine-recovery');
+            toast.success('Refinement completed! Recovering...');
+            store.setScadCode(session.scad_code);
+            store.setScadParameters(session.parameters);
+            setLocalParameters(session.parameters || []);
+            setChatHistory(session.chat_history || []);
+            await compileScad(session.scad_code);
+            setIsChatLoading(false);
+            return;
+          }
+        } catch { /* recovery failed */ }
+        toast.dismiss('refine-recovery');
+        toast.error('The AI model took too long — try a simpler request.');
+      } else {
+        toast.error(err.message || 'Refinement failed');
+      }
     } finally {
       setIsChatLoading(false);
     }

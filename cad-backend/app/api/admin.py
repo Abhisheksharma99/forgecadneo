@@ -14,6 +14,8 @@ from app.models.user import User, RefreshToken
 from app.models.organization import Organization, OrganizationMember
 from app.models.credit import UserCredit, CreditTransaction
 from app.models.activity import ActivityLog
+from app.models.session import CADSession
+from app.models.error_log import ErrorLog
 from app.services.credit_service import grant_credits, get_credit_balance, initialize_user_credits, provision_tier_credits
 from app.schemas.credit import GrantCreditsRequest
 from app.services.activity_service import log_activity
@@ -30,6 +32,11 @@ from app.schemas.admin import (
     ToggleStatusRequest,
     ToggleAdminRequest,
     AdminStatsResponse,
+    AdminSessionSummary,
+    AdminSessionDetail,
+    AdminErrorLogResponse,
+    AdminErrorStatsResponse,
+    ResolveErrorRequest,
 )
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
@@ -271,6 +278,8 @@ def get_stats(
     tier_breakdown = {tier: count for tier, count in tier_rows}
 
     total_orgs = db.query(sqlfunc.count(Organization.id)).scalar() or 0
+    total_sessions = db.query(sqlfunc.count(CADSession.id)).scalar() or 0
+    unresolved_errors = db.query(sqlfunc.count(ErrorLog.id)).filter(ErrorLog.resolved == 0).scalar() or 0
 
     return AdminStatsResponse(
         total_users=total_users,
@@ -280,6 +289,8 @@ def get_stats(
         total_credits_used=total_used,
         tier_breakdown=tier_breakdown,
         total_organizations=total_orgs,
+        total_sessions=total_sessions,
+        unresolved_errors=unresolved_errors,
     )
 
 
@@ -519,3 +530,219 @@ def admin_get_user_credit_history(
         }
         for t in transactions
     ]
+
+
+# ─── Admin Session Browser ───────────────────────────────────────────
+
+@router.get("/sessions", response_model=list[AdminSessionSummary])
+def admin_list_sessions(
+    user_id: str = Query(None),
+    search: str = Query(None),
+    workflow_mode: str = Query(None),
+    page: int = Query(1, ge=1),
+    page_size: int = Query(20, ge=1, le=100),
+    admin: User = Depends(get_current_admin_user),
+    db: Session = Depends(get_db),
+):
+    """List all CAD sessions with user info. Supports search, filters, pagination."""
+    q = db.query(CADSession, User.username, User.email).outerjoin(
+        User, CADSession.user_id == User.id
+    )
+
+    if user_id:
+        q = q.filter(CADSession.user_id == user_id)
+
+    if workflow_mode:
+        q = q.filter(CADSession.workflow_mode == workflow_mode)
+
+    if search:
+        like = f"%{search}%"
+        q = q.filter(
+            (User.username.ilike(like))
+            | (User.email.ilike(like))
+            | (CADSession.description.ilike(like))
+            | (CADSession.name.ilike(like))
+        )
+
+    q = q.order_by(CADSession.created_at.desc())
+    total = q.count()
+    rows = q.offset((page - 1) * page_size).limit(page_size).all()
+
+    result = []
+    for session, username, email in rows:
+        result.append(AdminSessionSummary(
+            id=session.id,
+            user_id=session.user_id,
+            username=username,
+            user_email=email,
+            name=getattr(session, 'name', None),
+            description=session.description,
+            workflow_mode=getattr(session, 'workflow_mode', None),
+            has_drawing=bool(session.drawing_path),
+            code_length=len(session.scad_code or ""),
+            chat_message_count=len(session.chat_history or []),
+            created_at=session.created_at,
+            updated_at=getattr(session, 'updated_at', None),
+        ))
+
+    return result
+
+
+@router.get("/sessions/{session_id}", response_model=AdminSessionDetail)
+def admin_get_session_detail(
+    session_id: str,
+    admin: User = Depends(get_current_admin_user),
+    db: Session = Depends(get_db),
+):
+    """Get full session detail including code, parameters, chat history."""
+    row = db.query(CADSession, User.username, User.email).outerjoin(
+        User, CADSession.user_id == User.id
+    ).filter(CADSession.id == session_id).first()
+
+    if not row:
+        raise HTTPException(status_code=404, detail="Session not found")
+
+    session, username, email = row
+    return AdminSessionDetail(
+        id=session.id,
+        user_id=session.user_id,
+        username=username,
+        user_email=email,
+        scad_code=session.scad_code,
+        parameters=session.parameters,
+        chat_history=session.chat_history,
+        name=getattr(session, 'name', None),
+        description=session.description,
+        drawing_path=session.drawing_path,
+        workflow_mode=getattr(session, 'workflow_mode', None),
+        workflow_step=getattr(session, 'workflow_step', None),
+        created_at=session.created_at,
+        updated_at=getattr(session, 'updated_at', None),
+    )
+
+
+# ─── Admin Error Logs ────────────────────────────────────────────────
+
+@router.get("/error-logs", response_model=list[AdminErrorLogResponse])
+def admin_list_error_logs(
+    severity: str = Query(None),
+    error_type: str = Query(None),
+    source: str = Query(None),
+    resolved: int = Query(None),
+    start_date: str = Query(None),
+    end_date: str = Query(None),
+    page: int = Query(1, ge=1),
+    page_size: int = Query(50, ge=1, le=200),
+    admin: User = Depends(get_current_admin_user),
+    db: Session = Depends(get_db),
+):
+    """List error logs with filters and pagination."""
+    q = db.query(ErrorLog, User.username).outerjoin(
+        User, ErrorLog.user_id == User.id
+    )
+
+    if severity:
+        q = q.filter(ErrorLog.severity == severity)
+    if error_type:
+        q = q.filter(ErrorLog.error_type == error_type)
+    if source:
+        q = q.filter(ErrorLog.source == source)
+    if resolved is not None:
+        q = q.filter(ErrorLog.resolved == resolved)
+    if start_date:
+        try:
+            sd = datetime.fromisoformat(start_date.replace("Z", "+00:00"))
+            q = q.filter(ErrorLog.created_at >= sd)
+        except ValueError:
+            pass
+    if end_date:
+        try:
+            ed = datetime.fromisoformat(end_date.replace("Z", "+00:00"))
+            q = q.filter(ErrorLog.created_at <= ed)
+        except ValueError:
+            pass
+
+    q = q.order_by(ErrorLog.created_at.desc())
+    rows = q.offset((page - 1) * page_size).limit(page_size).all()
+
+    result = []
+    for error, username in rows:
+        result.append(AdminErrorLogResponse(
+            id=error.id,
+            user_id=error.user_id,
+            username=username,
+            severity=error.severity,
+            error_type=error.error_type,
+            source=error.source,
+            message=error.message,
+            traceback=error.traceback,
+            request_path=error.request_path,
+            request_method=error.request_method,
+            session_id=error.session_id,
+            model_used=error.model_used,
+            details=error.details,
+            resolved=error.resolved or 0,
+            resolved_at=error.resolved_at,
+            created_at=error.created_at,
+        ))
+
+    return result
+
+
+@router.patch("/error-logs/{error_id}")
+def admin_resolve_error_log(
+    error_id: str,
+    body: ResolveErrorRequest,
+    admin: User = Depends(get_current_admin_user),
+    db: Session = Depends(get_db),
+):
+    """Mark an error log as resolved or ignored."""
+    error = db.query(ErrorLog).filter(ErrorLog.id == error_id).first()
+    if not error:
+        raise HTTPException(status_code=404, detail="Error log not found")
+
+    error.resolved = body.resolved
+    if body.resolved > 0:
+        error.resolved_at = datetime.now(timezone.utc)
+        error.resolved_by = admin.id
+    else:
+        error.resolved_at = None
+        error.resolved_by = None
+
+    db.commit()
+    status_label = {0: "open", 1: "resolved", 2: "ignored"}.get(body.resolved, "unknown")
+    return {"message": f"Error marked as {status_label}"}
+
+
+@router.get("/error-stats", response_model=AdminErrorStatsResponse)
+def admin_get_error_stats(
+    admin: User = Depends(get_current_admin_user),
+    db: Session = Depends(get_db),
+):
+    """Get error statistics for the dashboard."""
+    from datetime import timedelta
+
+    now = datetime.now(timezone.utc)
+    total_all = db.query(sqlfunc.count(ErrorLog.id)).scalar() or 0
+    total_24h = db.query(sqlfunc.count(ErrorLog.id)).filter(
+        ErrorLog.created_at >= now - timedelta(hours=24)
+    ).scalar() or 0
+    total_7d = db.query(sqlfunc.count(ErrorLog.id)).filter(
+        ErrorLog.created_at >= now - timedelta(days=7)
+    ).scalar() or 0
+    unresolved = db.query(sqlfunc.count(ErrorLog.id)).filter(ErrorLog.resolved == 0).scalar() or 0
+
+    severity_rows = db.query(ErrorLog.severity, sqlfunc.count(ErrorLog.id)).group_by(ErrorLog.severity).all()
+    by_severity = {sev: count for sev, count in severity_rows}
+
+    type_rows = db.query(ErrorLog.error_type, sqlfunc.count(ErrorLog.id)).group_by(ErrorLog.error_type).all()
+    by_error_type = {et: count for et, count in type_rows}
+
+    return AdminErrorStatsResponse(
+        total_errors_24h=total_24h,
+        total_errors_7d=total_7d,
+        total_errors_all=total_all,
+        unresolved_count=unresolved,
+        by_severity=by_severity,
+        by_error_type=by_error_type,
+    )

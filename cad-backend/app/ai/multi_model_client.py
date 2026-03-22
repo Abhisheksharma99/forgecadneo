@@ -214,11 +214,20 @@ def openrouter_chat(
             "X-Title": "NeoCad",
         },
         json=body,
-        timeout=120.0,
+        timeout=300.0,
     )
 
     if response.status_code != 200:
         error_text = response.text
+        try:
+            from app.services.error_service import log_llm_error
+            log_llm_error(
+                message=f"OpenRouter API error ({response.status_code}): {error_text[:500]}",
+                model=config.id,
+                source="multi_model_client.openrouter_chat",
+            )
+        except Exception:
+            pass
         raise ValueError(f"OpenRouter API error ({response.status_code}): {error_text}")
 
     return response.json()
@@ -261,7 +270,7 @@ def openrouter_chat_stream(
             "X-Title": "NeoCad",
         },
         json=body,
-        timeout=120.0,
+        timeout=300.0,
     ) as response:
         if response.status_code != 200:
             raise ValueError(f"OpenRouter streaming error ({response.status_code})")

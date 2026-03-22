@@ -57,6 +57,7 @@ import {
   applyParameters,
   undoChange,
   getSession,
+  getRecentSessions,
   getScadUrl,
   getAvailableModels,
   exportStepWithFallback,
@@ -311,7 +312,39 @@ export function PromptWorkspace() {
       setAttachedFile(null);
       if (fileInputRef.current) fileInputRef.current.value = '';
     } catch (err: any) {
-      toast.error(err.message || 'Failed to create model');
+      // On timeout/network error, the backend may have already saved the session.
+      // Attempt to recover it before showing error.
+      const isTimeout = err.message?.toLowerCase().includes('timed out')
+        || err.message?.toLowerCase().includes('timeout')
+        || err.message?.toLowerCase().includes('network error')
+        || err.message?.includes('504');
+
+      if (isTimeout) {
+        try {
+          toast.loading('Connection interrupted — checking if your model was generated...', { id: 'timeout-recovery' });
+          // Small delay to let the backend finish saving if it's still in progress
+          await new Promise(r => setTimeout(r, 3000));
+          const recent = await getRecentSessions(1);
+          if (recent.sessions?.length > 0) {
+            const latest = recent.sessions[0];
+            // Check if this session was created very recently (within last 5 minutes)
+            const createdAt = new Date(latest.created_at).getTime();
+            const now = Date.now();
+            if (now - createdAt < 5 * 60 * 1000) {
+              toast.dismiss('timeout-recovery');
+              toast.success('Model was generated successfully! Recovering...');
+              await recoverSession(latest.session_id);
+              return;
+            }
+          }
+        } catch {
+          // Recovery failed, fall through to error
+        }
+        toast.dismiss('timeout-recovery');
+        toast.error('The AI model took too long. Your model may still be processing — try refreshing the page in a moment.');
+      } else {
+        toast.error(err.message || 'Failed to create model');
+      }
       setPhase('prompt');
     }
   };
@@ -338,10 +371,39 @@ export function PromptWorkspace() {
       setCanUndo(result.can_undo);
       createSnapshot('chat', msg.slice(0, 40), result.scad_code, result.parameters);
     } catch (err: any) {
-      toast.error(err.message || 'Refinement failed');
+      // On timeout, the backend may have already saved the refined model
+      const isTimeout = err.message?.toLowerCase().includes('timed out')
+        || err.message?.toLowerCase().includes('timeout')
+        || err.message?.toLowerCase().includes('network error')
+        || err.message?.includes('504');
+
+      if (isTimeout && sessionId) {
+        try {
+          toast.loading('Connection interrupted — checking for updates...', { id: 'refine-recovery' });
+          await new Promise(r => setTimeout(r, 3000));
+          const session = await getSession(sessionId);
+          // If the code changed, the refinement succeeded on the backend
+          if (session.scad_code && session.scad_code !== scadCode) {
+            toast.dismiss('refine-recovery');
+            toast.success('Refinement completed! Recovering result...');
+            setScadCode(session.scad_code);
+            setParameters(session.parameters);
+            setChatHistory(session.chat_history || []);
+            createSnapshot('chat', msg.slice(0, 40), session.scad_code, session.parameters);
+            setIsRefining(false);
+            return;
+          }
+        } catch {
+          // Recovery failed
+        }
+        toast.dismiss('refine-recovery');
+        toast.error('The AI model took too long — try a simpler request or try again.');
+      } else {
+        toast.error(err.message || 'Refinement failed');
+      }
       setChatHistory(prev => [
         ...prev,
-        { role: 'assistant', content: `Error: ${err.message}` },
+        { role: 'assistant', content: isTimeout ? 'The request timed out. The model may still be processing — try refreshing.' : `Error: ${err.message}` },
       ]);
     } finally {
       setIsRefining(false);

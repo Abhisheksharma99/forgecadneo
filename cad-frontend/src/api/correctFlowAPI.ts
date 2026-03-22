@@ -298,7 +298,7 @@ export const correctFlowAPI = {
     next_step: string;
   }> {
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 120000);
+    const timeoutId = setTimeout(() => controller.abort(), 300000);
 
     try {
       const response = await authFetch(
@@ -450,7 +450,7 @@ export const correctFlowAPI = {
    */
   async step5GenerateFromFeatureTree(sessionId: string): Promise<any> {
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 150000);
+    const timeoutId = setTimeout(() => controller.abort(), 300000);
 
     try {
       const response = await authFetch(
@@ -473,7 +473,7 @@ export const correctFlowAPI = {
    */
   async step5GenerateSkeleton(sessionId: string): Promise<Step5Response> {
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 90000);
+    const timeoutId = setTimeout(() => controller.abort(), 300000);
 
     try {
       const response = await authFetch(

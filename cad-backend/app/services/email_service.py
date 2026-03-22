@@ -370,6 +370,106 @@ async def send_feedback_outreach_email(
         return False
 
 
+async def send_admin_new_registration_email(
+    user_email: str,
+    username: str,
+    full_name: str | None,
+    company: str | None,
+    job_title: str | None,
+    registration_time: str,
+    total_user_count: int,
+) -> bool:
+    """
+    Send notification email to admin when a new user registers.
+    Returns True on success, False on failure (non-blocking).
+    """
+    if not settings.BREVO_API_KEY:
+        logger.warning("BREVO_API_KEY not set — skipping admin registration notification")
+        return False
+
+    if not settings.ADMIN_NOTIFICATION_EMAIL:
+        logger.warning("ADMIN_NOTIFICATION_EMAIL not set — skipping admin registration notification")
+        return False
+
+    # Build detail rows for user info
+    detail_rows = f"""
+      <tr><td style="color:#6b6b67;padding:8px 12px;border-bottom:1px solid rgba(255,255,255,0.04);font-size:13px;">Email</td>
+          <td style="color:#fafaf9;padding:8px 12px;border-bottom:1px solid rgba(255,255,255,0.04);font-size:13px;font-weight:600;">{user_email}</td></tr>
+      <tr><td style="color:#6b6b67;padding:8px 12px;border-bottom:1px solid rgba(255,255,255,0.04);font-size:13px;">Username</td>
+          <td style="color:#fafaf9;padding:8px 12px;border-bottom:1px solid rgba(255,255,255,0.04);font-size:13px;">{username}</td></tr>"""
+
+    if full_name:
+        detail_rows += f"""
+      <tr><td style="color:#6b6b67;padding:8px 12px;border-bottom:1px solid rgba(255,255,255,0.04);font-size:13px;">Full Name</td>
+          <td style="color:#fafaf9;padding:8px 12px;border-bottom:1px solid rgba(255,255,255,0.04);font-size:13px;">{full_name}</td></tr>"""
+    if company:
+        detail_rows += f"""
+      <tr><td style="color:#6b6b67;padding:8px 12px;border-bottom:1px solid rgba(255,255,255,0.04);font-size:13px;">Company</td>
+          <td style="color:#fafaf9;padding:8px 12px;border-bottom:1px solid rgba(255,255,255,0.04);font-size:13px;">{company}</td></tr>"""
+    if job_title:
+        detail_rows += f"""
+      <tr><td style="color:#6b6b67;padding:8px 12px;border-bottom:1px solid rgba(255,255,255,0.04);font-size:13px;">Job Title</td>
+          <td style="color:#fafaf9;padding:8px 12px;border-bottom:1px solid rgba(255,255,255,0.04);font-size:13px;">{job_title}</td></tr>"""
+
+    detail_rows += f"""
+      <tr><td style="color:#6b6b67;padding:8px 12px;border-bottom:1px solid rgba(255,255,255,0.04);font-size:13px;">Registered At</td>
+          <td style="color:#fafaf9;padding:8px 12px;border-bottom:1px solid rgba(255,255,255,0.04);font-size:13px;font-family:'Courier New',monospace;">{registration_time}</td></tr>"""
+
+    html_body = f"""<!DOCTYPE html>
+<html>
+<head><meta charset="utf-8"></head>
+<body style="margin:0;padding:0;background:#050506;font-family:'Plus Jakarta Sans',system-ui,sans-serif;">
+  <div style="max-width:520px;margin:40px auto;padding:40px 32px;background:#0c0c0e;border:1px solid rgba(255,255,255,0.06);border-radius:16px;">
+    <div style="text-align:center;margin-bottom:32px;">
+      <div style="display:inline-block;width:48px;height:48px;background:rgba(76,175,80,0.15);border-radius:12px;line-height:48px;font-size:24px;">&#x1F389;</div>
+      <h1 style="color:#fafaf9;font-size:22px;margin:16px 0 4px;font-weight:700;">New User Registration</h1>
+      <p style="color:#6b6b67;font-size:14px;margin:0;">A new user just signed up on ForgeCad Neo</p>
+    </div>
+
+    <div style="text-align:center;margin-bottom:28px;padding:24px;background:rgba(76,175,80,0.08);border:1px solid rgba(76,175,80,0.2);border-radius:12px;">
+      <p style="color:#6b6b67;font-size:12px;margin:0 0 8px;text-transform:uppercase;letter-spacing:1px;">Total registered users</p>
+      <p style="color:#4CAF50;font-size:42px;font-weight:800;margin:0;">{total_user_count}</p>
+    </div>
+
+    <div style="margin-bottom:28px;padding:0;background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.06);border-radius:12px;overflow:hidden;">
+      <table style="width:100%;border-collapse:collapse;">
+        {detail_rows}
+      </table>
+    </div>
+
+    <hr style="border:none;border-top:1px solid rgba(255,255,255,0.06);margin:28px 0;">
+    <p style="color:#3d3d3a;font-size:11px;text-align:center;">
+      ForgeCad Neo Admin Notification
+    </p>
+  </div>
+</body>
+</html>"""
+
+    payload = {
+        "sender": {"name": settings.BREVO_FROM_NAME, "email": settings.BREVO_FROM_EMAIL},
+        "to": [{"email": settings.ADMIN_NOTIFICATION_EMAIL}],
+        "subject": f"New User Registration: {username} ({user_email})",
+        "htmlContent": html_body,
+    }
+
+    try:
+        async with httpx.AsyncClient(timeout=15) as client:
+            resp = await client.post(BREVO_API_URL, json=payload, headers={
+                "api-key": settings.BREVO_API_KEY,
+                "Content-Type": "application/json",
+                "Accept": "application/json",
+            })
+        if resp.status_code in (200, 201):
+            logger.info(f"Admin notification sent for new registration: {user_email}")
+            return True
+        else:
+            logger.error(f"Brevo API error {resp.status_code}: {resp.text}")
+            return False
+    except Exception as e:
+        logger.error(f"Failed to send admin registration notification: {e}")
+        return False
+
+
 async def send_admin_created_account_email(email: str, username: str, temp_password: str, org_name: str | None = None, frontend_url: str | None = None) -> bool:
     """Send welcome email with temp credentials for admin-created accounts."""
     if not settings.BREVO_API_KEY:

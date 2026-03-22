@@ -39,7 +39,7 @@ from app.schemas.auth import (
 from app.services.email_service import (
     create_verification_token, send_verification_email, decode_verification_token,
     generate_verification_code, create_password_reset_token, decode_password_reset_token,
-    send_password_reset_email,
+    send_password_reset_email, send_admin_new_registration_email,
 )
 from app.services.activity_service import log_activity
 from app.middleware.rate_limit import limiter
@@ -114,6 +114,22 @@ async def register(request: Request, user_data: UserRegister, background_tasks: 
         background_tasks.add_task(send_verification_email, new_user.email, new_user.username, token, code, frontend_url)
     except Exception as e:
         logger.error(f"Failed to queue verification email for {new_user.email}: {e}")
+
+    # Notify admin of new registration
+    try:
+        total_users = db.query(User).count()
+        background_tasks.add_task(
+            send_admin_new_registration_email,
+            user_email=new_user.email,
+            username=new_user.username,
+            full_name=new_user.full_name,
+            company=getattr(new_user, 'company', None),
+            job_title=getattr(new_user, 'job_title', None),
+            registration_time=new_user.created_at.isoformat() if new_user.created_at else datetime.now(timezone.utc).isoformat(),
+            total_user_count=total_users,
+        )
+    except Exception as e:
+        logger.error(f"Failed to queue admin notification for new registration {new_user.email}: {e}")
 
     return new_user
 

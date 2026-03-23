@@ -266,6 +266,10 @@ export const adminAPI = {
     return adminFetch(`/api/admin/sessions/${sessionId}`);
   },
 
+  getSessionDrawingUrl(sessionId: string): string {
+    return `${API_BASE}/api/admin/sessions/${sessionId}/drawing`;
+  },
+
   // Error Logs
   getErrorLogs(params?: { severity?: string; error_type?: string; source?: string; resolved?: number; start_date?: string; end_date?: string; page?: number }): Promise<AdminErrorLog[]> {
     const qs = new URLSearchParams();

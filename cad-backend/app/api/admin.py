@@ -2,9 +2,11 @@
 Admin panel API endpoints
 """
 from __future__ import annotations
+import os
 import secrets
 from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, BackgroundTasks, status
+from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 from sqlalchemy import func as sqlfunc
 
@@ -619,6 +621,29 @@ def admin_get_session_detail(
         created_at=session.created_at,
         updated_at=getattr(session, 'updated_at', None),
     )
+
+
+@router.get("/sessions/{session_id}/drawing")
+def admin_get_session_drawing(
+    session_id: str,
+    admin: User = Depends(get_current_admin_user),
+    db: Session = Depends(get_db),
+):
+    """Serve the uploaded drawing image for a session (admin access)."""
+    session = db.query(CADSession).filter(CADSession.id == session_id).first()
+    if not session:
+        raise HTTPException(status_code=404, detail="Session not found")
+
+    drawing_path = session.drawing_path
+    if not drawing_path or not os.path.exists(drawing_path):
+        raise HTTPException(status_code=404, detail="Drawing file not found")
+
+    # Determine media type from extension
+    ext = os.path.splitext(drawing_path)[1].lower()
+    media_types = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp", ".pdf": "application/pdf"}
+    media_type = media_types.get(ext, "application/octet-stream")
+
+    return FileResponse(drawing_path, media_type=media_type)
 
 
 # ─── Admin Error Logs ────────────────────────────────────────────────

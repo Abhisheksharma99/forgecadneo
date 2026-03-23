@@ -1,15 +1,67 @@
 /**
  * Session browser — admin page for browsing all users' CAD sessions.
- * Desktop: table layout. Mobile: card layout. Expandable detail panel.
+ * Desktop: table layout. Mobile: card layout. Expandable detail panel
+ * with uploaded drawing preview and live 3D model rendering.
  */
 import { useState, useEffect, useCallback } from 'react';
 import {
   Code, MessageSquare, Image, RefreshCw, Search,
-  ChevronLeft, ChevronRight, Eye, X,
+  ChevronLeft, ChevronRight, Eye, X, Box, Loader2,
 } from 'lucide-react';
 import { adminAPI, type AdminSessionSummary, type AdminSessionDetail } from '../../api/admin';
+import { useOpenSCAD } from '../../hooks/useOpenSCAD';
+import { STLViewer } from '../../components/STLViewer';
+import { API_BASE } from '../../api/client';
 
 const WORKFLOW_MODES = ['All', 'hybrid', 'correct-flow'] as const;
+
+/** Inner component: compiles scad_code and renders STL viewer */
+function ModelPreview({ scadCode }: { scadCode: string }) {
+  const { compileScad, output: stlBlob, isCompiling, error } = useOpenSCAD();
+  const [stlData, setStlData] = useState<ArrayBuffer | null>(null);
+
+  useEffect(() => {
+    if (scadCode) compileScad(scadCode);
+  }, [scadCode]);
+
+  useEffect(() => {
+    if (stlBlob) {
+      stlBlob.arrayBuffer().then(setStlData).catch(() => {});
+    } else {
+      setStlData(null);
+    }
+  }, [stlBlob]);
+
+  if (isCompiling) {
+    return (
+      <div className="flex flex-col items-center justify-center h-full text-[var(--text-muted)]">
+        <Loader2 className="w-6 h-6 animate-spin mb-2" />
+        <span className="text-xs">Compiling 3D model...</span>
+      </div>
+    );
+  }
+
+  if (error) {
+    return (
+      <div className="flex flex-col items-center justify-center h-full px-4 text-center">
+        <Box className="w-6 h-6 text-[var(--error)] mb-2" />
+        <span className="text-xs text-[var(--error)] font-medium">Compilation Error</span>
+        <span className="text-[11px] text-[var(--text-muted)] mt-1 max-w-[300px]">{error.message?.slice(0, 120)}</span>
+      </div>
+    );
+  }
+
+  if (stlData) {
+    return <STLViewer stlData={stlData} showGrid showAxes />;
+  }
+
+  return (
+    <div className="flex flex-col items-center justify-center h-full text-[var(--text-muted)]">
+      <Box className="w-6 h-6 mb-2 opacity-40" />
+      <span className="text-xs">No model to preview</span>
+    </div>
+  );
+}
 
 export default function SessionBrowser() {
   const [sessions, setSessions] = useState<AdminSessionSummary[]>([]);
@@ -21,6 +73,7 @@ export default function SessionBrowser() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [detail, setDetail] = useState<AdminSessionDetail | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
+  const [drawingError, setDrawingError] = useState(false);
 
   const fetchSessions = useCallback(async () => {
     setLoading(true);
@@ -51,6 +104,7 @@ export default function SessionBrowser() {
     setSelectedId(id);
     setDetail(null);
     setDetailLoading(true);
+    setDrawingError(false);
     try {
       const data = await adminAPI.getSessionDetail(id);
       setDetail(data);
@@ -100,11 +154,11 @@ export default function SessionBrowser() {
           <div className="py-8 text-center text-sm text-[var(--text-muted)]">Failed to load detail</div>
         ) : (
           <>
-            {/* Metadata */}
+            {/* Metadata row */}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
               {[
+                { label: 'User', value: detail.username || detail.user_email || 'Anonymous' },
                 { label: 'Workflow Mode', value: detail.workflow_mode || '\u2014' },
-                { label: 'Workflow Step', value: detail.workflow_step || '\u2014' },
                 { label: 'Created', value: formatDate(detail.created_at) },
                 { label: 'Updated', value: formatDate(detail.updated_at) },
               ].map((m) => (
@@ -119,14 +173,62 @@ export default function SessionBrowser() {
               ))}
             </div>
 
+            {/* Drawing + 3D Model Preview — side by side */}
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+              {/* Uploaded Drawing */}
+              <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] overflow-hidden">
+                <div className="px-3 py-2 border-b border-[var(--border-subtle)] flex items-center gap-2">
+                  <Image className="w-3.5 h-3.5 text-[var(--text-muted)]" />
+                  <span className="text-[11px] font-semibold text-[var(--text-muted)] uppercase tracking-wider" style={{ fontFamily: 'var(--font-mono)' }}>
+                    Uploaded Drawing
+                  </span>
+                </div>
+                <div className="aspect-[4/3] flex items-center justify-center bg-black/20">
+                  {detail.has_drawing && !drawingError ? (
+                    <img
+                      src={`${API_BASE}/api/admin/sessions/${detail.id}/drawing`}
+                      alt="User uploaded drawing"
+                      className="max-w-full max-h-full object-contain"
+                      onError={() => setDrawingError(true)}
+                    />
+                  ) : (
+                    <div className="text-center text-[var(--text-muted)]">
+                      <Image className="w-8 h-8 mx-auto mb-2 opacity-30" />
+                      <span className="text-xs">{drawingError ? 'Drawing file unavailable' : 'No drawing uploaded'}</span>
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* Live 3D Model Preview */}
+              <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] overflow-hidden">
+                <div className="px-3 py-2 border-b border-[var(--border-subtle)] flex items-center gap-2">
+                  <Box className="w-3.5 h-3.5 text-[var(--text-muted)]" />
+                  <span className="text-[11px] font-semibold text-[var(--text-muted)] uppercase tracking-wider" style={{ fontFamily: 'var(--font-mono)' }}>
+                    3D Model Preview
+                  </span>
+                </div>
+                <div className="aspect-[4/3]">
+                  {detail.scad_code ? (
+                    <ModelPreview scadCode={detail.scad_code} />
+                  ) : (
+                    <div className="flex flex-col items-center justify-center h-full text-[var(--text-muted)]">
+                      <Box className="w-8 h-8 mb-2 opacity-30" />
+                      <span className="text-xs">No code generated</span>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+
             {/* OpenSCAD Code */}
             {detail.scad_code && (
               <div>
                 <h3 className="text-xs font-semibold text-[var(--text-muted)] uppercase tracking-wider mb-2" style={{ fontFamily: 'var(--font-mono)' }}>
-                  OpenSCAD Code
+                  OpenSCAD Code ({detail.scad_code.length.toLocaleString()} chars)
                 </h3>
                 <pre
-                  className="rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-subtle)] p-4 text-xs text-[var(--text-secondary)] overflow-x-auto max-h-80 overflow-y-auto whitespace-pre-wrap break-words"
+                  className="rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-subtle)] p-4 text-xs text-[var(--text-secondary)] overflow-x-auto max-h-60 overflow-y-auto whitespace-pre-wrap break-words"
                   style={{ fontFamily: 'var(--font-mono)' }}
                 >
                   {detail.scad_code}
@@ -138,7 +240,7 @@ export default function SessionBrowser() {
             {detail.parameters && detail.parameters.length > 0 && (
               <div>
                 <h3 className="text-xs font-semibold text-[var(--text-muted)] uppercase tracking-wider mb-2" style={{ fontFamily: 'var(--font-mono)' }}>
-                  Parameters
+                  Parameters ({detail.parameters.length})
                 </h3>
                 <div className="rounded-lg border border-[var(--border-subtle)] overflow-hidden">
                   <table className="w-full text-xs">
@@ -174,6 +276,9 @@ export default function SessionBrowser() {
                 <div className="space-y-2 max-h-96 overflow-y-auto pr-1">
                   {detail.chat_history.map((msg: any, i: number) => {
                     const isUser = msg.role === 'user';
+                    // For assistant messages that are raw code, truncate in chat view
+                    const content = typeof msg.content === 'string' ? msg.content : JSON.stringify(msg.content);
+                    const isLikelyCode = !isUser && content.length > 200 && (content.includes('cube(') || content.includes('module ') || content.includes('$fn'));
                     return (
                       <div
                         key={i}
@@ -187,7 +292,11 @@ export default function SessionBrowser() {
                           {isUser ? 'User' : 'Assistant'}
                         </div>
                         <div className="text-[var(--text-secondary)] whitespace-pre-wrap break-words">
-                          {typeof msg.content === 'string' ? msg.content : JSON.stringify(msg.content)}
+                          {isLikelyCode ? (
+                            <span className="text-[var(--text-subtle)] italic">[OpenSCAD code — {content.length.toLocaleString()} chars]</span>
+                          ) : (
+                            content
+                          )}
                         </div>
                       </div>
                     );
@@ -365,7 +474,7 @@ export default function SessionBrowser() {
         <span className="text-xs text-[var(--text-muted)]" style={{ fontFamily: 'var(--font-mono)' }}>Page {page}</span>
         <button
           onClick={() => setPage(page + 1)}
-          disabled={sessions.length < 50}
+          disabled={sessions.length < 20}
           className="flex items-center gap-1 px-3 py-1.5 text-xs text-[var(--text-muted)] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] rounded-lg hover:bg-[var(--bg-card)] disabled:opacity-40 transition-colors"
         >
           Next

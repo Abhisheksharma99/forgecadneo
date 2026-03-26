@@ -44,6 +44,44 @@ router = APIRouter(prefix="/api/hybrid", tags=["hybrid"])
 # Replaces in-memory sessions dict - survives server restarts!
 from app.db.session_store import get_session_store
 
+
+def _safe_deduct_credit(db: Session, user: User, request, session_id: str, action: str = "generation"):
+    """
+    Deduct credit with DB connection recovery.
+    After long LLM calls (5+ min), the DB connection may be stale.
+    This refreshes it and retries. Never raises — credit deduction failure
+    must not crash the response after a successful generation.
+    """
+    try:
+        # Ping the connection; if stale, SQLAlchemy pool_pre_ping will reconnect
+        try:
+            db.execute(__import__('sqlalchemy').text("SELECT 1"))
+        except Exception:
+            db.rollback()  # Clear the broken transaction
+            # The next query will get a fresh connection from the pool
+
+        deduct_credit_for_user(db, user, request, session_id=session_id, action=action)
+    except Exception as e:
+        print(f"[hybrid] WARNING: Credit deduction failed (session saved): {e}")
+        try:
+            db.rollback()
+        except Exception:
+            pass
+        # Log but don't crash — the model was already generated and saved
+        try:
+            from app.services.error_service import log_error
+            log_error(
+                error_type="credit_deduction_failed",
+                message=f"Credit deduction failed after successful generation: {e}",
+                source="hybrid_api._safe_deduct_credit",
+                severity="warning",
+                user_id=user.id,
+                session_id=session_id,
+                request=request,
+            )
+        except Exception:
+            pass
+
 # Persistent file storage directory (mapped to Docker volume in production)
 # Falls back to a temp directory for local development
 _default_sessions_dir = "/data/sessions" if os.path.isdir("/data") else os.path.join(tempfile.gettempdir(), "forgecad_sessions")
@@ -221,7 +259,7 @@ async def generate_from_drawing(
             return {"success": False, "message": "Client disconnected"}
 
         # Deduct credit AFTER successful generation
-        deduct_credit_for_user(db, current_user, request, session_id=session_id, action="generation")
+        _safe_deduct_credit(db, current_user, request, session_id=session_id, action="generation")
 
         return {
             "success": True,
@@ -306,7 +344,7 @@ async def generate_from_intent(
         )
 
         # Deduct credit AFTER successful generation
-        deduct_credit_for_user(db, current_user, request, session_id=session_id, action="generation")
+        _safe_deduct_credit(db, current_user, request, session_id=session_id, action="generation")
 
         return {
             "success": True,
@@ -380,7 +418,7 @@ async def generate_from_text(
         )
 
         # Deduct credit AFTER successful generation
-        deduct_credit_for_user(db, current_user, request, session_id=session_id, action="generation")
+        _safe_deduct_credit(db, current_user, request, session_id=session_id, action="generation")
 
         return {
             "success": True,
@@ -515,7 +553,7 @@ async def create_from_prompt(
             return {"success": False, "message": "Client disconnected"}
 
         # Deduct credit AFTER successful generation (not before)
-        deduct_credit_for_user(db, current_user, request, session_id=session_id, action="generation")
+        _safe_deduct_credit(db, current_user, request, session_id=session_id, action="generation")
         print(f"[create-from-prompt] Credit deducted, session_id={session_id}")
 
         return {

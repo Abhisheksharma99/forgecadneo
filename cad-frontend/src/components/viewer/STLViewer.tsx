@@ -42,13 +42,19 @@ const CAMERA_PRESETS: Record<string, { position: THREE.Vector3 }> = {
   isometric: { position: new THREE.Vector3(-100, 100, 100) },
 };
 
-function CameraController({ isOrthographic }: { isOrthographic: boolean }) {
+function CameraController({ isOrthographic, boundingBox }: { isOrthographic: boolean; boundingBox: THREE.Box3 | null }) {
   const { camera, gl } = useThree();
   const controlsRef = useRef<any>(null);
   const initializedRef = useRef(false);
+  const fittedRef = useRef(false);
   const autoRotate = useViewerState((s) => s.autoRotate);
   const cameraPreset = useViewerState((s) => s.cameraPreset);
   const setCameraPreset = useViewerState((s) => s.setCameraPreset);
+
+  // Compute dynamic limits based on model size
+  const modelSize = boundingBox ? boundingBox.getSize(new THREE.Vector3()).length() : 200;
+  const dynamicMaxDist = Math.max(1000, modelSize * 5);
+  const dynamicMinDist = Math.max(0.5, modelSize * 0.01);
 
   // Set initial camera position only once
   useEffect(() => {
@@ -60,20 +66,61 @@ function CameraController({ isOrthographic }: { isOrthographic: boolean }) {
     }
   }, [camera]);
 
+  // Auto-fit camera to model bounds when geometry loads or changes significantly
+  useEffect(() => {
+    if (!boundingBox) return;
+
+    // Compute a signature to detect when a new/different model loads
+    const newSize = boundingBox.getSize(new THREE.Vector3()).length();
+    if (fittedRef.current && Math.abs(newSize - modelSize) < modelSize * 0.1) return; // Same model, skip re-fit
+    fittedRef.current = true;
+
+    const size = boundingBox.getSize(new THREE.Vector3());
+    const maxDim = Math.max(size.x, size.y, size.z);
+
+    if (maxDim < 0.01) return; // empty geometry
+
+    // Position camera to see the whole model (isometric view)
+    const dist = maxDim * 1.8;
+    const newPos = new THREE.Vector3(-dist * 0.6, dist * 0.6, dist * 0.6);
+    camera.position.copy(newPos);
+
+    if (controlsRef.current) {
+      controlsRef.current.target.set(0, 0, 0);
+      controlsRef.current.update();
+    }
+
+    // Adjust clipping planes for very large/small models
+    camera.near = Math.max(0.01, maxDim * 0.001);
+    camera.far = Math.max(10000, maxDim * 20);
+    camera.updateProjectionMatrix();
+
+    if (isOrthographic && (camera as THREE.OrthographicCamera).isOrthographicCamera) {
+      (camera as THREE.OrthographicCamera).zoom = 200 / Math.max(maxDim, 1);
+      camera.updateProjectionMatrix();
+    }
+
+    cameraState.position.copy(newPos);
+    cameraState.target.set(0, 0, 0);
+  }, [boundingBox, camera, isOrthographic]);
+
   // Handle camera preset changes
   useEffect(() => {
     if (cameraPreset && CAMERA_PRESETS[cameraPreset]) {
       const preset = CAMERA_PRESETS[cameraPreset];
-      camera.position.copy(preset.position);
+      // Scale preset positions to model size
+      const scale = Math.max(1, modelSize / 200);
+      const scaledPos = preset.position.clone().multiplyScalar(scale);
+      camera.position.copy(scaledPos);
       if (controlsRef.current) {
         controlsRef.current.target.set(0, 0, 0);
         controlsRef.current.update();
       }
-      cameraState.position.copy(preset.position);
+      cameraState.position.copy(scaledPos);
       cameraState.target.set(0, 0, 0);
       setCameraPreset(null);
     }
-  }, [cameraPreset, camera, setCameraPreset]);
+  }, [cameraPreset, camera, setCameraPreset, modelSize]);
 
   // Save camera state on each frame
   useFrame(() => {
@@ -86,10 +133,11 @@ function CameraController({ isOrthographic }: { isOrthographic: boolean }) {
   // Handle orthographic zoom
   useEffect(() => {
     if (isOrthographic && (camera as THREE.OrthographicCamera).isOrthographicCamera) {
-      (camera as THREE.OrthographicCamera).zoom = 2;
+      const zoom = modelSize > 0 ? 200 / modelSize : 2;
+      (camera as THREE.OrthographicCamera).zoom = zoom;
       camera.updateProjectionMatrix();
     }
-  }, [isOrthographic, camera]);
+  }, [isOrthographic, camera, modelSize]);
 
   return (
     <OrbitControls
@@ -98,8 +146,8 @@ function CameraController({ isOrthographic }: { isOrthographic: boolean }) {
       makeDefault
       enableDamping
       dampingFactor={0.05}
-      minDistance={10}
-      maxDistance={1000}
+      minDistance={dynamicMinDist}
+      maxDistance={dynamicMaxDist}
       target={cameraState.target}
       autoRotate={autoRotate}
       autoRotateSpeed={2}
@@ -157,7 +205,7 @@ function SceneContent({
         <DimensionAnnotations boundingBox={boundingBox} parameters={parameters} />
       )}
 
-      <CameraController isOrthographic={isOrthographic} />
+      <CameraController isOrthographic={isOrthographic} boundingBox={boundingBox} />
 
       {showAxes && (
         <>
@@ -167,17 +215,22 @@ function SceneContent({
         </>
       )}
 
-      {showGrid && (
-        <Grid
-          args={[200, 200]}
-          cellSize={10}
-          cellColor="#333333"
-          sectionColor="#555555"
-          fadeDistance={300}
-          fadeStrength={1}
-          position={[0, 0, 0]}
-        />
-      )}
+      {showGrid && (() => {
+        const sz = boundingBox ? boundingBox.getSize(new THREE.Vector3()) : null;
+        const gridSize = sz ? Math.max(200, Math.ceil(Math.max(sz.x, sz.y, sz.z) * 3 / 100) * 100) : 200;
+        const cellSize = gridSize <= 200 ? 10 : Math.max(10, Math.round(gridSize / 20));
+        return (
+          <Grid
+            args={[gridSize, gridSize]}
+            cellSize={cellSize}
+            cellColor="#333333"
+            sectionColor="#555555"
+            fadeDistance={gridSize * 1.5}
+            fadeStrength={1}
+            position={[0, 0, 0]}
+          />
+        );
+      })()}
 
       <GizmoHelper alignment="bottom-right" margin={[80, 80]}>
         <GizmoViewcube
@@ -222,15 +275,15 @@ export function STLViewer({ stlData, stlUrl, showGrid = true, showAxes = true, o
                 type: 'orthographic',
                 position: [cameraState.position.x, cameraState.position.y, cameraState.position.z],
                 zoom: 2,
-                near: 0.1,
-                far: 10000,
+                near: 0.01,
+                far: 100000,
               }
             : {
                 type: 'perspective',
                 position: [cameraState.position.x, cameraState.position.y, cameraState.position.z],
                 fov: 45,
-                near: 0.1,
-                far: 10000,
+                near: 0.01,
+                far: 100000,
               }
         }
       >

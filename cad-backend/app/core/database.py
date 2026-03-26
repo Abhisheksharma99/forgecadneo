@@ -20,7 +20,7 @@ _pool_kwargs = {
     "pool_pre_ping": True,
     "pool_size": 5 if settings.ENVIRONMENT == "development" else 10,
     "max_overflow": 10 if settings.ENVIRONMENT == "development" else 20,
-    "pool_recycle": 1800,  # Recycle connections after 30 minutes
+    "pool_recycle": 600,  # Recycle connections after 10 minutes (LLM calls can take 5+ min)
     "echo": False,  # Disable SQL echo (noisy in shared DB)
 }
 

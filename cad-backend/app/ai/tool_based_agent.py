@@ -283,70 +283,29 @@ def has_geometry(code: str) -> bool:
 def sanitize_scad_code(code: str) -> str:
     """
     Clean up OpenSCAD code from common LLM artifacts that cause parse errors.
-    This is the final safety net before code reaches the WASM compiler.
+    Only removes things that are CLEARLY not OpenSCAD code (markdown wrappers,
+    stray backticks). Never touches content that could be valid code.
     """
     if not code:
         return code
 
     text = code.strip()
 
-    # 1. Strip markdown code block wrappers (even if not at start/end of string)
-    #    Handles ```openscad\n...\n``` or ```scad\n...\n``` or just ```\n...\n```
-    block_match = re.search(r"```(?:openscad|scad)?\s*\n([\s\S]*?)\n```", text)
-    if block_match:
-        candidate = block_match.group(1).strip()
-        if score_openscad_code(candidate) >= 3:
-            text = candidate
-
-    # Also handle case where entire text is wrapped
+    # 1. Strip markdown code block wrappers if the entire text is wrapped
     full_match = re.match(r"^```(?:openscad|scad)?\s*\n?([\s\S]*?)\n?```\s*$", text)
     if full_match:
         text = full_match.group(1).strip()
 
-    # 2. Strip leading non-code text (LLM commentary before code)
-    #    Look for first line that looks like OpenSCAD (comment, variable decl, module, or primitive)
-    lines = text.split('\n')
-    first_code_line = 0
-    for i, line in enumerate(lines):
-        stripped = line.strip()
-        if not stripped:
-            continue
-        # Lines that look like OpenSCAD code
-        if (stripped.startswith('//')
-            or stripped.startswith('/*')
-            or stripped.startswith('$')
-            or re.match(r'^[a-zA-Z_]\w*\s*=', stripped)
-            or re.match(r'^(module|function|use|include|import)\b', stripped)
-            or re.match(r'^(cube|sphere|cylinder|translate|rotate|scale|difference|union|intersection|linear_extrude|rotate_extrude|hull|minkowski|color|mirror)\b', stripped)
-            or stripped.startswith('{')):
-            first_code_line = i
-            break
-    if first_code_line > 0:
-        text = '\n'.join(lines[first_code_line:])
+    # 2. If not fully wrapped, try extracting the best code block from mixed text
+    if "```" in text and not full_match:
+        block_match = re.search(r"```(?:openscad|scad)?\s*\n([\s\S]*?)\n```", text)
+        if block_match:
+            candidate = block_match.group(1).strip()
+            if score_openscad_code(candidate) >= 3:
+                text = candidate
 
-    # 3. Strip trailing non-code text (LLM commentary after code)
-    lines = text.split('\n')
-    last_code_line = len(lines) - 1
-    for i in range(len(lines) - 1, -1, -1):
-        stripped = lines[i].strip()
-        if not stripped:
-            continue
-        # Lines that end code blocks
-        if (stripped.endswith(';')
-            or stripped.endswith('}')
-            or stripped.endswith(')')
-            or stripped.startswith('//')
-            or stripped.startswith('*/')
-            or stripped.startswith('*')):
-            last_code_line = i
-            break
-    text = '\n'.join(lines[:last_code_line + 1])
-
-    # 4. Remove stray backtick lines (```)
+    # 3. Remove stray backtick-only lines (leftover from partial markdown)
     text = re.sub(r'^```\w*\s*$', '', text, flags=re.MULTILINE)
-
-    # 5. Remove common LLM prefixes
-    text = re.sub(r'^(?:Here(?:\'s| is) (?:the|your|an?) .*?:)\s*\n', '', text, flags=re.IGNORECASE)
 
     return text.strip()
 

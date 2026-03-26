@@ -44,6 +44,22 @@ router = APIRouter(prefix="/api/correct-flow", tags=["correct_flow"])
 sessions: Dict[str, Dict[str, Any]] = {}  # session_id -> session_data
 
 
+def _safe_deduct_credit(db, user, request, session_id: str, action: str = "generation"):
+    """Deduct credit with stale connection recovery. Never crashes the response."""
+    try:
+        try:
+            db.execute(__import__('sqlalchemy').text("SELECT 1"))
+        except Exception:
+            db.rollback()
+        deduct_credit_for_user(db, user, request, session_id=session_id, action=action)
+    except Exception as e:
+        print(f"[correct-flow] WARNING: Credit deduction failed (session saved): {e}")
+        try:
+            db.rollback()
+        except Exception:
+            pass
+
+
 def get_openai_client():
     """Get OpenAI client for vision tasks"""
     try:
@@ -1093,7 +1109,7 @@ CRITICAL INSTRUCTIONS:
             # Don't fail the whole request - just log the warning
 
         # Deduct credit AFTER successful generation
-        deduct_credit_for_user(db_session, current_user, request, session_id=session_id, action="generation")
+        _safe_deduct_credit(db_session, current_user, request, session_id=session_id, action="generation")
 
         return {
             "success": True,
@@ -1655,7 +1671,7 @@ async def step5_generate_from_feature_tree(
         session["model_generated_at"] = datetime.now().isoformat()
 
         # Deduct credit AFTER successful generation
-        deduct_credit_for_user(db_session, current_user, request, session_id=session_id, action="generation")
+        _safe_deduct_credit(db_session, current_user, request, session_id=session_id, action="generation")
 
         return {
             "success": True,
@@ -1822,7 +1838,7 @@ async def step5_generate_skeleton(
     session["skeleton_generated_at"] = datetime.now().isoformat()
 
     # Deduct credit AFTER successful generation
-    deduct_credit_for_user(db_session, current_user, request, session_id=session_id, action="generation")
+    _safe_deduct_credit(db_session, current_user, request, session_id=session_id, action="generation")
 
     return {
         "success": True,

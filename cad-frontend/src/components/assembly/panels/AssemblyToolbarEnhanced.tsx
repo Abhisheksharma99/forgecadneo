@@ -8,7 +8,6 @@
 import { useState, useCallback } from 'react';
 import {
   MousePointer2,
-  Move,
   Hand,
   Ruler,
   TreePine,
@@ -40,7 +39,6 @@ const MODES: {
 }[] = [
   { mode: 'orbit', icon: Hand, label: 'Orbit', shortcut: 'O' },
   { mode: 'select', icon: MousePointer2, label: 'Select', shortcut: 'V' },
-  { mode: 'drag', icon: Move, label: 'Move Part', shortcut: 'G' },
   { mode: 'measure', icon: Ruler, label: 'Measure', shortcut: 'M' },
 ];
 
@@ -222,7 +220,7 @@ export function AssemblyToolbarEnhanced({
   }, [isolatedPartId, selectedPartId, setIsolatedPart]);
 
   return (
-    <div className="absolute top-3 left-3 flex flex-col gap-2 z-10 max-w-[calc(100%-24px)]">
+    <div className="absolute top-3 left-3 flex flex-col gap-2 z-30 max-w-[calc(100%-24px)]">
       {/* Primary toolbar row */}
       <div className="flex items-center gap-0.5 px-1.5 py-1 rounded-xl glass border border-[var(--border-subtle)] overflow-x-auto md:overflow-x-visible">
         {/* Interaction modes */}

@@ -12,8 +12,8 @@ export interface AssemblyPart {
   id: string;
   /** Human-readable name shown in the tree panel */
   name: string;
-  /** URL or ArrayBuffer source for the STL geometry */
-  stlSource: string | ArrayBuffer;
+  /** URL, ArrayBuffer, or Uint8Array source for the STL geometry */
+  stlSource: string | ArrayBuffer | Uint8Array;
   /** Final assembled position (world space) */
   assembledPosition: [number, number, number];
   /** Final assembled rotation (Euler angles in radians) */

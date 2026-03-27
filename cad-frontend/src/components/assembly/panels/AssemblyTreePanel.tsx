@@ -78,7 +78,7 @@ export function AssemblyTreePanel() {
   }, [parts]);
 
   return (
-    <div className="absolute top-14 left-3 w-64 max-h-[calc(100vh-180px)] overflow-y-auto z-10 glass rounded-xl border border-[var(--border-subtle)]">
+    <div className="absolute top-16 left-3 w-64 max-h-[calc(100vh-200px)] overflow-y-auto z-10 glass rounded-xl border border-[var(--border-subtle)]">
       {/* Header */}
       <div className="px-3 py-2 border-b border-[var(--border-subtle)] flex items-center justify-between">
         <span

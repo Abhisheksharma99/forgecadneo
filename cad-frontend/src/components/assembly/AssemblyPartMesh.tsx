@@ -119,6 +119,10 @@ export function AssemblyPartMesh({ part, animState }: AssemblyPartMeshProps) {
     } else if (part.stlSource instanceof ArrayBuffer) {
       const geo = loader.parse(part.stlSource);
       processGeometry(geo);
+    } else if (ArrayBuffer.isView(part.stlSource)) {
+      // Handle Uint8Array / typed array views from worker postMessage
+      const geo = loader.parse(part.stlSource.buffer);
+      processGeometry(geo);
     }
 
     return () => {

@@ -51,6 +51,7 @@ import ParameterSliders from './ParameterSliders';
 import { parseAssembly } from '../../lib/assemblyParser';
 import { useAssemblyCompiler } from '../../hooks/useAssemblyCompiler';
 import { AssemblyViewer } from '../assembly';
+import { useAssemblyStore } from '../assembly/useAssemblyStore';
 import {
   createFromPrompt,
   refineModel,
@@ -202,17 +203,19 @@ export function PromptWorkspace() {
         setIsAssemblyMode(true);
         setIsCompilingAssembly(true);
         compileAssembly(parsed)
-          .then(() => {
-            console.log(`[PromptWorkspace] Assembly compiled: ${parsed.parts.length} parts`);
+          .then((compiledParts) => {
+            console.log(`[PromptWorkspace] Assembly compiled: ${compiledParts.length}/${parsed.parts.length} parts`);
           })
           .catch((err) => {
             console.warn('[PromptWorkspace] Assembly compilation failed, falling back to single model:', err);
             setIsAssemblyMode(false);
+            useAssemblyStore.getState().reset();
             compileScad(codeToCompile);
           })
           .finally(() => setIsCompilingAssembly(false));
       } else {
         setIsAssemblyMode(false);
+        useAssemblyStore.getState().reset();
         compileScad(codeToCompile);
       }
     }

@@ -179,7 +179,9 @@ export function AssemblyViewer({ assemblyDef }: AssemblyViewerProps) {
     return () => window.removeEventListener('keydown', handleKey);
   }, [showInstructions, focusOnPart, setSelectedPart]);
 
-  // Hydrate store from prop
+  // Hydrate store from prop (only when assemblyDef is provided).
+  // When no assemblyDef is passed, the store is driven externally by
+  // useAssemblyCompiler — do NOT reset on unmount or StrictMode will wipe it.
   useEffect(() => {
     if (assemblyDef) {
       const partsWithDefaults = assemblyDef.parts.map((p) => ({
@@ -191,10 +193,10 @@ export function AssemblyViewer({ assemblyDef }: AssemblyViewerProps) {
       setParts(partsWithDefaults);
       setConstraints(assemblyDef.constraints);
       setSequence(assemblyDef.sequence);
+      return () => {
+        reset();
+      };
     }
-    return () => {
-      reset();
-    };
   }, [assemblyDef, setParts, setConstraints, setSequence, reset]);
 
   const handleCloseInstructions = useCallback(() => {

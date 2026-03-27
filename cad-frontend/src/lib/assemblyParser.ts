@@ -12,7 +12,7 @@ export interface ParsedPart {
   id: string;
   name: string;
   moduleName: string;
-  /** Standalone OpenSCAD code to compile this part (params + module def + call) */
+  /** Standalone OpenSCAD code to compile this part (params + module defs + call) */
   compileCode: string;
   /** Position in assembly [x, y, z] */
   position: [number, number, number];
@@ -63,6 +63,9 @@ export function parseAssembly(code: string): ParsedAssembly {
   let stepCounter = 0;
   const moduleInstanceCounts: Record<string, number> = {};
 
+  // Include ALL module definitions so inter-module dependencies resolve
+  const allModuleCode = modules.map((m) => m.code).join('\n\n');
+
   for (const call of assemblyCalls) {
     const mod = modules.find((m) => m.name === call.moduleName);
     if (!mod) continue;
@@ -77,12 +80,14 @@ export function parseAssembly(code: string): ParsedAssembly {
     const displayName = moduleNameToDisplay(call.moduleName) +
       (instanceIndex > 0 ? ` #${instanceIndex + 1}` : '');
 
+    // Include ALL module definitions so inter-module calls work.
+    // The called module's own call at the bottom renders just that part.
     const compileCode = [
       parameterBlock,
       '',
-      mod.code,
+      allModuleCode,
       '',
-      `${call.moduleName}();`,
+      call.callStatement,
     ].join('\n');
 
     result.parts.push({
@@ -137,6 +142,8 @@ interface ModuleDefinition {
 
 interface AssemblyCall {
   moduleName: string;
+  /** The original call statement from the code (e.g. "module_name();" or "module_name(10, 20);") */
+  callStatement: string;
   position: [number, number, number];
   rotation: [number, number, number];
 }
@@ -148,6 +155,8 @@ function extractParameterBlock(code: string): string {
   for (const line of lines) {
     const trimmed = line.trim();
     if (trimmed.startsWith('module ')) break;
+    // Also stop at `function` keyword (OpenSCAD functions before modules)
+    if (trimmed.startsWith('function ')) break;
     if (/^[\w$][\w$]*\s*=\s*[^;]+;/.test(trimmed) || trimmed === '' || trimmed.startsWith('//')) {
       paramLines.push(line);
     }
@@ -203,11 +212,18 @@ function extractAssemblyCalls(code: string, modules: ModuleDefinition[]): Assemb
     if (!trimmed || trimmed.startsWith('//') || trimmed.startsWith('/*')) continue;
 
     const transforms = parseTransforms(trimmed);
-    const callMatch = trimmed.match(/([\w]+)\s*\(\s*\)\s*;/);
+
+    // Match module calls with any arguments (including empty parens).
+    // Captures: module_name(), module_name(arg), module_name(a, b, c)
+    const callMatch = trimmed.match(/([\w]+)\s*\(([^)]*)\)\s*;/);
 
     if (callMatch && moduleNames.has(callMatch[1])) {
+      const moduleName = callMatch[1];
+      const fullCall = `${moduleName}(${callMatch[2]});`;
+
       calls.push({
-        moduleName: callMatch[1],
+        moduleName,
+        callStatement: fullCall,
         position: addVec3(pending.position, transforms.position),
         rotation: addVec3(pending.rotation, transforms.rotation),
       });

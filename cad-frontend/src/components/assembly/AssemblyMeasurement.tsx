@@ -37,11 +37,13 @@ export function AssemblyMeasurement() {
     }[];
   }, [measurements, parts]);
 
-  if (measurementLines.length === 0) return null;
+  // Filter out zero-distance measurements (parts at same position)
+  const visibleLines = measurementLines.filter((m) => m.distance > 0.1);
+  if (visibleLines.length === 0) return null;
 
   return (
     <group>
-      {measurementLines.map((m) => {
+      {visibleLines.map((m) => {
         const points = [m.pointA, m.pointB];
         const lineGeo = new THREE.BufferGeometry().setFromPoints(points);
 

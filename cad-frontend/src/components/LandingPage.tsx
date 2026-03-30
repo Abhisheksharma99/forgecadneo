@@ -1390,6 +1390,7 @@ export const LandingPage: React.FC = () => {
                   { label: 'Blog', route: '/blog' },
                   { label: 'Careers', route: '/careers' },
                   { label: 'Contact', route: '/contact' },
+                  { label: 'Refund Policy', route: '/refund-policy' },
                 ].map((link) => (
                   <li key={link.label}>
                     <button
@@ -1405,37 +1406,57 @@ export const LandingPage: React.FC = () => {
           </div>
 
           {/* Bottom bar */}
-          <div className="pt-8 border-t border-[var(--border-subtle)] flex flex-col md:flex-row items-center md:justify-between gap-4">
-            <div className="flex items-center gap-6">
-              {[
-                { icon: Shield, label: 'GPT-4, Claude, Gemini' },
-                { icon: Cpu, label: 'OpenSCAD + WASM' },
-                { icon: Award, label: 'Production-Grade' },
-              ].map((item) => (
-                <div
-                  key={item.label}
-                  className="flex items-center gap-1.5 text-xs text-[var(--text-subtle)]"
+          <div className="pt-8 border-t border-[var(--border-subtle)]">
+            <div className="flex flex-col md:flex-row items-center md:justify-between gap-4 mb-4">
+              <div className="flex items-center gap-6">
+                {[
+                  { icon: Shield, label: 'GPT-4, Claude, Gemini' },
+                  { icon: Cpu, label: 'OpenSCAD + WASM' },
+                  { icon: Award, label: 'Production-Grade' },
+                ].map((item) => (
+                  <div
+                    key={item.label}
+                    className="flex items-center gap-1.5 text-xs text-[var(--text-subtle)]"
+                  >
+                    <item.icon className="w-3.5 h-3.5" />
+                    <span>{item.label}</span>
+                  </div>
+                ))}
+              </div>
+              <div className="flex items-center gap-4">
+                <button
+                  onClick={() => navigate('/terms')}
+                  className="text-xs text-[var(--text-subtle)] hover:text-[var(--text-secondary)] transition-colors"
                 >
-                  <item.icon className="w-3.5 h-3.5" />
-                  <span>{item.label}</span>
-                </div>
-              ))}
+                  Terms
+                </button>
+                <button
+                  onClick={() => navigate('/privacy')}
+                  className="text-xs text-[var(--text-subtle)] hover:text-[var(--text-secondary)] transition-colors"
+                >
+                  Privacy
+                </button>
+                <button
+                  onClick={() => navigate('/refund-policy')}
+                  className="text-xs text-[var(--text-subtle)] hover:text-[var(--text-secondary)] transition-colors"
+                >
+                  Refund Policy
+                </button>
+              </div>
             </div>
-            <div className="flex items-center gap-4">
-              <button
-                onClick={() => navigate('/terms')}
-                className="text-xs text-[var(--text-subtle)] hover:text-[var(--text-secondary)] transition-colors"
-              >
-                Terms
-              </button>
-              <button
-                onClick={() => navigate('/privacy')}
-                className="text-xs text-[var(--text-subtle)] hover:text-[var(--text-secondary)] transition-colors"
-              >
-                Privacy
-              </button>
+            <div className="flex flex-col sm:flex-row items-center justify-between gap-2 pt-4 border-t border-[var(--border-subtle)]/50">
+              <div className="flex items-center gap-1.5 text-[11px] text-[var(--text-subtle)]">
+                <span>A product of</span>
+                <a href="https://neocodehub.com" target="_blank" rel="noopener noreferrer" className="text-[var(--accent)]/70 hover:text-[var(--accent)] transition-colors">
+                  NeoCodeHub
+                </a>
+                <span className="mx-1">&middot;</span>
+                <a href="https://abhishek-sharma-portfolio.netlify.app" target="_blank" rel="noopener noreferrer" className="hover:text-[var(--text-secondary)] transition-colors">
+                  Abhishek Sharma
+                </a>
+              </div>
               <span
-                className="text-xs text-[var(--text-subtle)]"
+                className="text-[11px] text-[var(--text-subtle)]"
                 style={{ fontFamily: 'var(--font-mono)' }}
               >
                 &copy; {new Date().getFullYear()} ForgeCadNeo

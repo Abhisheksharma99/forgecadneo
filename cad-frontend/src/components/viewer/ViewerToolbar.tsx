@@ -17,6 +17,7 @@ import {
   Maximize2,
   Eye,
   Trash2,
+  MousePointerClick,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { useViewerState, MATERIAL_PRESETS, type ViewMode } from './useViewerState';
@@ -43,6 +44,10 @@ export function ViewerToolbar() {
   const clearMeasurements = useViewerState((s) => s.clearMeasurements);
   const dimensionsEnabled = useViewerState((s) => s.dimensionsEnabled);
   const toggleDimensions = useViewerState((s) => s.toggleDimensions);
+  const selectionEnabled = useViewerState((s) => s.selectionEnabled);
+  const toggleSelection = useViewerState((s) => s.toggleSelection);
+  const selectedRegion = useViewerState((s) => s.selectedRegion);
+  const clearSelection = useViewerState((s) => s.clearSelection);
   const autoRotate = useViewerState((s) => s.autoRotate);
   const toggleAutoRotate = useViewerState((s) => s.toggleAutoRotate);
   const isOrthographic = useViewerState((s) => s.isOrthographic);
@@ -187,6 +192,27 @@ export function ViewerToolbar() {
           onClick={clearMeasurements}
           className={`${btnBase} text-[var(--error)] hover:bg-[var(--error)]/10`}
           title="Clear measurements"
+        >
+          <Trash2 className="w-3.5 h-3.5" />
+        </button>
+      )}
+
+      {/* Part Selection */}
+      <button
+        onClick={toggleSelection}
+        className={`${btnBase} ${selectionEnabled ? btnActive : btnInactive}`}
+        title="Select Region (P)"
+        aria-label="Select Region"
+        aria-pressed={selectionEnabled}
+      >
+        <MousePointerClick className="w-5 h-5 md:w-4 md:h-4" />
+      </button>
+
+      {selectionEnabled && selectedRegion && (
+        <button
+          onClick={clearSelection}
+          className={`${btnBase} text-[var(--error)] hover:bg-[var(--error)]/10`}
+          title="Clear selection"
         >
           <Trash2 className="w-3.5 h-3.5" />
         </button>

@@ -75,6 +75,14 @@ class Settings(BaseSettings):
     ACCOUNT_LOCKOUT_DURATION_MINUTES: int = 30
     PASSWORD_MIN_LENGTH: int = 8
 
+    # Cashfree Payment Gateway
+    CASHFREE_APP_ID: str = ""
+    CASHFREE_SECRET_KEY: str = ""
+    CASHFREE_ENV: str = "TEST"  # "TEST" or "PRODUCTION"
+
+    # Backend URL (used for webhook callbacks; if empty, derived from FRONTEND_URL)
+    BACKEND_URL: str = ""
+
     # Admin Notifications
     ADMIN_NOTIFICATION_EMAIL: str = "abhisheksharma999r@gmail.com"
 

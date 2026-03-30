@@ -600,6 +600,7 @@ async def refine_model(
     body = await request.json()
     message = body.get("message", "")
     model = body.get("model")  # Optional: use same model as creation
+    target_region = body.get("target_region")  # Optional: selected region for targeted refinement
     if not message:
         raise HTTPException(400, "Message is required")
     store = get_session_store()
@@ -622,6 +623,40 @@ async def refine_model(
 
         selected_model = model or get_default_model()
 
+        # Build enhanced message with targeted region context
+        enhanced_message = message
+        if target_region and isinstance(target_region, dict):
+            try:
+                region_desc = str(target_region.get("description", ""))[:500]  # Cap description length
+                dims = target_region.get("dimensions", {})
+                centroid = target_region.get("centroid", {})
+                area = float(target_region.get("surfaceArea", 0))
+
+                # Safely extract numeric values with fallbacks
+                dx = float(dims.get("x", 0)) if isinstance(dims, dict) else 0
+                dy = float(dims.get("y", 0)) if isinstance(dims, dict) else 0
+                dz = float(dims.get("z", 0)) if isinstance(dims, dict) else 0
+                cx = float(centroid.get("x", 0)) if isinstance(centroid, dict) else 0
+                cy = float(centroid.get("y", 0)) if isinstance(centroid, dict) else 0
+                cz = float(centroid.get("z", 0)) if isinstance(centroid, dict) else 0
+
+                region_context = (
+                    f"\n\nTARGETED REFINEMENT — The user has selected a specific region of the model:\n"
+                    f"  Region: {region_desc}\n"
+                    f"  Dimensions: {dx:.1f} x {dy:.1f} x {dz:.1f} mm\n"
+                    f"  Center position: ({cx:.1f}, {cy:.1f}, {cz:.1f})\n"
+                    f"  Surface area: {area:.1f} mm2\n\n"
+                    f"IMPORTANT: Only modify the code that generates geometry in this region. "
+                    f"Keep ALL other parts of the model unchanged. "
+                    f"This is a targeted fix — do not regenerate the entire model. "
+                    f"Look at the OpenSCAD code and identify which module, shape, or boolean operation "
+                    f"creates geometry at this position and size, then modify only that section."
+                )
+                enhanced_message = message + region_context
+                print(f"[refine] Targeted refinement — region: {region_desc}")
+            except (ValueError, TypeError, AttributeError) as e:
+                print(f"[refine] Invalid target_region data, ignoring: {e}")
+
         # Add user message to history
         chat_history.append({"role": "user", "content": message})
 
@@ -630,7 +665,7 @@ async def refine_model(
 
         # Process with tool-based agent (pass original drawing for context)
         result = process_with_tools(
-            user_message=message,
+            user_message=enhanced_message,
             current_code=current_code,
             image_path=drawing_path if drawing_exists else None,
             error_message=None,
@@ -697,6 +732,7 @@ async def chat_refine(
     error_message: Optional[str] = Body(None, description="OpenSCAD error to fix"),
     image_data: Optional[str] = Body(None, description="Base64 encoded image to attach"),
     reference_crop_ids: Optional[List[str]] = Body(None, description="List of crop IDs to reference"),
+    target_region: Optional[Dict] = Body(None, description="Selected region for targeted refinement"),
     current_user: User = Depends(require_credit_chat_refine)
 ):
     """
@@ -812,6 +848,34 @@ async def chat_refine(
         enhanced_message = message
         if dimension_context:
             enhanced_message = f"{message}{dimension_context}\n\nUSE THESE DIMENSIONS as reference when making changes!"
+
+        # Add targeted region context if user selected a specific part
+        if target_region and isinstance(target_region, dict):
+            try:
+                region_desc = str(target_region.get("description", ""))[:500]
+                dims = target_region.get("dimensions", {})
+                centroid = target_region.get("centroid", {})
+                area = float(target_region.get("surfaceArea", 0))
+                dx = float(dims.get("x", 0)) if isinstance(dims, dict) else 0
+                dy = float(dims.get("y", 0)) if isinstance(dims, dict) else 0
+                dz = float(dims.get("z", 0)) if isinstance(dims, dict) else 0
+                cx = float(centroid.get("x", 0)) if isinstance(centroid, dict) else 0
+                cy = float(centroid.get("y", 0)) if isinstance(centroid, dict) else 0
+                cz = float(centroid.get("z", 0)) if isinstance(centroid, dict) else 0
+
+                enhanced_message += (
+                    f"\n\nTARGETED REFINEMENT — The user has selected a specific region of the model:\n"
+                    f"  Region: {region_desc}\n"
+                    f"  Dimensions: {dx:.1f} x {dy:.1f} x {dz:.1f} mm\n"
+                    f"  Center position: ({cx:.1f}, {cy:.1f}, {cz:.1f})\n"
+                    f"  Surface area: {area:.1f} mm2\n\n"
+                    f"IMPORTANT: Only modify the code that generates geometry in this region. "
+                    f"Keep ALL other parts of the model unchanged. "
+                    f"This is a targeted fix — do not regenerate the entire model."
+                )
+                print(f"[chat_refine] Targeted refinement — region: {region_desc}")
+            except (ValueError, TypeError, AttributeError) as e:
+                print(f"[chat_refine] Invalid target_region data, ignoring: {e}")
 
         # Add note about reference images if any
         if additional_image_paths or reference_crop_ids:

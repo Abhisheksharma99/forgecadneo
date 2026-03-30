@@ -12,6 +12,7 @@ import { ViewerToolbar } from './ViewerToolbar';
 import { CrossSectionPlane, CrossSectionSlider } from './CrossSectionPlane';
 import { MeasurementTool } from './MeasurementTool';
 import { DimensionAnnotations } from './DimensionAnnotations';
+import { PartSelector } from './PartSelector';
 import { useViewerState } from './useViewerState';
 import type { HybridParameter } from '../../api/hybridAPI';
 
@@ -177,6 +178,8 @@ function SceneContent({
   onGeometryLoaded,
   boundingBox,
   parameters,
+  rawGeometry,
+  onRawGeometry,
 }: {
   stlData?: ArrayBuffer;
   stlUrl?: string;
@@ -186,21 +189,30 @@ function SceneContent({
   onGeometryLoaded?: (geo: THREE.BufferGeometry) => void;
   boundingBox: THREE.Box3 | null;
   parameters?: HybridParameter[];
+  rawGeometry: THREE.BufferGeometry | null;
+  onRawGeometry: (geo: THREE.BufferGeometry) => void;
 }) {
   const crossSectionEnabled = useViewerState((s) => s.crossSectionEnabled);
   const measurementEnabled = useViewerState((s) => s.measurementEnabled);
   const dimensionsEnabled = useViewerState((s) => s.dimensionsEnabled);
+  const selectionEnabled = useViewerState((s) => s.selectionEnabled);
+
+  const handleGeometryLoaded = useCallback((geo: THREE.BufferGeometry) => {
+    onRawGeometry(geo);
+    onGeometryLoaded?.(geo);
+  }, [onRawGeometry, onGeometryLoaded]);
 
   return (
     <>
       <Lights />
 
       {(stlData || stlUrl) && (
-        <ViewerMesh stlData={stlData} stlUrl={stlUrl} onGeometryLoaded={onGeometryLoaded} />
+        <ViewerMesh stlData={stlData} stlUrl={stlUrl} onGeometryLoaded={handleGeometryLoaded} />
       )}
 
       {crossSectionEnabled && <CrossSectionPlane boundingBox={boundingBox} />}
       {measurementEnabled && <MeasurementTool />}
+      {selectionEnabled && <PartSelector geometry={rawGeometry} />}
       {dimensionsEnabled && boundingBox && (
         <DimensionAnnotations boundingBox={boundingBox} parameters={parameters} />
       )}
@@ -249,12 +261,15 @@ function SceneContent({
 export function STLViewer({ stlData, stlUrl, showGrid = true, showAxes = true, onGeometryLoaded, parameters }: STLViewerProps) {
   const isOrthographic = useViewerState((s) => s.isOrthographic);
   const crossSectionEnabled = useViewerState((s) => s.crossSectionEnabled);
+  const selectionEnabled = useViewerState((s) => s.selectionEnabled);
+  const selectedRegion = useViewerState((s) => s.selectedRegion);
+  const clearSelection = useViewerState((s) => s.clearSelection);
   const [boundingBox, setBoundingBox] = useState<THREE.Box3 | null>(null);
+  const [rawGeometry, setRawGeometry] = useState<THREE.BufferGeometry | null>(null);
 
   const handleGeometryLoaded = useCallback((geo: THREE.BufferGeometry) => {
     geo.computeBoundingBox();
     if (geo.boundingBox) {
-      // The geometry is rotated by -PI/2 in ViewerMesh, so transform the bounding box
       const box = geo.boundingBox.clone();
       const rotMatrix = new THREE.Matrix4().makeRotationX(-Math.PI / 2);
       box.applyMatrix4(rotMatrix);
@@ -262,6 +277,12 @@ export function STLViewer({ stlData, stlUrl, showGrid = true, showAxes = true, o
     }
     onGeometryLoaded?.(geo);
   }, [onGeometryLoaded]);
+
+  // Clear selection when geometry changes
+  useEffect(() => {
+    clearSelection();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only trigger on data change, not on clearSelection identity
+  }, [stlData, stlUrl]);
 
   return (
     <div className="absolute inset-0 bg-[var(--bg-surface)] stl-viewer-container">
@@ -297,6 +318,8 @@ export function STLViewer({ stlData, stlUrl, showGrid = true, showAxes = true, o
           onGeometryLoaded={handleGeometryLoaded}
           boundingBox={boundingBox}
           parameters={parameters}
+          rawGeometry={rawGeometry}
+          onRawGeometry={setRawGeometry}
         />
       </Canvas>
 
@@ -306,8 +329,48 @@ export function STLViewer({ stlData, stlUrl, showGrid = true, showAxes = true, o
 
       {/* Info badge */}
       <div className="absolute bottom-3 left-3 text-[var(--text-muted)] bg-[var(--bg-surface)]/90 px-3 py-2 rounded-lg text-xs border border-[var(--border-subtle)] z-10">
-        <span className="text-[var(--text-subtle)]">Preview</span> • Click cube to orient view
+        {selectionEnabled ? (
+          <>
+            <span className="text-[var(--accent)]">Select Mode</span> • Click on model to select a region
+          </>
+        ) : (
+          <>
+            <span className="text-[var(--text-subtle)]">Preview</span> • Click cube to orient view
+          </>
+        )}
       </div>
+
+      {/* Screen reader announcement for selection (WebGL content is not accessible) */}
+      <div className="sr-only" aria-live="polite" role="status">
+        {selectedRegion
+          ? `Selected region: ${selectedRegion.dimensions.x.toFixed(1)} by ${selectedRegion.dimensions.y.toFixed(1)} by ${selectedRegion.dimensions.z.toFixed(1)} millimeters, ${selectedRegion.faceCount} faces, surface area ${selectedRegion.surfaceArea.toFixed(1)} square millimeters`
+          : ''}
+      </div>
+
+      {/* Selection context indicator */}
+      {selectedRegion && (
+        <div className="absolute bottom-3 right-3 glass px-3 py-2 rounded-lg text-xs border border-[var(--border-subtle)] border-l-2 border-l-[var(--accent)] z-10 max-w-[220px]">
+          <div className="flex items-center justify-between gap-2 mb-1">
+            <span className="text-[10px] text-[var(--accent)] font-semibold uppercase tracking-wider" style={{ fontFamily: 'var(--font-mono)' }}>
+              Region Selected
+            </span>
+            <button
+              onClick={clearSelection}
+              className="text-[var(--text-muted)] hover:text-[var(--text-secondary)] transition-all duration-150 text-[10px] focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)] rounded"
+            >
+              Clear
+            </button>
+          </div>
+          <p className="text-[var(--text-muted)] text-[10px] leading-relaxed" style={{ fontFamily: 'var(--font-mono)' }}>
+            {selectedRegion.dimensions.x.toFixed(1)} x {selectedRegion.dimensions.y.toFixed(1)} x {selectedRegion.dimensions.z.toFixed(1)} mm
+            <span className="mx-1">&middot;</span>
+            {selectedRegion.faceCount} faces
+          </p>
+          <p className="text-[var(--text-subtle)] text-[10px] mt-1">
+            Use chat to refine this section
+          </p>
+        </div>
+      )}
     </div>
   );
 }

@@ -51,6 +51,7 @@ const SupportPage = lazy(() => import('./pages/static/SupportPage'));
 const ChangelogPage = lazy(() => import('./pages/static/ChangelogPage'));
 const BlogPage = lazy(() => import('./pages/static/BlogPage'));
 const CareersPage = lazy(() => import('./pages/static/CareersPage'));
+const RefundPolicyPage = lazy(() => import('./pages/static/RefundPolicyPage'));
 const CADViewerPage = lazy(() => import('./pages/viewer/CADViewerPage'));
 
 function LazyFallback() {
@@ -221,6 +222,7 @@ function AppShell() {
         <Route path="/changelog" element={<Suspense fallback={<LazyFallback />}><ChangelogPage /></Suspense>} />
         <Route path="/blog" element={<Suspense fallback={<LazyFallback />}><BlogPage /></Suspense>} />
         <Route path="/careers" element={<Suspense fallback={<LazyFallback />}><CareersPage /></Suspense>} />
+        <Route path="/refund-policy" element={<Suspense fallback={<LazyFallback />}><RefundPolicyPage /></Suspense>} />
 
         {/* 404 - Redirect to home */}
         <Route path="*" element={<Navigate to="/" replace />} />

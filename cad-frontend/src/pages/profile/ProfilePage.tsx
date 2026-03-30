@@ -585,7 +585,12 @@ export default function ProfilePage() {
           )}
 
           <p className="text-xs text-[var(--text-subtle)] mt-4">
-            Need more credits? <a href="mailto:forgecad@neocodehub.com" className="text-[var(--accent)] hover:underline">Contact your administrator</a>.
+            Need more credits?{' '}
+            <button onClick={() => navigate('/pricing')} className="text-[var(--accent)] hover:underline">
+              Upgrade your plan
+            </button>{' '}
+            or{' '}
+            <a href="mailto:forgecad@neocodehub.com" className="text-[var(--accent)] hover:underline">contact support</a>.
           </p>
         </motion.div>
 

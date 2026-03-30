@@ -3,6 +3,7 @@
  * NOT persisted — resets on page reload.
  */
 import { create } from 'zustand';
+import type { SelectedRegion } from '../../lib/meshSegmentation';
 
 export type ViewMode = 'solid' | 'wireframe' | 'xray' | 'edges';
 
@@ -70,6 +71,13 @@ interface ViewerState {
   toggleProjection: () => void;
   cameraPreset: string | null;
   setCameraPreset: (preset: string | null) => void;
+
+  // Part Selection
+  selectionEnabled: boolean;
+  selectedRegion: SelectedRegion | null;
+  toggleSelection: () => void;
+  setSelectedRegion: (region: SelectedRegion | null) => void;
+  clearSelection: () => void;
 }
 
 export const useViewerState = create<ViewerState>()((set) => ({
@@ -90,7 +98,12 @@ export const useViewerState = create<ViewerState>()((set) => ({
 
   measurementEnabled: false,
   measurementPoints: [],
-  toggleMeasurement: () => set((s) => ({ measurementEnabled: !s.measurementEnabled })),
+  toggleMeasurement: () => set((s) => ({
+    measurementEnabled: !s.measurementEnabled,
+    // Disable selection when enabling measurement (they conflict)
+    selectionEnabled: s.measurementEnabled ? s.selectionEnabled : false,
+    selectedRegion: s.measurementEnabled ? s.selectedRegion : null,
+  })),
   addMeasurementPoint: (pt) => set((s) => ({ measurementPoints: [...s.measurementPoints, pt] })),
   clearMeasurements: () => set({ measurementPoints: [] }),
 
@@ -104,4 +117,15 @@ export const useViewerState = create<ViewerState>()((set) => ({
   toggleProjection: () => set((s) => ({ isOrthographic: !s.isOrthographic })),
   cameraPreset: null,
   setCameraPreset: (preset) => set({ cameraPreset: preset }),
+
+  selectionEnabled: false,
+  selectedRegion: null,
+  toggleSelection: () => set((s) => ({
+    selectionEnabled: !s.selectionEnabled,
+    selectedRegion: s.selectionEnabled ? null : s.selectedRegion,
+    // Disable measurement when enabling selection (they conflict)
+    measurementEnabled: s.selectionEnabled ? s.measurementEnabled : false,
+  })),
+  setSelectedRegion: (region) => set({ selectedRegion: region }),
+  clearSelection: () => set({ selectedRegion: null }),
 }));

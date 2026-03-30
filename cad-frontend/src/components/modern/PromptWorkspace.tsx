@@ -72,6 +72,7 @@ import { API_BASE } from '../../api/client';
 import { useCreditGuard } from '../../hooks/useCreditGuard';
 import EditorWalkthrough, { useWalkthrough, WalkthroughTrigger } from './EditorWalkthrough';
 import { FloatingEditPanel } from '../editor/FloatingEditPanel';
+import { useViewerState } from '../viewer/useViewerState';
 
 type WorkspacePhase = 'prompt' | 'generating' | 'recovering' | 'workspace';
 type SidePanel = 'chat' | 'params' | 'code' | 'reference' | 'analysis';
@@ -363,10 +364,26 @@ export function PromptWorkspace() {
     setChatMessage('');
     setIsRefining(true);
 
-    setChatHistory(prev => [...prev, { role: 'user', content: msg }]);
+    // Get selected region from viewer state (for targeted refinement)
+    const viewerState = useViewerState.getState();
+    const region = viewerState.selectedRegion;
+    const targetRegion = region ? {
+      description: region.description,
+      dimensions: { x: region.dimensions.x, y: region.dimensions.y, z: region.dimensions.z },
+      centroid: { x: region.centroid.x, y: region.centroid.y, z: region.centroid.z },
+      faceCount: region.faceCount,
+      surfaceArea: region.surfaceArea,
+    } : null;
+
+    // Prefix the user message with selection context indicator
+    const displayMsg = targetRegion
+      ? `[Selected: ${region!.dimensions.x.toFixed(0)}x${region!.dimensions.y.toFixed(0)}x${region!.dimensions.z.toFixed(0)}mm region] ${msg}`
+      : msg;
+
+    setChatHistory(prev => [...prev, { role: 'user', content: displayMsg }]);
 
     try {
-      const result = await refineModel(sessionId, msg, selectedModel);
+      const result = await refineModel(sessionId, msg, selectedModel, targetRegion);
 
       setScadCode(result.scad_code);
       setParameters(result.parameters);
@@ -1181,6 +1198,9 @@ export function PromptWorkspace() {
                       </div>
                     )}
 
+                    {/* Selection context indicator */}
+                    <SelectionContextBanner />
+
                     {/* Chat input */}
                     <div className="flex-shrink-0 p-4 border-t border-[var(--border-subtle)]">
                       <div className="flex gap-2">
@@ -1527,6 +1547,33 @@ export function PromptWorkspace() {
 
       {/* Editor Walkthrough Overlay */}
       <EditorWalkthrough isOpen={walkthrough.isOpen} onClose={walkthrough.close} />
+    </div>
+  );
+}
+
+/** Reactive banner shown above the chat input when a region is selected. */
+function SelectionContextBanner() {
+  const selectedRegion = useViewerState((s) => s.selectedRegion);
+  const clearSelection = useViewerState((s) => s.clearSelection);
+
+  if (!selectedRegion) return null;
+
+  return (
+    <div className="flex-shrink-0 mx-4 mb-2 px-4 py-3 rounded-xl bg-[var(--accent)]/10 border border-[var(--accent)]/20">
+      <div className="flex items-center justify-between">
+        <p className="text-xs text-[var(--accent)] font-medium">
+          Region selected — refinement will target this area only
+        </p>
+        <button
+          onClick={clearSelection}
+          className="text-[10px] text-[var(--text-muted)] hover:text-[var(--text-secondary)] underline ml-2"
+        >
+          Clear
+        </button>
+      </div>
+      <p className="text-[10px] text-[var(--accent)] opacity-70 mt-0.5" style={{ fontFamily: 'var(--font-mono)' }}>
+        {selectedRegion.dimensions.x.toFixed(1)} x {selectedRegion.dimensions.y.toFixed(1)} x {selectedRegion.dimensions.z.toFixed(1)} mm
+      </p>
     </div>
   );
 }

@@ -1,9 +1,11 @@
 /**
  * Modal shown when a user runs out of credits (402 response)
- * Tier-aware: Free-tier users see an upgrade suggestion.
+ * Tier-aware: Free-tier users see an upgrade CTA to pricing page.
+ * Pro/Enterprise users see a contact-admin mailto link.
  */
 import { motion, AnimatePresence } from 'framer-motion';
-import { AlertTriangle, X, Mail, Sparkles } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
+import { AlertTriangle, X, Mail, Sparkles, ArrowRight } from 'lucide-react';
 import { useCreditBalance } from '../hooks/useQueries';
 
 interface Props {
@@ -12,6 +14,7 @@ interface Props {
 }
 
 export function CreditsExhaustedModal({ open, onClose }: Props) {
+  const navigate = useNavigate();
   const { data: balance } = useCreditBalance();
   const isFree = !balance || balance.subscription_tier === 'free';
 
@@ -76,14 +79,28 @@ export function CreditsExhaustedModal({ open, onClose }: Props) {
                 </p>
               )}
 
-              <a
-                href="mailto:forgecad@neocodehub.com?subject=Request%20More%20Credits&body=Hi%2C%20I%20need%20more%20ForgeCad%20Neo%20credits.%20My%20username%20is%20..."
-                className="inline-flex items-center gap-2 px-6 py-3 bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--bg-root)] text-sm font-semibold rounded-xl transition-all shadow-lg shadow-[var(--accent-glow)]/50"
-                style={{ fontFamily: 'var(--font-heading)' }}
-              >
-                <Mail className="w-4 h-4" />
-                {isFree ? 'Request Upgrade' : 'Contact Admin'}
-              </a>
+              {isFree ? (
+                <button
+                  onClick={() => {
+                    onClose();
+                    navigate('/pricing');
+                  }}
+                  className="inline-flex items-center gap-2 px-6 py-3 bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--bg-root)] text-sm font-semibold rounded-xl transition-all shadow-lg shadow-[var(--accent-glow)]/50"
+                  style={{ fontFamily: 'var(--font-heading)' }}
+                >
+                  Upgrade to Pro — ₹3,999/mo
+                  <ArrowRight className="w-4 h-4" />
+                </button>
+              ) : (
+                <a
+                  href="mailto:forgecad@neocodehub.com?subject=Request%20More%20Credits&body=Hi%2C%20I%20need%20more%20ForgeCad%20Neo%20credits.%20My%20username%20is%20..."
+                  className="inline-flex items-center gap-2 px-6 py-3 bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--bg-root)] text-sm font-semibold rounded-xl transition-all shadow-lg shadow-[var(--accent-glow)]/50"
+                  style={{ fontFamily: 'var(--font-heading)' }}
+                >
+                  <Mail className="w-4 h-4" />
+                  Contact Admin
+                </a>
+              )}
 
               <button
                 onClick={onClose}

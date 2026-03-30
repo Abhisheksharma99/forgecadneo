@@ -31,6 +31,7 @@ from app.api.correct_flow_api import router as correct_flow_router
 from app.api.visualization_api import router as visualization_router
 from app.api.hybrid_api import router as hybrid_router
 from app.api.credits import router as credits_router
+from app.api.payments import router as payments_router
 from app.api.admin import router as admin_router
 from app.api.organizations import router as orgs_router
 from app.api.api_keys import router as api_keys_router
@@ -52,6 +53,20 @@ async def lifespan(app: FastAPI):
 
     init_db()
     logger.info("Database initialized")
+
+    # Check for expired subscriptions on startup
+    try:
+        from app.core.database import SessionLocal
+        from app.services.payment_service import check_expired_subscriptions
+        db = SessionLocal()
+        try:
+            expired = check_expired_subscriptions(db)
+            if expired:
+                logger.info(f"Expired {expired} stale subscriptions on startup")
+        finally:
+            db.close()
+    except Exception as e:
+        logger.warning(f"Subscription expiry check failed: {e}")
 
     yield
 
@@ -101,6 +116,7 @@ app.add_middleware(
 # Register API routes
 app.include_router(auth_router)  # Authentication endpoints
 app.include_router(credits_router)  # Credit system
+app.include_router(payments_router)  # Payments & subscriptions
 app.include_router(admin_router)  # Admin panel
 app.include_router(orgs_router)  # Organization management
 app.include_router(api_keys_router)  # API key management

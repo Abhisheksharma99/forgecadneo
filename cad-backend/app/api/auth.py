@@ -98,22 +98,28 @@ async def register(request: Request, user_data: UserRegister, background_tasks: 
     except Exception as e:
         logger.error(f"Failed to initialize credits for user {new_user.id}: {e}")
 
-    # Generate verification code and store it
-    try:
-        code = generate_verification_code()
-        new_user.verification_code = code
-        new_user.verification_code_expires = datetime.now(timezone.utc) + timedelta(hours=settings.VERIFICATION_TOKEN_EXPIRE_HOURS)
+    # In development mode, auto-verify new users immediately
+    if settings.ENVIRONMENT == "development":
+        logger.info(f"[dev-mode] Auto-verifying new user {new_user.email} (ENVIRONMENT=development)")
+        new_user.is_verified = True
         db.commit()
+    else:
+        # Generate verification code and store it
+        try:
+            code = generate_verification_code()
+            new_user.verification_code = code
+            new_user.verification_code_expires = datetime.now(timezone.utc) + timedelta(hours=settings.VERIFICATION_TOKEN_EXPIRE_HOURS)
+            db.commit()
 
-        token = create_verification_token(str(new_user.id))
+            token = create_verification_token(str(new_user.id))
 
-        # Derive frontend URL from request origin
-        origin = request.headers.get("origin") or request.headers.get("referer")
-        frontend_url = origin.rstrip("/") if origin else None
+            # Derive frontend URL from request origin
+            origin = request.headers.get("origin") or request.headers.get("referer")
+            frontend_url = origin.rstrip("/") if origin else None
 
-        background_tasks.add_task(send_verification_email, new_user.email, new_user.username, token, code, frontend_url)
-    except Exception as e:
-        logger.error(f"Failed to queue verification email for {new_user.email}: {e}")
+            background_tasks.add_task(send_verification_email, new_user.email, new_user.username, token, code, frontend_url)
+        except Exception as e:
+            logger.error(f"Failed to queue verification email for {new_user.email}: {e}")
 
     # Notify admin of new registration
     try:
@@ -192,24 +198,30 @@ async def login(request: Request, credentials: UserLogin, response: Response, db
     db.add(LoginAttempt(email=credentials.email, ip_address=client_ip, success=True))
 
     if not user.is_verified:
-        # Auto-generate a fresh verification code + send email so user can verify immediately
-        try:
-            code = generate_verification_code()
-            user.verification_code = code
-            user.verification_code_expires = datetime.now(timezone.utc) + timedelta(hours=settings.VERIFICATION_TOKEN_EXPIRE_HOURS)
+        # In development mode, auto-verify the user instead of blocking login
+        if settings.ENVIRONMENT == "development":
+            logger.info(f"[dev-mode] Auto-verifying user {user.email} (ENVIRONMENT=development)")
+            user.is_verified = True
             db.commit()
+        else:
+            # Auto-generate a fresh verification code + send email so user can verify immediately
+            try:
+                code = generate_verification_code()
+                user.verification_code = code
+                user.verification_code_expires = datetime.now(timezone.utc) + timedelta(hours=settings.VERIFICATION_TOKEN_EXPIRE_HOURS)
+                db.commit()
 
-            token = create_verification_token(str(user.id))
-            origin = request.headers.get("origin") or request.headers.get("referer")
-            frontend_url = origin.rstrip("/") if origin else None
-            await send_verification_email(user.email, user.username, token, code, frontend_url)
-        except Exception as e:
-            logger.error(f"Failed to send verification email on login attempt: {e}")
+                token = create_verification_token(str(user.id))
+                origin = request.headers.get("origin") or request.headers.get("referer")
+                frontend_url = origin.rstrip("/") if origin else None
+                await send_verification_email(user.email, user.username, token, code, frontend_url)
+            except Exception as e:
+                logger.error(f"Failed to send verification email on login attempt: {e}")
 
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail={"code": "EMAIL_NOT_VERIFIED", "message": "Email not verified. We've sent a new verification email with a code.", "email": user.email}
-        )
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail={"code": "EMAIL_NOT_VERIFIED", "message": "Email not verified. We've sent a new verification email with a code.", "email": user.email}
+            )
 
     # Update last login
     user.last_login = datetime.now(timezone.utc)

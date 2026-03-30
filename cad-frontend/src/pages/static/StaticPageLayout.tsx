@@ -94,27 +94,44 @@ export default function StaticPageLayout({ children, title, subtitle }: StaticPa
 
       {/* Footer */}
       <footer className="border-t border-[var(--border-subtle)] bg-[var(--bg-surface)]/20">
-        <div className="max-w-5xl mx-auto px-6 py-8 flex flex-col sm:flex-row items-center justify-between gap-4">
-          <div className="flex items-center gap-2.5">
-            <Logo size={14} className="text-[var(--accent)]/40" />
-            <span
-              className="text-sm text-[var(--text-muted)]"
-              style={{ fontFamily: 'var(--font-heading)' }}
-            >
-              ForgeCadNeo
-            </span>
+        <div className="max-w-5xl mx-auto px-6 py-8 flex flex-col gap-4">
+          <div className="flex flex-col sm:flex-row items-center justify-between gap-4">
+            <div className="flex items-center gap-2.5">
+              <Logo size={14} className="text-[var(--accent)]/40" />
+              <span
+                className="text-sm text-[var(--text-muted)]"
+                style={{ fontFamily: 'var(--font-heading)' }}
+              >
+                ForgeCadNeo
+              </span>
+            </div>
+            <div className="flex items-center gap-4 text-xs text-[var(--text-subtle)]">
+              <Link to="/terms" className="hover:text-[var(--text-secondary)] transition-colors">
+                Terms
+              </Link>
+              <Link to="/privacy" className="hover:text-[var(--text-secondary)] transition-colors">
+                Privacy
+              </Link>
+              <Link to="/refund-policy" className="hover:text-[var(--text-secondary)] transition-colors">
+                Refund Policy
+              </Link>
+              <Link to="/contact" className="hover:text-[var(--text-secondary)] transition-colors">
+                Contact
+              </Link>
+            </div>
           </div>
-          <div className="flex items-center gap-4 text-xs text-[var(--text-subtle)]">
-            <Link to="/terms" className="hover:text-[var(--text-secondary)] transition-colors">
-              Terms
-            </Link>
-            <Link to="/privacy" className="hover:text-[var(--text-secondary)] transition-colors">
-              Privacy
-            </Link>
-            <Link to="/contact" className="hover:text-[var(--text-secondary)] transition-colors">
-              Contact
-            </Link>
-            <span style={{ fontFamily: 'var(--font-mono)' }}>
+          <div className="flex flex-col sm:flex-row items-center justify-between gap-2 pt-2 border-t border-[var(--border-subtle)]">
+            <div className="flex items-center gap-1.5 text-[11px] text-[var(--text-subtle)]">
+              <span>A product of</span>
+              <a href="https://neocodehub.com" target="_blank" rel="noopener noreferrer" className="text-[var(--accent)]/70 hover:text-[var(--accent)] transition-colors">
+                NeoCodeHub
+              </a>
+              <span className="mx-1">·</span>
+              <a href="https://abhishek-sharma-portfolio.netlify.app" target="_blank" rel="noopener noreferrer" className="hover:text-[var(--text-secondary)] transition-colors">
+                Abhishek Sharma
+              </a>
+            </div>
+            <span className="text-[11px] text-[var(--text-subtle)]" style={{ fontFamily: 'var(--font-mono)' }}>
               &copy; {new Date().getFullYear()} ForgeCadNeo
             </span>
           </div>

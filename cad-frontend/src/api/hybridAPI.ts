@@ -337,12 +337,22 @@ export async function chatRefine(
     errorMessage?: string;
     imageData?: string;  // Base64 encoded image
     referenceCropIds?: string[];  // Crop IDs to reference from session
+    targetRegion?: {
+      description: string;
+      dimensions: { x: number; y: number; z: number };
+      centroid: { x: number; y: number; z: number };
+      faceCount: number;
+      surfaceArea: number;
+    } | null;
   }
 ): Promise<ChatResult> {
   console.log('[chatRefine API] Calling with sessionId:', sessionId);
   console.log('[chatRefine API] Full URL:', `${API_BASE}/api/hybrid/chat/${sessionId}`);
   if (options?.referenceCropIds) {
     console.log('[chatRefine API] Reference crop IDs:', options.referenceCropIds);
+  }
+  if (options?.targetRegion) {
+    console.log('[chatRefine API] Targeted refinement:', options.targetRegion.description);
   }
 
   const controller = new AbortController();
@@ -357,6 +367,7 @@ export async function chatRefine(
         error_message: options?.errorMessage,
         image_data: options?.imageData,
         reference_crop_ids: options?.referenceCropIds,
+        target_region: options?.targetRegion || undefined,
       }),
       signal: controller.signal,
     });
@@ -596,16 +607,27 @@ export async function createFromPrompt(
 export async function refineModel(
   sessionId: string,
   message: string,
-  model?: string
+  model?: string,
+  targetRegion?: {
+    description: string;
+    dimensions: { x: number; y: number; z: number };
+    centroid: { x: number; y: number; z: number };
+    faceCount: number;
+    surfaceArea: number;
+  } | null
 ): Promise<ChatResult & { tool_used: string }> {
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), 300000); // 5 minutes
 
   try {
+    const body: Record<string, unknown> = { message, model };
+    if (targetRegion) {
+      body.target_region = targetRegion;
+    }
     const response = await authFetch(`${API_BASE}/api/hybrid/refine/${sessionId}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ message, model }),
+      body: JSON.stringify(body),
       signal: controller.signal,
     });
 

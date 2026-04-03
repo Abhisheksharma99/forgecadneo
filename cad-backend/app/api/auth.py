@@ -589,6 +589,13 @@ async def verify_email(token: str = Query(...), db: Session = Depends(get_db)):
 
     log_activity(db, user.id, "verify_email", "user", user.id, {"method": "link"})
 
+    # Send welcome retention email (non-blocking)
+    try:
+        from app.services.retention_email_service import send_welcome_email
+        await send_welcome_email(user, db)
+    except Exception as e:
+        logger.warning(f"Failed to send welcome retention email to {user.email}: {e}")
+
     return {"message": "Email verified successfully. You can now log in."}
 
 
@@ -623,6 +630,15 @@ def verify_code(request: Request, body: VerifyCodeRequest, db: Session = Depends
     db.commit()
 
     log_activity(db, user.id, "verify_email", "user", user.id, {"method": "code"})
+
+    # Send welcome retention email (non-blocking)
+    try:
+        from app.services.retention_email_service import send_welcome_email
+        import asyncio
+        loop = asyncio.get_event_loop()
+        loop.create_task(send_welcome_email(user, db))
+    except Exception as e:
+        logger.warning(f"Failed to queue welcome retention email for {user.email}: {e}")
 
     return {"message": "Email verified successfully. You can now log in."}
 

@@ -4,6 +4,7 @@ Backend-first CAD geometry engine with OCCT.
 """
 from dotenv import load_dotenv
 import os
+import asyncio
 import logging
 from contextlib import asynccontextmanager
 
@@ -38,6 +39,8 @@ from app.api.api_keys import router as api_keys_router
 from app.api.contact import router as contact_router
 from app.api.viewer import router as viewer_router
 from app.api.outreach import router as outreach_router
+from app.api.retention import router as retention_router
+from app.api.unsubscribe import router as unsubscribe_router
 from app.middleware.geofence import GeofenceMiddleware
 
 
@@ -56,7 +59,7 @@ async def lifespan(app: FastAPI):
 
     # Check for expired subscriptions on startup
     try:
-        from app.core.database import SessionLocal
+        from app.core.database import SessionLocal  # Also used by retention scheduler below
         from app.services.payment_service import check_expired_subscriptions
         db = SessionLocal()
         try:
@@ -68,9 +71,33 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         logger.warning(f"Subscription expiry check failed: {e}")
 
+    # Start retention email scheduler (runs every hour)
+    async def _retention_scheduler():
+        """Background task: run retention email batch every hour."""
+        from app.core.database import SessionLocal as _SL
+        await asyncio.sleep(60)  # Wait 1 min after startup before first run
+        while True:
+            try:
+                db = _SL()
+                try:
+                    from app.services.retention_email_service import process_retention_emails
+                    result = await process_retention_emails(db)
+                    total = sum(v for k, v in result.items() if k != "errors")
+                    if total > 0 or result.get("errors", 0) > 0:
+                        logger.info(f"Retention scheduler: {result}")
+                finally:
+                    db.close()
+            except Exception as e:
+                logger.error(f"Retention scheduler error: {e}")
+            await asyncio.sleep(3600)  # Run every hour
+
+    scheduler_task = asyncio.create_task(_retention_scheduler())
+    logger.info("Retention email scheduler started (hourly)")
+
     yield
 
     # Shutdown
+    scheduler_task.cancel()
     engine.dispose()
     logger.info("Database connections closed")
 
@@ -128,6 +155,8 @@ app.include_router(ocr_router)
 app.include_router(contact_router)  # Public contact form
 app.include_router(viewer_router)  # Free CAD viewer (public, lead gen)
 app.include_router(outreach_router)  # Admin outreach campaigns
+app.include_router(retention_router)  # Automated retention email system
+app.include_router(unsubscribe_router)  # Public unsubscribe (no auth)
 
 
 @app.get("/")

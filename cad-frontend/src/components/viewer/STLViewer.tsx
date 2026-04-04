@@ -13,6 +13,8 @@ import { CrossSectionPlane, CrossSectionSlider } from './CrossSectionPlane';
 import { MeasurementTool } from './MeasurementTool';
 import { DimensionAnnotations } from './DimensionAnnotations';
 import { PartSelector } from './PartSelector';
+import { InspectMode } from './InspectMode';
+import { InspectDetailPanel } from './InspectDetailPanel';
 import { useViewerState } from './useViewerState';
 import type { HybridParameter } from '../../api/hybridAPI';
 
@@ -23,6 +25,9 @@ interface STLViewerProps {
   showAxes?: boolean;
   onGeometryLoaded?: (geo: THREE.BufferGeometry) => void;
   parameters?: HybridParameter[];
+  onInspectPreview?: (allValues: Record<string, number | boolean>) => void;
+  onInspectCommit?: (params: Record<string, number | boolean>) => void;
+  onInspectRevert?: () => void;
 }
 
 // Global camera state that persists across re-renders
@@ -196,6 +201,7 @@ function SceneContent({
   const measurementEnabled = useViewerState((s) => s.measurementEnabled);
   const dimensionsEnabled = useViewerState((s) => s.dimensionsEnabled);
   const selectionEnabled = useViewerState((s) => s.selectionEnabled);
+  const inspectEnabled = useViewerState((s) => s.inspectEnabled);
 
   const handleGeometryLoaded = useCallback((geo: THREE.BufferGeometry) => {
     onRawGeometry(geo);
@@ -213,6 +219,9 @@ function SceneContent({
       {crossSectionEnabled && <CrossSectionPlane boundingBox={boundingBox} />}
       {measurementEnabled && <MeasurementTool />}
       {selectionEnabled && <PartSelector geometry={rawGeometry} />}
+      {inspectEnabled && rawGeometry && parameters && parameters.length > 0 && (
+        <InspectMode geometry={rawGeometry} parameters={parameters} />
+      )}
       {dimensionsEnabled && boundingBox && (
         <DimensionAnnotations boundingBox={boundingBox} parameters={parameters} />
       )}
@@ -231,6 +240,8 @@ function SceneContent({
         const sz = boundingBox ? boundingBox.getSize(new THREE.Vector3()) : null;
         const gridSize = sz ? Math.max(200, Math.ceil(Math.max(sz.x, sz.y, sz.z) * 3 / 100) * 100) : 200;
         const cellSize = gridSize <= 200 ? 10 : Math.max(10, Math.round(gridSize / 20));
+        // Place grid at the bottom of the model so it doesn't cut through the center
+        const gridY = boundingBox ? boundingBox.min.y : 0;
         return (
           <Grid
             args={[gridSize, gridSize]}
@@ -239,7 +250,7 @@ function SceneContent({
             sectionColor="#555555"
             fadeDistance={gridSize * 1.5}
             fadeStrength={1}
-            position={[0, 0, 0]}
+            position={[0, gridY, 0]}
           />
         );
       })()}
@@ -258,12 +269,14 @@ function SceneContent({
   );
 }
 
-export function STLViewer({ stlData, stlUrl, showGrid = true, showAxes = true, onGeometryLoaded, parameters }: STLViewerProps) {
+export function STLViewer({ stlData, stlUrl, showGrid = true, showAxes = true, onGeometryLoaded, parameters, onInspectPreview, onInspectCommit, onInspectRevert }: STLViewerProps) {
   const isOrthographic = useViewerState((s) => s.isOrthographic);
   const crossSectionEnabled = useViewerState((s) => s.crossSectionEnabled);
   const selectionEnabled = useViewerState((s) => s.selectionEnabled);
+  const inspectEnabled = useViewerState((s) => s.inspectEnabled);
   const selectedRegion = useViewerState((s) => s.selectedRegion);
   const clearSelection = useViewerState((s) => s.clearSelection);
+  const clearInspect = useViewerState((s) => s.clearInspect);
   const [boundingBox, setBoundingBox] = useState<THREE.Box3 | null>(null);
   const [rawGeometry, setRawGeometry] = useState<THREE.BufferGeometry | null>(null);
 
@@ -278,10 +291,11 @@ export function STLViewer({ stlData, stlUrl, showGrid = true, showAxes = true, o
     onGeometryLoaded?.(geo);
   }, [onGeometryLoaded]);
 
-  // Clear selection when geometry changes
+  // Clear selection and inspect when geometry changes
   useEffect(() => {
     clearSelection();
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- only trigger on data change, not on clearSelection identity
+    clearInspect();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only trigger on data change
   }, [stlData, stlUrl]);
 
   return (
@@ -329,7 +343,11 @@ export function STLViewer({ stlData, stlUrl, showGrid = true, showAxes = true, o
 
       {/* Info badge */}
       <div className="absolute bottom-3 left-3 text-[var(--text-muted)] bg-[var(--bg-surface)]/90 px-3 py-2 rounded-lg text-xs border border-[var(--border-subtle)] z-10">
-        {selectionEnabled ? (
+        {inspectEnabled ? (
+          <>
+            <span className="text-[var(--accent)]">Inspect Mode</span> • Hover to identify parameters
+          </>
+        ) : selectionEnabled ? (
           <>
             <span className="text-[var(--accent)]">Select Mode</span> • Click on model to select a region
           </>
@@ -370,6 +388,16 @@ export function STLViewer({ stlData, stlUrl, showGrid = true, showAxes = true, o
             Use chat to refine this section
           </p>
         </div>
+      )}
+
+      {/* Inspect detail panel — fixed at bottom center */}
+      {inspectEnabled && parameters && (
+        <InspectDetailPanel
+          parameters={parameters}
+          onPreview={onInspectPreview}
+          onCommit={onInspectCommit}
+          onRevert={onInspectRevert}
+        />
       )}
     </div>
   );

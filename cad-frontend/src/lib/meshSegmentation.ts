@@ -278,6 +278,110 @@ export function buildRegionInfo(
 }
 
 /**
+ * Segment the entire mesh into regions for inspect mode.
+ *
+ * Multi-body: each connected component is a region.
+ * Single-body: seed flood fills across the mesh, merge overlapping regions
+ * to produce ~5-30 surface patches.
+ *
+ * Returns region data suitable for classification by parameterRegionMapping.
+ */
+export function segmentAllRegions(
+  positions: Float32Array,
+  normals: Float32Array,
+  adjacency: Map<number, number[]>,
+  components: number[][],
+): Array<{
+  regionId: number;
+  faceIndices: number[];
+  centroid: { x: number; y: number; z: number };
+  dimensions: { x: number; y: number; z: number };
+  averageNormal: { x: number; y: number; z: number };
+  surfaceArea: number;
+}> {
+  const faceCount = positions.length / 9;
+  if (faceCount === 0) return [];
+
+  let rawRegions: number[][];
+
+  if (components.length > 1) {
+    // Multi-body: use connected components directly
+    rawRegions = components.filter(c => c.length > 0);
+  } else {
+    // Single-body: seed flood fills to create surface patches
+    rawRegions = seedFloodFillRegions(faceCount, normals, adjacency);
+  }
+
+  // Filter tiny regions (< 0.5% of total faces or < 4 faces)
+  const minFaces = Math.max(4, Math.floor(faceCount * 0.005));
+  rawRegions = rawRegions.filter(r => r.length >= minFaces);
+
+  // Build region info for each
+  return rawRegions.map((faceIndices, idx) => {
+    const info = buildRegionInfo(faceIndices, positions, normals);
+    return {
+      regionId: idx,
+      faceIndices: info.faceIndices,
+      centroid: { x: info.centroid.x, y: info.centroid.y, z: info.centroid.z },
+      dimensions: info.dimensions,
+      averageNormal: { x: info.averageNormal.x, y: info.averageNormal.y, z: info.averageNormal.z },
+      surfaceArea: info.surfaceArea,
+    };
+  });
+}
+
+/**
+ * Seed flood fills across a single-body mesh.
+ * Picks evenly spaced seed faces, flood fills by normal from each,
+ * and merges overlapping results.
+ */
+function seedFloodFillRegions(
+  faceCount: number,
+  normals: Float32Array,
+  adjacency: Map<number, number[]>,
+): number[][] {
+  const assigned = new Int32Array(faceCount).fill(-1);
+  const regions: number[][] = [];
+
+  // Pick seed faces evenly distributed
+  const seedInterval = Math.max(1, Math.floor(faceCount / 200));
+  const seeds: number[] = [];
+  for (let i = 0; i < faceCount; i += seedInterval) {
+    seeds.push(i);
+  }
+
+  // Flood fill from each seed with a tighter threshold for better segmentation
+  const normalThreshold = 0.75; // ~41 degrees
+
+  for (const seed of seeds) {
+    if (assigned[seed] >= 0) continue;
+
+    const filled = floodFillByNormal(seed, normals, adjacency, normalThreshold);
+    const regionId = regions.length;
+
+    // Only keep if the region has faces not yet assigned
+    const unassigned = filled.filter(f => assigned[f] < 0);
+    if (unassigned.length < 4) continue;
+
+    for (const f of unassigned) {
+      assigned[f] = regionId;
+    }
+    regions.push(unassigned);
+  }
+
+  // Collect any unassigned faces into a catch-all region
+  const remaining: number[] = [];
+  for (let f = 0; f < faceCount; f++) {
+    if (assigned[f] < 0) remaining.push(f);
+  }
+  if (remaining.length >= 4) {
+    regions.push(remaining);
+  }
+
+  return regions;
+}
+
+/**
  * Create a BufferGeometry containing only the selected faces.
  * Used for the selection highlight overlay mesh.
  */

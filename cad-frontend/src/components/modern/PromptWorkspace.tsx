@@ -1012,7 +1012,14 @@ export function PromptWorkspace() {
               <AssemblyViewer />
             )
           ) : stlData ? (
-            <STLViewer stlData={stlData} onGeometryLoaded={setCurrentGeometry} parameters={parameters} />
+            <STLViewer
+              stlData={stlData}
+              onGeometryLoaded={setCurrentGeometry}
+              parameters={parameters}
+              onInspectPreview={handleParamPreview}
+              onInspectCommit={handleParamCommit}
+              onInspectRevert={handleParamRevert}
+            />
           ) : (
             <div className="absolute inset-0 flex items-center justify-center">
               <div className="text-center">

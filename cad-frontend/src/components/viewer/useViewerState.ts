@@ -4,6 +4,7 @@
  */
 import { create } from 'zustand';
 import type { SelectedRegion } from '../../lib/meshSegmentation';
+import type { ParameterRegionMatch } from '../../lib/parameterRegionMapping';
 
 export type ViewMode = 'solid' | 'wireframe' | 'xray' | 'edges';
 
@@ -78,6 +79,19 @@ interface ViewerState {
   toggleSelection: () => void;
   setSelectedRegion: (region: SelectedRegion | null) => void;
   clearSelection: () => void;
+
+  // Inspect Mode
+  inspectEnabled: boolean;
+  inspectHoveredRegionId: number | null;
+  inspectLockedRegionId: number | null;
+  highlightedParamName: string | null;
+  inspectMappings: ParameterRegionMatch[];
+  toggleInspect: () => void;
+  setInspectHoveredRegion: (id: number | null) => void;
+  lockInspectRegion: (id: number | null) => void;
+  setHighlightedParamName: (name: string | null) => void;
+  setInspectMappings: (mappings: ParameterRegionMatch[]) => void;
+  clearInspect: () => void;
 }
 
 export const useViewerState = create<ViewerState>()((set) => ({
@@ -100,9 +114,12 @@ export const useViewerState = create<ViewerState>()((set) => ({
   measurementPoints: [],
   toggleMeasurement: () => set((s) => ({
     measurementEnabled: !s.measurementEnabled,
-    // Disable selection when enabling measurement (they conflict)
+    // Disable selection and inspect when enabling measurement (they conflict)
     selectionEnabled: s.measurementEnabled ? s.selectionEnabled : false,
     selectedRegion: s.measurementEnabled ? s.selectedRegion : null,
+    inspectEnabled: s.measurementEnabled ? s.inspectEnabled : false,
+    inspectHoveredRegionId: s.measurementEnabled ? s.inspectHoveredRegionId : null,
+    inspectLockedRegionId: s.measurementEnabled ? s.inspectLockedRegionId : null,
   })),
   addMeasurementPoint: (pt) => set((s) => ({ measurementPoints: [...s.measurementPoints, pt] })),
   clearMeasurements: () => set({ measurementPoints: [] }),
@@ -123,9 +140,40 @@ export const useViewerState = create<ViewerState>()((set) => ({
   toggleSelection: () => set((s) => ({
     selectionEnabled: !s.selectionEnabled,
     selectedRegion: s.selectionEnabled ? null : s.selectedRegion,
-    // Disable measurement when enabling selection (they conflict)
+    // Disable measurement and inspect when enabling selection (they conflict)
     measurementEnabled: s.selectionEnabled ? s.measurementEnabled : false,
+    inspectEnabled: s.selectionEnabled ? s.inspectEnabled : false,
+    inspectHoveredRegionId: s.selectionEnabled ? s.inspectHoveredRegionId : null,
+    inspectLockedRegionId: s.selectionEnabled ? s.inspectLockedRegionId : null,
   })),
   setSelectedRegion: (region) => set({ selectedRegion: region }),
   clearSelection: () => set({ selectedRegion: null }),
+
+  // Inspect Mode
+  inspectEnabled: false,
+  inspectHoveredRegionId: null,
+  inspectLockedRegionId: null,
+  highlightedParamName: null,
+  inspectMappings: [],
+  toggleInspect: () => set((s) => ({
+    inspectEnabled: !s.inspectEnabled,
+    inspectHoveredRegionId: null,
+    inspectLockedRegionId: null,
+    highlightedParamName: s.inspectEnabled ? s.highlightedParamName : null,
+    // Disable measurement and selection when enabling inspect
+    measurementEnabled: s.inspectEnabled ? s.measurementEnabled : false,
+    selectionEnabled: s.inspectEnabled ? s.selectionEnabled : false,
+    selectedRegion: s.inspectEnabled ? s.selectedRegion : null,
+  })),
+  setInspectHoveredRegion: (id) => set({ inspectHoveredRegionId: id }),
+  lockInspectRegion: (id) => set({ inspectLockedRegionId: id, inspectHoveredRegionId: null }),
+  setHighlightedParamName: (name) => set({ highlightedParamName: name }),
+  setInspectMappings: (mappings) => set({ inspectMappings: mappings }),
+  clearInspect: () => set({
+    inspectEnabled: false,
+    inspectHoveredRegionId: null,
+    inspectLockedRegionId: null,
+    highlightedParamName: null,
+    inspectMappings: [],
+  }),
 }));

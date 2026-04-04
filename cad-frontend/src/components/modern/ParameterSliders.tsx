@@ -9,6 +9,7 @@
 import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { Sliders, RotateCcw, Save, Loader2, Undo2 } from 'lucide-react';
 import type { HybridParameter } from '@/api/hybridAPI';
+import { useViewerState } from '../viewer/useViewerState';
 
 interface ParameterSlidersProps {
   parameters: HybridParameter[];
@@ -31,6 +32,21 @@ export default function ParameterSliders({
   disabled = false,
   isPreviewing = false,
 }: ParameterSlidersProps) {
+  // Inspect mode bidirectional linking
+  const inspectEnabled = useViewerState((s) => s.inspectEnabled);
+  const highlightedParamName = useViewerState((s) => s.highlightedParamName);
+  const setHighlightedParamName = useViewerState((s) => s.setHighlightedParamName);
+
+  // Ref for auto-scrolling highlighted param into view
+  const paramRefs = useRef<Record<string, HTMLDivElement | null>>({});
+
+  // Auto-scroll highlighted parameter into view
+  useEffect(() => {
+    if (highlightedParamName && inspectEnabled && paramRefs.current[highlightedParamName]) {
+      paramRefs.current[highlightedParamName]?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+  }, [highlightedParamName, inspectEnabled]);
+
   // Local draft values — only committed on explicit "Apply"
   const [localValues, setLocalValues] = useState<Record<string, number | boolean>>({});
   const [isSaving, setIsSaving] = useState(false);
@@ -169,13 +185,24 @@ export default function ParameterSliders({
         {parameters.map((param) => {
           const localVal = localValues[param.name] ?? param.value;
           const isModified = localVal !== param.value;
+          const isHighlighted = inspectEnabled && highlightedParamName === param.name;
 
           return (
-            <div key={param.name} className="space-y-1.5">
+            <div
+              key={param.name}
+              ref={(el) => { paramRefs.current[param.name] = el; }}
+              className={`space-y-1.5 rounded-lg px-1.5 py-1 -mx-1.5 transition-all duration-200 ${
+                isHighlighted
+                  ? 'bg-[var(--accent)]/8 border-l-2 border-l-[var(--accent)]'
+                  : 'border-l-2 border-l-transparent'
+              }`}
+              onMouseEnter={() => { if (inspectEnabled) setHighlightedParamName(param.name); }}
+              onMouseLeave={() => { if (inspectEnabled) setHighlightedParamName(null); }}
+            >
               {/* Label and value */}
               <div className="flex items-center justify-between">
                 <label
-                  className={`text-sm ${isModified ? 'text-[var(--accent)] font-medium' : 'text-[var(--text-secondary)]'}`}
+                  className={`text-sm ${isHighlighted ? 'text-[var(--accent)] font-medium' : isModified ? 'text-[var(--accent)] font-medium' : 'text-[var(--text-secondary)]'}`}
                   title={param.description}
                 >
                   {param.displayName}

@@ -18,6 +18,7 @@ import {
   Eye,
   Trash2,
   MousePointerClick,
+  ScanSearch,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { useViewerState, MATERIAL_PRESETS, type ViewMode } from './useViewerState';
@@ -48,6 +49,8 @@ export function ViewerToolbar() {
   const toggleSelection = useViewerState((s) => s.toggleSelection);
   const selectedRegion = useViewerState((s) => s.selectedRegion);
   const clearSelection = useViewerState((s) => s.clearSelection);
+  const inspectEnabled = useViewerState((s) => s.inspectEnabled);
+  const toggleInspect = useViewerState((s) => s.toggleInspect);
   const autoRotate = useViewerState((s) => s.autoRotate);
   const toggleAutoRotate = useViewerState((s) => s.toggleAutoRotate);
   const isOrthographic = useViewerState((s) => s.isOrthographic);
@@ -217,6 +220,17 @@ export function ViewerToolbar() {
           <Trash2 className="w-3.5 h-3.5" />
         </button>
       )}
+
+      {/* Inspect Parameters */}
+      <button
+        onClick={toggleInspect}
+        className={`${btnBase} ${inspectEnabled ? btnActive : btnInactive}`}
+        title="Inspect Parameters (I)"
+        aria-label="Inspect Parameters"
+        aria-pressed={inspectEnabled}
+      >
+        <ScanSearch className="w-5 h-5 md:w-4 md:h-4" />
+      </button>
 
       {/* Dimensions */}
       <button

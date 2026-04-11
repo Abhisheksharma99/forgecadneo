@@ -17,7 +17,7 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import Response as StarletteResponse
 
 # Import configuration and database
-from app.core.config import settings
+from app.core.config import settings, validate_payment_configuration
 from app.core.database import init_db, engine
 from app.middleware.rate_limit import limiter, rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
@@ -53,6 +53,10 @@ async def lifespan(app: FastAPI):
     logger.info(f"Database: {db_host}")
     logger.info(f"JWT: Configured ({settings.JWT_ALGORITHM})")
     logger.info(f"CORS: {settings.BACKEND_CORS_ORIGINS}")
+
+    payment_config_issues = validate_payment_configuration()
+    for issue in payment_config_issues:
+        logger.warning("Payment config: %s", issue)
 
     init_db()
     logger.info("Database initialized")

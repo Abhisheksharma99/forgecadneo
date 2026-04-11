@@ -3,6 +3,7 @@ Application configuration using Pydantic Settings
 Loads from environment variables and .env file
 """
 from typing import List
+from urllib.parse import urlparse
 from pydantic_settings import BaseSettings
 from pydantic import PostgresDsn, field_validator
 import os
@@ -79,6 +80,12 @@ class Settings(BaseSettings):
     CASHFREE_APP_ID: str = ""
     CASHFREE_SECRET_KEY: str = ""
     CASHFREE_ENV: str = "TEST"  # "TEST" or "PRODUCTION"
+    CASHFREE_TEST_APP_ID: str = ""
+    CASHFREE_TEST_SECRET_KEY: str = ""
+    CASHFREE_PROD_APP_ID: str = ""
+    CASHFREE_PROD_SECRET_KEY: str = ""
+    ADMIN_PAYMENT_PROBE_AMOUNT_PAISE: int = 100
+    ALLOW_ADMIN_PAYMENT_PROBE_IN_PRODUCTION: bool = False
 
     # Backend URL (used for webhook callbacks; if empty, derived from FRONTEND_URL)
     BACKEND_URL: str = ""
@@ -109,3 +116,38 @@ settings = Settings()
 
 # Ensure upload directory exists
 os.makedirs(settings.UPLOAD_DIR, exist_ok=True)
+
+
+def validate_payment_configuration() -> list[str]:
+    """
+    Return payment configuration warnings/errors that should be surfaced at startup.
+    """
+    issues: list[str] = []
+
+    if settings.CASHFREE_ENV != "PRODUCTION":
+        return issues
+
+    frontend = (settings.FRONTEND_URL or "").strip()
+    backend = (settings.BACKEND_URL or "").strip()
+
+    if not frontend.startswith("https://"):
+        issues.append("FRONTEND_URL should be an https URL when CASHFREE_ENV=PRODUCTION")
+
+    if not backend.startswith("https://"):
+        issues.append("BACKEND_URL should be an https URL when CASHFREE_ENV=PRODUCTION")
+
+    if not settings.CASHFREE_PROD_APP_ID and not settings.CASHFREE_APP_ID:
+        issues.append("Production Cashfree app id is missing")
+
+    if not settings.CASHFREE_PROD_SECRET_KEY and not settings.CASHFREE_SECRET_KEY:
+        issues.append("Production Cashfree secret key is missing")
+
+    if settings.ADMIN_PAYMENT_PROBE_AMOUNT_PAISE != 100 and settings.ALLOW_ADMIN_PAYMENT_PROBE_IN_PRODUCTION:
+        issues.append("Admin payment probe is enabled in production with a non-₹1 amount")
+
+    if backend.startswith("https://"):
+        parsed = urlparse(backend)
+        if not parsed.netloc:
+            issues.append("BACKEND_URL is not a valid public https URL")
+
+    return issues

@@ -106,6 +106,90 @@ class AdminStatsResponse(BaseModel):
     unresolved_errors: int = 0
 
 
+class AdminPaymentOverviewResponse(BaseModel):
+    total_orders: int = 0
+    created_orders: int = 0
+    paid_orders: int = 0
+    failed_orders: int = 0
+    pending_orders: int = 0
+    total_paid_amount_paise: int = 0
+    total_paid_amount_display: str = "INR 0.00"
+    active_subscriptions: int = 0
+    cancelled_subscriptions: int = 0
+    total_webhooks: int = 0
+    processed_webhooks: int = 0
+    failed_webhooks: int = 0
+    cashfree_env: str = "TEST"
+    gateway_configured: bool = False
+    admin_payment_probe_enabled: bool = True
+    admin_payment_probe_amount_paise: int = 100
+
+
+class AdminPaymentOrderResponse(BaseModel):
+    id: uuid.UUID
+    order_id: str
+    cashfree_order_id: Optional[str] = None
+    payment_session_id: Optional[str] = None
+    user_id: uuid.UUID
+    user_email: Optional[str] = None
+    username: Optional[str] = None
+    subscription_id: Optional[uuid.UUID] = None
+    amount_paise: int
+    amount_display: str
+    currency: str
+    status: str
+    plan_type: str
+    cf_payment_id: Optional[str] = None
+    payment_method: Optional[str] = None
+    failure_reason: Optional[str] = None
+    created_at: Optional[datetime] = None
+    updated_at: Optional[datetime] = None
+
+    class Config:
+        from_attributes = True
+
+
+class AdminSubscriptionResponse(BaseModel):
+    id: uuid.UUID
+    user_id: uuid.UUID
+    user_email: Optional[str] = None
+    username: Optional[str] = None
+    plan_type: str
+    status: str
+    amount_paise: int
+    amount_display: str
+    currency: str
+    current_period_start: Optional[datetime] = None
+    current_period_end: Optional[datetime] = None
+    cancelled_at: Optional[datetime] = None
+    cancel_reason: Optional[str] = None
+    created_at: Optional[datetime] = None
+    updated_at: Optional[datetime] = None
+
+    class Config:
+        from_attributes = True
+
+
+class AdminPaymentWebhookResponse(BaseModel):
+    id: uuid.UUID
+    event_type: str
+    order_id: Optional[str] = None
+    cf_payment_id: Optional[str] = None
+    processed: bool = False
+    error_message: Optional[str] = None
+    payload: dict
+    created_at: Optional[datetime] = None
+
+    class Config:
+        from_attributes = True
+
+
+class AdminCreateTestPaymentRequest(BaseModel):
+    plan_type: str = Field(..., pattern="^(pro|enterprise)$")
+    user_id: Optional[uuid.UUID] = None
+    email: Optional[EmailStr] = None
+
+
 # ─── Session Browser Schemas ─────────────────────────────────────────
 
 class AdminSessionSummary(BaseModel):

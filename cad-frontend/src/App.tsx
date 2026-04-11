@@ -34,6 +34,7 @@ const OrganizationManagement = lazy(() => import('./pages/admin/OrganizationMana
 const APIKeysPage = lazy(() => import('./pages/admin/APIKeysPage'));
 const SessionBrowser = lazy(() => import('./pages/admin/SessionBrowser'));
 const ErrorLogsPage = lazy(() => import('./pages/admin/ErrorLogs'));
+const PaymentsPage = lazy(() => import('./pages/admin/PaymentsPage'));
 const AcceptInvitePage = lazy(() => import('./pages/auth/AcceptInvitePage'));
 const ForgotPasswordPage = lazy(() => import('./pages/auth/ForgotPasswordPage'));
 const ResetPasswordPage = lazy(() => import('./pages/auth/ResetPasswordPage'));
@@ -200,6 +201,7 @@ function AppShell() {
             <Route index element={<Suspense fallback={<LazyFallback />}><AdminDashboard /></Suspense>} />
             <Route path="users" element={<Suspense fallback={<LazyFallback />}><UserManagement /></Suspense>} />
             <Route path="credits" element={<Suspense fallback={<LazyFallback />}><CreditManagement /></Suspense>} />
+            <Route path="payments" element={<Suspense fallback={<LazyFallback />}><PaymentsPage /></Suspense>} />
             <Route path="logs" element={<Suspense fallback={<LazyFallback />}><ActivityLogs /></Suspense>} />
             <Route path="organizations" element={<Suspense fallback={<LazyFallback />}><OrganizationManagement /></Suspense>} />
             <Route path="sessions" element={<Suspense fallback={<LazyFallback />}><SessionBrowser /></Suspense>} />

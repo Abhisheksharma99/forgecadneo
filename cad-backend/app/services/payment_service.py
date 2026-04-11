@@ -11,6 +11,7 @@ import logging
 import hmac
 import hashlib
 from datetime import datetime, timedelta, timezone
+from urllib.parse import urlparse
 from sqlalchemy.orm import Session
 from sqlalchemy import text
 
@@ -46,6 +47,18 @@ PLAN_PRICING = {
 # Cashfree helpers
 # ---------------------------------------------------------------------------
 
+def _get_cashfree_credentials() -> tuple[str, str]:
+    """Resolve Cashfree credentials for the active environment with fallback."""
+    env = getattr(settings, "CASHFREE_ENV", "TEST")
+    if env == "PRODUCTION":
+        app_id = settings.CASHFREE_PROD_APP_ID or settings.CASHFREE_APP_ID
+        secret = settings.CASHFREE_PROD_SECRET_KEY or settings.CASHFREE_SECRET_KEY
+        return app_id, secret
+
+    app_id = settings.CASHFREE_TEST_APP_ID or settings.CASHFREE_APP_ID
+    secret = settings.CASHFREE_TEST_SECRET_KEY or settings.CASHFREE_SECRET_KEY
+    return app_id, secret
+
 def _get_cashfree_base_url() -> str:
     """Return the Cashfree API base URL based on configured environment."""
     if getattr(settings, "CASHFREE_ENV", "TEST") == "PRODUCTION":
@@ -55,12 +68,52 @@ def _get_cashfree_base_url() -> str:
 
 def _cashfree_headers() -> dict:
     """Standard headers for every Cashfree API call."""
+    app_id, secret = _get_cashfree_credentials()
     return {
-        "x-client-id": settings.CASHFREE_APP_ID,
-        "x-client-secret": settings.CASHFREE_SECRET_KEY,
+        "x-client-id": app_id,
+        "x-client-secret": secret,
         "x-api-version": "2023-08-01",
         "Content-Type": "application/json",
     }
+
+
+def _normalize_base_url(url: str | None) -> str:
+    """Normalize configured app/backend URLs by trimming trailing slashes."""
+    return (url or "").strip().rstrip("/")
+
+
+def _derive_frontend_base_url() -> str:
+    """
+    Resolve the public frontend origin used in Cashfree redirects.
+
+    In production Cashfree requires HTTPS. If FRONTEND_URL is still a local
+    HTTP URL, derive a safe HTTPS origin from BACKEND_URL instead.
+    """
+    frontend = _normalize_base_url(settings.FRONTEND_URL)
+    env = getattr(settings, "CASHFREE_ENV", "TEST")
+
+    if env != "PRODUCTION":
+        return frontend
+
+    if frontend.startswith("https://"):
+        return frontend
+
+    backend_url = _normalize_base_url(getattr(settings, "BACKEND_URL", ""))
+    if backend_url.startswith("https://"):
+        parsed = urlparse(backend_url)
+        return f"{parsed.scheme}://{parsed.netloc}"
+
+    logger.warning(
+        "FRONTEND_URL is not HTTPS in PRODUCTION mode; using configured value as-is: %s",
+        frontend,
+    )
+    return frontend
+
+
+def _get_return_url(order_id: str) -> str:
+    """Return the public Cashfree redirect target."""
+    frontend_base = _derive_frontend_base_url()
+    return f"{frontend_base}/pricing?order_id={order_id}&status=success"
 
 
 def _get_webhook_url() -> str:
@@ -70,12 +123,14 @@ def _get_webhook_url() -> str:
     Uses BACKEND_URL setting if available, otherwise falls back to
     FRONTEND_URL with the port swapped to 8000 (dev convenience).
     """
-    backend_url = getattr(settings, "BACKEND_URL", None)
+    backend_url = _normalize_base_url(getattr(settings, "BACKEND_URL", None))
     if backend_url:
+        if backend_url.endswith("/api"):
+            return f"{backend_url}/payments/webhook"
         return f"{backend_url}/api/payments/webhook"
 
     # Dev fallback: swap frontend port to backend port
-    frontend = settings.FRONTEND_URL
+    frontend = _normalize_base_url(settings.FRONTEND_URL)
     if "localhost:5173" in frontend:
         return frontend.replace("localhost:5173", "localhost:8000") + "/api/payments/webhook"
     if "localhost:3000" in frontend:
@@ -89,7 +144,12 @@ def _get_webhook_url() -> str:
 # 1. Create payment order
 # ---------------------------------------------------------------------------
 
-async def create_payment_order(db: Session, user: User, plan_type: str) -> dict:
+async def create_payment_order(
+    db: Session,
+    user: User,
+    plan_type: str,
+    amount_paise_override: int | None = None,
+) -> dict:
     """
     Create a Cashfree order for the given plan and persist a PaymentOrder row.
 
@@ -105,7 +165,8 @@ async def create_payment_order(db: Session, user: User, plan_type: str) -> dict:
 
     plan = PLAN_PRICING[plan_type]
     order_id = f"fcn_{uuid.uuid4().hex[:16]}"
-    amount_rupees = round(plan["amount_paise"] / 100, 2)
+    amount_paise = amount_paise_override if amount_paise_override is not None else plan["amount_paise"]
+    amount_rupees = round(amount_paise / 100, 2)
 
     # Build Cashfree order payload
     cashfree_payload = {
@@ -119,7 +180,7 @@ async def create_payment_order(db: Session, user: User, plan_type: str) -> dict:
             "customer_name": user.full_name or user.username,
         },
         "order_meta": {
-            "return_url": f"{settings.FRONTEND_URL}/pricing?order_id={order_id}&status=success",
+            "return_url": _get_return_url(order_id),
             "notify_url": _get_webhook_url(),
         },
         "order_note": f"ForgeCadNeo {plan['label']} Plan Subscription",
@@ -171,7 +232,7 @@ async def create_payment_order(db: Session, user: User, plan_type: str) -> dict:
         order_id=order_id,
         cashfree_order_id=cashfree_order_id,
         payment_session_id=payment_session_id,
-        amount_paise=plan["amount_paise"],
+        amount_paise=amount_paise,
         currency="INR",
         status="CREATED",
         plan_type=plan_type,
@@ -331,7 +392,7 @@ def _activate_subscription(db: Session, payment_order: PaymentOrder, cf_order: d
         if subscription:
             subscription.plan_type = plan_type
             subscription.status = "active"
-            subscription.amount_paise = plan["amount_paise"]
+            subscription.amount_paise = payment_order.amount_paise
             subscription.current_period_start = now
             subscription.current_period_end = period_end
             subscription.cancelled_at = None
@@ -341,7 +402,7 @@ def _activate_subscription(db: Session, payment_order: PaymentOrder, cf_order: d
                 user_id=payment_order.user_id,
                 plan_type=plan_type,
                 status="active",
-                amount_paise=plan["amount_paise"],
+                amount_paise=payment_order.amount_paise,
                 current_period_start=now,
                 current_period_end=period_end,
             )
@@ -548,7 +609,7 @@ def verify_webhook_signature(payload_str: str, signature: str) -> bool:
         logger.warning("Missing webhook signature")
         return False
 
-    secret = settings.CASHFREE_SECRET_KEY
+    _, secret = _get_cashfree_credentials()
     if not secret:
         logger.error("CASHFREE_SECRET_KEY not configured — cannot verify webhook")
         return False

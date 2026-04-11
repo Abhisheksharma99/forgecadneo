@@ -2,7 +2,7 @@
  * Admin dashboard — stat cards overview with quick links and system health
  */
 import { useState, useEffect } from 'react';
-import { Users, CheckCircle, Coins, Layers, Building2, FileText, Code, AlertTriangle } from 'lucide-react';
+import { Users, CheckCircle, Coins, Layers, Building2, FileText, Code, AlertTriangle, CreditCard } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { adminAPI, type AdminStats } from '../../api/admin';
 
@@ -94,6 +94,7 @@ export default function AdminDashboard() {
             { label: 'Manage Users', path: '/admin/users', icon: Users },
             { label: 'Organizations', path: '/admin/organizations', icon: Building2 },
             { label: 'Credit Management', path: '/admin/credits', icon: Coins },
+            { label: 'Payments', path: '/admin/payments', icon: CreditCard },
             { label: 'User Sessions', path: '/admin/sessions', icon: Code },
             { label: 'Error Logs', path: '/admin/errors', icon: AlertTriangle },
             { label: 'Activity Logs', path: '/admin/logs', icon: FileText },

@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy import func as sqlfunc
 
 from app.core.database import get_db
+from app.core.config import settings
 from app.core.security import get_current_admin_user, get_super_admin_user, hash_password
 from app.models.user import User, RefreshToken
 from app.models.organization import Organization, OrganizationMember
@@ -18,11 +19,13 @@ from app.models.credit import UserCredit, CreditTransaction
 from app.models.activity import ActivityLog
 from app.models.session import CADSession
 from app.models.error_log import ErrorLog
+from app.models.payment import PaymentOrder, PaymentWebhook, Subscription
 from app.services.credit_service import grant_credits, get_credit_balance, initialize_user_credits, provision_tier_credits
 from app.schemas.credit import GrantCreditsRequest
 from app.services.activity_service import log_activity
 from app.services.email_service import send_admin_created_account_email
 from app.services.org_service import add_member
+from app.services import payment_service
 from app.schemas.admin import (
     AdminUserResponse,
     AdminCreateUserRequest,
@@ -38,10 +41,57 @@ from app.schemas.admin import (
     AdminSessionDetail,
     AdminErrorLogResponse,
     AdminErrorStatsResponse,
+    AdminPaymentOrderResponse,
+    AdminPaymentOverviewResponse,
+    AdminPaymentWebhookResponse,
+    AdminSubscriptionResponse,
+    AdminCreateTestPaymentRequest,
     ResolveErrorRequest,
 )
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
+
+
+def _format_amount_paise(amount_paise: int | None, currency: str = "INR") -> str:
+    amount_paise = amount_paise or 0
+    return f"{currency} {amount_paise / 100:,.2f}"
+
+
+def _gateway_configured() -> bool:
+    if settings.CASHFREE_ENV == "PRODUCTION":
+        return bool(settings.CASHFREE_PROD_APP_ID or settings.CASHFREE_APP_ID) and bool(
+            settings.CASHFREE_PROD_SECRET_KEY or settings.CASHFREE_SECRET_KEY
+        )
+    return bool(settings.CASHFREE_TEST_APP_ID or settings.CASHFREE_APP_ID) and bool(
+        settings.CASHFREE_TEST_SECRET_KEY or settings.CASHFREE_SECRET_KEY
+    )
+
+
+def _admin_payment_probe_enabled() -> bool:
+    if settings.CASHFREE_ENV == "PRODUCTION":
+        return settings.ALLOW_ADMIN_PAYMENT_PROBE_IN_PRODUCTION
+    return True
+
+
+def _get_payment_test_user(
+    db: Session,
+    admin: User,
+    user_id: str | None = None,
+    email: str | None = None,
+) -> User:
+    if user_id:
+        user = db.query(User).filter(User.id == user_id).first()
+        if not user:
+            raise HTTPException(status_code=404, detail="Target user not found")
+        return user
+
+    if email:
+        user = db.query(User).filter(User.email == email).first()
+        if not user:
+            raise HTTPException(status_code=404, detail="Target user not found")
+        return user
+
+    return admin
 
 
 @router.get("/users", response_model=list[AdminUserResponse])
@@ -294,6 +344,314 @@ def get_stats(
         total_sessions=total_sessions,
         unresolved_errors=unresolved_errors,
     )
+
+
+@router.get("/payments/overview", response_model=AdminPaymentOverviewResponse)
+def admin_get_payment_overview(
+    admin: User = Depends(get_current_admin_user),
+    db: Session = Depends(get_db),
+):
+    """Aggregate payment metrics for the admin dashboard."""
+    total_orders = db.query(sqlfunc.count(PaymentOrder.id)).scalar() or 0
+    created_orders = db.query(sqlfunc.count(PaymentOrder.id)).filter(PaymentOrder.status == "CREATED").scalar() or 0
+    paid_orders = db.query(sqlfunc.count(PaymentOrder.id)).filter(PaymentOrder.status == "PAID").scalar() or 0
+    failed_orders = db.query(sqlfunc.count(PaymentOrder.id)).filter(
+        PaymentOrder.status.in_(["FAILED", "FAILURE", "CANCELLED", "VOID", "EXPIRED"])
+    ).scalar() or 0
+    pending_orders = max(total_orders - paid_orders - failed_orders, 0)
+    total_paid_amount_paise = (
+        db.query(sqlfunc.coalesce(sqlfunc.sum(PaymentOrder.amount_paise), 0))
+        .filter(PaymentOrder.status == "PAID")
+        .scalar()
+    ) or 0
+    active_subscriptions = db.query(sqlfunc.count(Subscription.id)).filter(Subscription.status == "active").scalar() or 0
+    cancelled_subscriptions = db.query(sqlfunc.count(Subscription.id)).filter(Subscription.status == "cancelled").scalar() or 0
+    total_webhooks = db.query(sqlfunc.count(PaymentWebhook.id)).scalar() or 0
+    processed_webhooks = db.query(sqlfunc.count(PaymentWebhook.id)).filter(PaymentWebhook.processed == True).scalar() or 0
+    failed_webhooks = max(total_webhooks - processed_webhooks, 0)
+
+    return AdminPaymentOverviewResponse(
+        total_orders=total_orders,
+        created_orders=created_orders,
+        paid_orders=paid_orders,
+        failed_orders=failed_orders,
+        pending_orders=pending_orders,
+        total_paid_amount_paise=total_paid_amount_paise,
+        total_paid_amount_display=_format_amount_paise(total_paid_amount_paise),
+        active_subscriptions=active_subscriptions,
+        cancelled_subscriptions=cancelled_subscriptions,
+        total_webhooks=total_webhooks,
+        processed_webhooks=processed_webhooks,
+        failed_webhooks=failed_webhooks,
+        cashfree_env=settings.CASHFREE_ENV,
+        gateway_configured=_gateway_configured(),
+        admin_payment_probe_enabled=_admin_payment_probe_enabled(),
+        admin_payment_probe_amount_paise=settings.ADMIN_PAYMENT_PROBE_AMOUNT_PAISE,
+    )
+
+
+@router.get("/payments/orders", response_model=list[AdminPaymentOrderResponse])
+def admin_list_payment_orders(
+    search: str = Query(None),
+    user_id: str = Query(None),
+    status: str = Query(None),
+    plan_type: str = Query(None),
+    page: int = Query(1, ge=1),
+    page_size: int = Query(20, ge=1, le=100),
+    admin: User = Depends(get_current_admin_user),
+    db: Session = Depends(get_db),
+):
+    """List payment orders with user info for the admin dashboard."""
+    q = db.query(PaymentOrder, User.email, User.username).join(User, PaymentOrder.user_id == User.id)
+
+    if user_id:
+        q = q.filter(PaymentOrder.user_id == user_id)
+    if status:
+        q = q.filter(PaymentOrder.status == status.upper())
+    if plan_type:
+        q = q.filter(PaymentOrder.plan_type == plan_type)
+    if search:
+        like = f"%{search}%"
+        q = q.filter(
+            (PaymentOrder.order_id.ilike(like))
+            | (PaymentOrder.cashfree_order_id.ilike(like))
+            | (User.email.ilike(like))
+            | (User.username.ilike(like))
+            | (PaymentOrder.cf_payment_id.ilike(like))
+        )
+
+    rows = q.order_by(PaymentOrder.created_at.desc()).offset((page - 1) * page_size).limit(page_size).all()
+
+    return [
+        AdminPaymentOrderResponse(
+            id=order.id,
+            order_id=order.order_id,
+            cashfree_order_id=order.cashfree_order_id,
+            payment_session_id=order.payment_session_id,
+            user_id=order.user_id,
+            user_email=email,
+            username=username,
+            subscription_id=order.subscription_id,
+            amount_paise=order.amount_paise,
+            amount_display=_format_amount_paise(order.amount_paise, order.currency),
+            currency=order.currency,
+            status=order.status,
+            plan_type=order.plan_type,
+            cf_payment_id=order.cf_payment_id,
+            payment_method=order.payment_method,
+            failure_reason=order.failure_reason,
+            created_at=order.created_at,
+            updated_at=order.updated_at,
+        )
+        for order, email, username in rows
+    ]
+
+
+@router.get("/payments/orders/{order_id}", response_model=AdminPaymentOrderResponse)
+def admin_get_payment_order(
+    order_id: str,
+    admin: User = Depends(get_current_admin_user),
+    db: Session = Depends(get_db),
+):
+    """Get a single payment order by its public order id."""
+    row = (
+        db.query(PaymentOrder, User.email, User.username)
+        .join(User, PaymentOrder.user_id == User.id)
+        .filter(PaymentOrder.order_id == order_id)
+        .first()
+    )
+    if not row:
+        raise HTTPException(status_code=404, detail="Payment order not found")
+
+    order, email, username = row
+    return AdminPaymentOrderResponse(
+        id=order.id,
+        order_id=order.order_id,
+        cashfree_order_id=order.cashfree_order_id,
+        payment_session_id=order.payment_session_id,
+        user_id=order.user_id,
+        user_email=email,
+        username=username,
+        subscription_id=order.subscription_id,
+        amount_paise=order.amount_paise,
+        amount_display=_format_amount_paise(order.amount_paise, order.currency),
+        currency=order.currency,
+        status=order.status,
+        plan_type=order.plan_type,
+        cf_payment_id=order.cf_payment_id,
+        payment_method=order.payment_method,
+        failure_reason=order.failure_reason,
+        created_at=order.created_at,
+        updated_at=order.updated_at,
+    )
+
+
+@router.get("/payments/subscriptions", response_model=list[AdminSubscriptionResponse])
+def admin_list_subscriptions(
+    search: str = Query(None),
+    status: str = Query(None),
+    plan_type: str = Query(None),
+    page: int = Query(1, ge=1),
+    page_size: int = Query(20, ge=1, le=100),
+    admin: User = Depends(get_current_admin_user),
+    db: Session = Depends(get_db),
+):
+    """List subscriptions with user info for the admin dashboard."""
+    q = db.query(Subscription, User.email, User.username).join(User, Subscription.user_id == User.id)
+
+    if status:
+        q = q.filter(Subscription.status == status)
+    if plan_type:
+        q = q.filter(Subscription.plan_type == plan_type)
+    if search:
+        like = f"%{search}%"
+        q = q.filter(
+            (User.email.ilike(like))
+            | (User.username.ilike(like))
+            | (Subscription.plan_type.ilike(like))
+            | (Subscription.cashfree_subscription_id.ilike(like))
+        )
+
+    rows = q.order_by(Subscription.created_at.desc()).offset((page - 1) * page_size).limit(page_size).all()
+
+    return [
+        AdminSubscriptionResponse(
+            id=subscription.id,
+            user_id=subscription.user_id,
+            user_email=email,
+            username=username,
+            plan_type=subscription.plan_type,
+            status=subscription.status,
+            amount_paise=subscription.amount_paise,
+            amount_display=_format_amount_paise(subscription.amount_paise, subscription.currency),
+            currency=subscription.currency,
+            current_period_start=subscription.current_period_start,
+            current_period_end=subscription.current_period_end,
+            cancelled_at=subscription.cancelled_at,
+            cancel_reason=subscription.cancel_reason,
+            created_at=subscription.created_at,
+            updated_at=subscription.updated_at,
+        )
+        for subscription, email, username in rows
+    ]
+
+
+@router.get("/payments/webhooks", response_model=list[AdminPaymentWebhookResponse])
+def admin_list_payment_webhooks(
+    event_type: str = Query(None),
+    processed: bool | None = Query(None),
+    order_id: str = Query(None),
+    page: int = Query(1, ge=1),
+    page_size: int = Query(20, ge=1, le=100),
+    admin: User = Depends(get_current_admin_user),
+    db: Session = Depends(get_db),
+):
+    """List recent payment webhooks for debugging gateway issues."""
+    q = db.query(PaymentWebhook)
+
+    if event_type:
+        q = q.filter(PaymentWebhook.event_type == event_type)
+    if processed is not None:
+        q = q.filter(PaymentWebhook.processed == processed)
+    if order_id:
+        q = q.filter(PaymentWebhook.order_id == order_id)
+
+    webhooks = q.order_by(PaymentWebhook.created_at.desc()).offset((page - 1) * page_size).limit(page_size).all()
+
+    return [
+        AdminPaymentWebhookResponse(
+            id=webhook.id,
+            event_type=webhook.event_type,
+            order_id=webhook.order_id,
+            cf_payment_id=webhook.cf_payment_id,
+            processed=webhook.processed,
+            error_message=webhook.error_message,
+            payload=webhook.payload,
+            created_at=webhook.created_at,
+        )
+        for webhook in webhooks
+    ]
+
+
+@router.post("/payments/test-order")
+async def admin_create_test_payment_order(
+    body: AdminCreateTestPaymentRequest,
+    admin: User = Depends(get_current_admin_user),
+    db: Session = Depends(get_db),
+):
+    """Create an admin payment probe order using the active Cashfree environment."""
+    if not _gateway_configured():
+        raise HTTPException(status_code=400, detail="Cashfree credentials are not configured for the active environment")
+    if not _admin_payment_probe_enabled():
+        raise HTTPException(
+            status_code=403,
+            detail="Admin payment probe is disabled in production",
+        )
+
+    target_user = _get_payment_test_user(
+        db,
+        admin,
+        user_id=str(body.user_id) if body.user_id else None,
+        email=body.email,
+    )
+    result = await payment_service.create_payment_order(
+        db,
+        target_user,
+        body.plan_type,
+        amount_paise_override=settings.ADMIN_PAYMENT_PROBE_AMOUNT_PAISE,
+    )
+
+    log_activity(
+        db,
+        admin.id,
+        "admin_create_payment_probe_order",
+        "payment_order",
+        result["order_id"],
+        {
+            "target_user_id": str(target_user.id),
+            "target_email": target_user.email,
+            "plan_type": body.plan_type,
+            "cashfree_env": settings.CASHFREE_ENV,
+            "amount_paise": settings.ADMIN_PAYMENT_PROBE_AMOUNT_PAISE,
+        },
+    )
+
+    return {
+        "message": "Payment probe order created",
+        "cashfree_env": settings.CASHFREE_ENV,
+        "user_id": str(target_user.id),
+        "email": target_user.email,
+        **result,
+    }
+
+
+@router.post("/payments/orders/{order_id}/verify")
+async def admin_verify_payment_order(
+    order_id: str,
+    admin: User = Depends(get_current_admin_user),
+    db: Session = Depends(get_db),
+):
+    """Verify and activate a payment order from the admin dashboard."""
+    payment_order = db.query(PaymentOrder).filter(PaymentOrder.order_id == order_id).first()
+    if not payment_order:
+        raise HTTPException(status_code=404, detail="Payment order not found")
+
+    result = await payment_service.verify_payment(db, order_id, payment_order.user_id)
+
+    log_activity(
+        db,
+        admin.id,
+        "admin_verify_payment_order",
+        "payment_order",
+        order_id,
+        {
+            "target_user_id": str(payment_order.user_id),
+            "status": result["status"],
+            "plan_type": result["plan_type"],
+        },
+    )
+
+    return result
 
 
 # ─── Admin Create User ────────────────────────────────────────────────

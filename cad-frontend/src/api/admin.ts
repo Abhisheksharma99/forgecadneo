@@ -38,6 +38,102 @@ export interface AdminStats {
   unresolved_errors: number;
 }
 
+export interface AdminPaymentOverview {
+  total_orders: number;
+  created_orders: number;
+  paid_orders: number;
+  failed_orders: number;
+  pending_orders: number;
+  total_paid_amount_paise: number;
+  total_paid_amount_display: string;
+  active_subscriptions: number;
+  cancelled_subscriptions: number;
+  total_webhooks: number;
+  processed_webhooks: number;
+  failed_webhooks: number;
+  cashfree_env: string;
+  gateway_configured: boolean;
+  admin_payment_probe_enabled: boolean;
+  admin_payment_probe_amount_paise: number;
+}
+
+export interface AdminPaymentOrder {
+  id: string;
+  order_id: string;
+  cashfree_order_id: string | null;
+  payment_session_id: string | null;
+  user_id: string;
+  user_email: string | null;
+  username: string | null;
+  subscription_id: string | null;
+  amount_paise: number;
+  amount_display: string;
+  currency: string;
+  status: string;
+  plan_type: string;
+  cf_payment_id: string | null;
+  payment_method: string | null;
+  failure_reason: string | null;
+  created_at: string | null;
+  updated_at: string | null;
+}
+
+export interface AdminSubscription {
+  id: string;
+  user_id: string;
+  user_email: string | null;
+  username: string | null;
+  plan_type: string;
+  status: string;
+  amount_paise: number;
+  amount_display: string;
+  currency: string;
+  current_period_start: string | null;
+  current_period_end: string | null;
+  cancelled_at: string | null;
+  cancel_reason: string | null;
+  created_at: string | null;
+  updated_at: string | null;
+}
+
+export interface AdminPaymentWebhook {
+  id: string;
+  event_type: string;
+  order_id: string | null;
+  cf_payment_id: string | null;
+  processed: boolean;
+  error_message: string | null;
+  payload: Record<string, any>;
+  created_at: string | null;
+}
+
+export interface AdminCreateTestPaymentRequest {
+  plan_type: 'pro' | 'enterprise';
+  user_id?: string;
+  email?: string;
+}
+
+export interface AdminCreateTestPaymentResponse {
+  message: string;
+  cashfree_env: string;
+  user_id: string;
+  email: string;
+  order_id: string;
+  payment_session_id: string;
+  amount: number;
+  currency: string;
+  plan_type: string;
+}
+
+export interface AdminVerifyPaymentResponse {
+  status: string;
+  order_id: string;
+  plan_type: string;
+  message: string;
+  credits_granted?: number;
+  subscription_end?: string;
+}
+
 export interface AdminSessionSummary {
   id: string;
   user_id: string | null;
@@ -211,6 +307,55 @@ export const adminAPI = {
 
   getStats(): Promise<AdminStats> {
     return adminFetch('/api/admin/stats');
+  },
+
+  getPaymentOverview(): Promise<AdminPaymentOverview> {
+    return adminFetch('/api/admin/payments/overview');
+  },
+
+  getPaymentOrders(params?: { search?: string; user_id?: string; status?: string; plan_type?: string; page?: number }): Promise<AdminPaymentOrder[]> {
+    const qs = new URLSearchParams();
+    if (params?.search) qs.set('search', params.search);
+    if (params?.user_id) qs.set('user_id', params.user_id);
+    if (params?.status) qs.set('status', params.status);
+    if (params?.plan_type) qs.set('plan_type', params.plan_type);
+    if (params?.page) qs.set('page', String(params.page));
+    return adminFetch(`/api/admin/payments/orders?${qs}`);
+  },
+
+  getPaymentOrder(orderId: string): Promise<AdminPaymentOrder> {
+    return adminFetch(`/api/admin/payments/orders/${orderId}`);
+  },
+
+  getSubscriptions(params?: { search?: string; status?: string; plan_type?: string; page?: number }): Promise<AdminSubscription[]> {
+    const qs = new URLSearchParams();
+    if (params?.search) qs.set('search', params.search);
+    if (params?.status) qs.set('status', params.status);
+    if (params?.plan_type) qs.set('plan_type', params.plan_type);
+    if (params?.page) qs.set('page', String(params.page));
+    return adminFetch(`/api/admin/payments/subscriptions?${qs}`);
+  },
+
+  getPaymentWebhooks(params?: { event_type?: string; processed?: boolean; order_id?: string; page?: number }): Promise<AdminPaymentWebhook[]> {
+    const qs = new URLSearchParams();
+    if (params?.event_type) qs.set('event_type', params.event_type);
+    if (params?.processed !== undefined) qs.set('processed', String(params.processed));
+    if (params?.order_id) qs.set('order_id', params.order_id);
+    if (params?.page) qs.set('page', String(params.page));
+    return adminFetch(`/api/admin/payments/webhooks?${qs}`);
+  },
+
+  createTestPaymentOrder(data: AdminCreateTestPaymentRequest): Promise<AdminCreateTestPaymentResponse> {
+    return adminFetch('/api/admin/payments/test-order', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+  },
+
+  verifyPaymentOrder(orderId: string): Promise<AdminVerifyPaymentResponse> {
+    return adminFetch(`/api/admin/payments/orders/${orderId}/verify`, {
+      method: 'POST',
+    });
   },
 
   createUser(data: CreateUserRequest): Promise<CreateUserResponse> {

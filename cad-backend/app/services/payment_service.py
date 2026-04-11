@@ -22,6 +22,7 @@ from app.models.payment import Subscription, PaymentOrder, PaymentWebhook
 from app.models.user import User
 from app.models.credit import UserCredit, CreditTransaction
 from app.core.tier_config import get_tier_config
+from app.services.email_service import send_admin_payment_received_email
 
 logger = logging.getLogger(__name__)
 
@@ -326,7 +327,7 @@ async def verify_payment(db: Session, order_id: str, user_id) -> dict:
     cf_status = cf_order.get("order_status", "").upper()
 
     if cf_status == "PAID":
-        return _activate_subscription(db, payment_order, cf_order)
+        return await _activate_subscription(db, payment_order, cf_order)
 
     # Not yet paid — update status and return
     payment_order.status = cf_status or payment_order.status
@@ -348,7 +349,7 @@ async def verify_payment(db: Session, order_id: str, user_id) -> dict:
     }
 
 
-def _activate_subscription(db: Session, payment_order: PaymentOrder, cf_order: dict) -> dict:
+async def _activate_subscription(db: Session, payment_order: PaymentOrder, cf_order: dict) -> dict:
     """
     Atomically activate subscription, upgrade user tier, and provision credits.
 
@@ -477,6 +478,20 @@ def _activate_subscription(db: Session, payment_order: PaymentOrder, cf_order: d
         credits_granted,
         period_end.isoformat(),
     )
+
+    try:
+        user = db.query(User).filter(User.id == payment_order.user_id).first()
+        await send_admin_payment_received_email(
+            customer_email=user.email if user else "unknown",
+            username=user.username if user else None,
+            plan_type=plan_type,
+            order_id=payment_order.order_id,
+            amount_display=f"INR {payment_order.amount_paise / 100:,.2f}",
+            payment_status="PAID",
+            payment_method=payment_order.payment_method,
+        )
+    except Exception:
+        logger.exception("Failed to dispatch admin payment notification for order_id=%s", payment_order.order_id)
 
     return {
         "status": "PAID",

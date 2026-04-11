@@ -535,3 +535,89 @@ async def send_admin_created_account_email(email: str, username: str, temp_passw
     except Exception as e:
         logger.error(f"Failed to send admin-created account email: {e}")
         return False
+
+
+async def send_admin_payment_received_email(
+    *,
+    customer_email: str,
+    username: str | None,
+    plan_type: str,
+    order_id: str,
+    amount_display: str,
+    payment_status: str,
+    payment_method: str | None = None,
+) -> bool:
+    """Send an admin notification whenever a customer payment is confirmed."""
+    if not settings.BREVO_API_KEY:
+        logger.warning("BREVO_API_KEY not set — skipping admin payment notification")
+        return False
+
+    if not settings.ADMIN_NOTIFICATION_EMAIL:
+        logger.warning("ADMIN_NOTIFICATION_EMAIL not set — skipping admin payment notification")
+        return False
+
+    display_name = username or customer_email
+    payment_method_display = payment_method or "Captured via gateway"
+
+    html_body = f"""<!DOCTYPE html>
+<html>
+<head><meta charset="utf-8"></head>
+<body style="margin:0;padding:0;background:#050506;font-family:'Plus Jakarta Sans',system-ui,sans-serif;">
+  <div style="max-width:520px;margin:40px auto;padding:40px 32px;background:#0c0c0e;border:1px solid rgba(255,255,255,0.06);border-radius:16px;">
+    <div style="text-align:center;margin-bottom:32px;">
+      <div style="display:inline-block;width:48px;height:48px;background:rgba(76,175,80,0.15);border-radius:12px;line-height:48px;font-size:24px;">&#8377;</div>
+      <h1 style="color:#fafaf9;font-size:22px;margin:16px 0 4px;font-weight:700;">Customer Payment Received</h1>
+      <p style="color:#6b6b67;font-size:14px;margin:0;">A customer payment was successfully confirmed on ForgeCad Neo</p>
+    </div>
+
+    <div style="text-align:center;margin-bottom:28px;padding:24px;background:rgba(76,175,80,0.08);border:1px solid rgba(76,175,80,0.2);border-radius:12px;">
+      <p style="color:#6b6b67;font-size:12px;margin:0 0 8px;text-transform:uppercase;letter-spacing:1px;">Captured amount</p>
+      <p style="color:#4CAF50;font-size:42px;font-weight:800;margin:0;">{amount_display}</p>
+      <p style="color:#a8a8a3;font-size:13px;margin:8px 0 0;">Plan: <strong style="color:#fafaf9;text-transform:capitalize;">{plan_type}</strong></p>
+    </div>
+
+    <div style="margin-bottom:28px;padding:0;background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.06);border-radius:12px;overflow:hidden;">
+      <table style="width:100%;border-collapse:collapse;">
+        <tr><td style="color:#6b6b67;padding:8px 12px;border-bottom:1px solid rgba(255,255,255,0.04);font-size:13px;">Customer</td>
+            <td style="color:#fafaf9;padding:8px 12px;border-bottom:1px solid rgba(255,255,255,0.04);font-size:13px;font-weight:600;">{display_name}</td></tr>
+        <tr><td style="color:#6b6b67;padding:8px 12px;border-bottom:1px solid rgba(255,255,255,0.04);font-size:13px;">Email</td>
+            <td style="color:#fafaf9;padding:8px 12px;border-bottom:1px solid rgba(255,255,255,0.04);font-size:13px;">{customer_email}</td></tr>
+        <tr><td style="color:#6b6b67;padding:8px 12px;border-bottom:1px solid rgba(255,255,255,0.04);font-size:13px;">Order ID</td>
+            <td style="color:#fafaf9;padding:8px 12px;border-bottom:1px solid rgba(255,255,255,0.04);font-size:13px;font-family:'Courier New',monospace;">{order_id}</td></tr>
+        <tr><td style="color:#6b6b67;padding:8px 12px;border-bottom:1px solid rgba(255,255,255,0.04);font-size:13px;">Status</td>
+            <td style="color:#fafaf9;padding:8px 12px;border-bottom:1px solid rgba(255,255,255,0.04);font-size:13px;">{payment_status}</td></tr>
+        <tr><td style="color:#6b6b67;padding:8px 12px;font-size:13px;">Payment Method</td>
+            <td style="color:#fafaf9;padding:8px 12px;font-size:13px;">{payment_method_display}</td></tr>
+      </table>
+    </div>
+
+    <hr style="border:none;border-top:1px solid rgba(255,255,255,0.06);margin:28px 0;">
+    <p style="color:#3d3d3a;font-size:11px;text-align:center;">
+      ForgeCad Neo Admin Notification
+    </p>
+  </div>
+</body>
+</html>"""
+
+    payload = {
+        "sender": {"name": settings.BREVO_FROM_NAME, "email": settings.BREVO_FROM_EMAIL},
+        "to": [{"email": settings.ADMIN_NOTIFICATION_EMAIL}],
+        "subject": f"Payment received: {amount_display} from {customer_email}",
+        "htmlContent": html_body,
+    }
+
+    try:
+        async with httpx.AsyncClient(timeout=15) as client:
+            resp = await client.post(BREVO_API_URL, json=payload, headers={
+                "api-key": settings.BREVO_API_KEY,
+                "Content-Type": "application/json",
+                "Accept": "application/json",
+            })
+        if resp.status_code in (200, 201):
+            logger.info("Admin payment notification sent for %s", order_id)
+            return True
+        logger.error("Brevo API error %s: %s", resp.status_code, resp.text)
+        return False
+    except Exception as e:
+        logger.error("Failed to send admin payment notification: %s", e)
+        return False

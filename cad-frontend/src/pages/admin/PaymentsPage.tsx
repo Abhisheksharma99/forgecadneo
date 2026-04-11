@@ -2,57 +2,21 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Activity,
   BadgeIndianRupee,
-  CheckCircle2,
   Clock3,
   CreditCard,
+  Filter,
   RefreshCw,
   Search,
-  ShieldAlert,
   Webhook,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import {
   adminAPI,
-  type AdminCreateTestPaymentResponse,
   type AdminPaymentOrder,
   type AdminPaymentOverview,
   type AdminPaymentWebhook,
   type AdminSubscription,
 } from '../../api/admin';
-
-let cashfreePromise: Promise<any> | null = null;
-
-function loadCashfreeSDK(): Promise<any> {
-  if (cashfreePromise) return cashfreePromise;
-
-  cashfreePromise = new Promise((resolve, reject) => {
-    if ((window as any).Cashfree) {
-      resolve((window as any).Cashfree);
-      return;
-    }
-
-    const script = document.createElement('script');
-    script.src = 'https://sdk.cashfree.com/js/v3/cashfree.js';
-    script.async = true;
-
-    script.onload = () => {
-      if ((window as any).Cashfree) {
-        resolve((window as any).Cashfree);
-      } else {
-        reject(new Error('Cashfree SDK failed to initialise'));
-      }
-    };
-
-    script.onerror = () => {
-      cashfreePromise = null;
-      reject(new Error('Failed to load Cashfree SDK'));
-    };
-
-    document.head.appendChild(script);
-  });
-
-  return cashfreePromise;
-}
 
 const orderStatusOptions = ['All', 'CREATED', 'PAID', 'FAILED', 'EXPIRED', 'CANCELLED'] as const;
 const planOptions = ['All', 'pro', 'enterprise'] as const;
@@ -98,8 +62,6 @@ export default function PaymentsPage() {
   const [loadingOrders, setLoadingOrders] = useState(true);
   const [loadingSubscriptions, setLoadingSubscriptions] = useState(true);
   const [loadingWebhooks, setLoadingWebhooks] = useState(true);
-  const [testActionLoading, setTestActionLoading] = useState(false);
-  const [verifyLoadingOrderId, setVerifyLoadingOrderId] = useState<string | null>(null);
 
   const [orderSearch, setOrderSearch] = useState('');
   const [orderStatus, setOrderStatus] = useState('');
@@ -112,12 +74,7 @@ export default function PaymentsPage() {
   const [webhookOrderId, setWebhookOrderId] = useState('');
   const [webhookProcessed, setWebhookProcessed] = useState('');
 
-  const [testPlanType, setTestPlanType] = useState<'pro' | 'enterprise'>('pro');
-  const [testEmail, setTestEmail] = useState('');
-  const [lastTestOrder, setLastTestOrder] = useState<AdminCreateTestPaymentResponse | null>(null);
   const cashfreeMode = overview?.cashfree_env === 'PRODUCTION' ? 'production' : 'sandbox';
-  const probeEnabled = overview?.admin_payment_probe_enabled ?? true;
-  const probeAmountDisplay = overview ? `${(overview.admin_payment_probe_amount_paise / 100).toFixed(2)}` : '1.00';
 
   const fetchOverview = useCallback(async () => {
     setLoadingOverview(true);
@@ -205,47 +162,6 @@ export default function PaymentsPage() {
     fetchWebhooks();
   }, [fetchWebhooks]);
 
-  const handleCreateTestOrder = async (launchCheckout: boolean) => {
-    setTestActionLoading(true);
-    try {
-      const result = await adminAPI.createTestPaymentOrder({
-        plan_type: testPlanType,
-        email: testEmail.trim() || undefined,
-      });
-      setLastTestOrder(result);
-      if (launchCheckout) {
-        const CashfreeFactory = await loadCashfreeSDK();
-        const checkoutMode = result.cashfree_env === 'PRODUCTION' ? 'production' : 'sandbox';
-        const cashfree = CashfreeFactory({ mode: checkoutMode });
-        await cashfree.checkout({
-          paymentSessionId: result.payment_session_id,
-          redirectTarget: '_self',
-        });
-      } else {
-        toast.success('Payment probe order created');
-      }
-      fetchOverview();
-      fetchOrders();
-    } catch (error: any) {
-      toast.error(error.message || (launchCheckout ? 'Failed to launch checkout' : 'Failed to create payment probe'));
-    } finally {
-      setTestActionLoading(false);
-    }
-  };
-
-  const handleVerifyOrder = async (orderId: string) => {
-    setVerifyLoadingOrderId(orderId);
-    try {
-      const result = await adminAPI.verifyPaymentOrder(orderId);
-      toast.success(result.message || `Order ${orderId} verified`);
-      refreshAll();
-    } catch (error: any) {
-      toast.error(error.message || 'Failed to verify payment');
-    } finally {
-      setVerifyLoadingOrderId(null);
-    }
-  };
-
   const cards = useMemo(
     () => [
       {
@@ -284,16 +200,11 @@ export default function PaymentsPage() {
             Payments
           </h1>
           <p className="mt-1 text-sm text-[var(--text-muted)]">
-            Monitor Cashfree activity, inspect orders, and launch checkout against the active gateway environment.
+            Monitor real customer payments, subscriptions, and webhook delivery status across the active gateway environment.
           </p>
           <p className="mt-1 text-xs font-medium text-[var(--accent)]">
             Current gateway mode: {cashfreeMode}
           </p>
-          {!probeEnabled && (
-            <p className="mt-1 text-xs font-medium text-amber-300">
-              Admin payment probe is disabled for production.
-            </p>
-          )}
         </div>
         <button
           onClick={refreshAll}
@@ -359,55 +270,28 @@ export default function PaymentsPage() {
 
         <section className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/70 p-5">
           <div className="flex items-center gap-2">
-            <ShieldAlert className="h-4 w-4 text-[var(--accent)]" />
+            <Filter className="h-4 w-4 text-[var(--accent)]" />
             <h2 className="text-sm font-semibold text-[var(--text-secondary)]" style={{ fontFamily: 'var(--font-heading)' }}>
-              Real Gateway Probe
+              Operations Notes
             </h2>
           </div>
           <div className="mt-4 space-y-3">
-            <p className="text-xs text-[var(--text-muted)]">
-              Probe amount: INR {probeAmountDisplay}. Public pricing flow remains unchanged.
-            </p>
-            <div className="grid gap-3 sm:grid-cols-2">
-              <select className={inputCls} value={testPlanType} onChange={(e) => setTestPlanType(e.target.value as 'pro' | 'enterprise')}>
-                <option value="pro">Pro</option>
-                <option value="enterprise">Enterprise</option>
-              </select>
-              <input
-                className={inputCls}
-                placeholder="Target user email (optional)"
-                value={testEmail}
-                onChange={(e) => setTestEmail(e.target.value)}
-              />
-            </div>
-            <button
-              onClick={() => handleCreateTestOrder(true)}
-              disabled={testActionLoading || !probeEnabled}
-              className="inline-flex items-center justify-center gap-2 rounded-xl bg-[var(--accent)] px-4 py-2.5 text-sm font-semibold text-[var(--bg-root)] transition-opacity disabled:opacity-50"
-            >
-              {testActionLoading ? <RefreshCw className="h-4 w-4 animate-spin" /> : <CreditCard className="h-4 w-4" />}
-              Open Real Payment Window
-            </button>
-            <button
-              onClick={() => handleCreateTestOrder(false)}
-              disabled={testActionLoading || !probeEnabled}
-              className="inline-flex items-center justify-center gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-2.5 text-sm font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--accent)]/35 hover:text-[var(--accent)] disabled:opacity-50"
-            >
-              <Clock3 className="h-4 w-4" />
-              Create Order Only
-            </button>
-            {lastTestOrder && (
-              <div className="rounded-xl border border-[var(--accent)]/20 bg-[var(--accent)]/8 p-4 text-sm text-[var(--text-secondary)]">
-                <div className="font-semibold text-[var(--text-primary)]">Latest payment probe</div>
-                <div className="mt-2 grid gap-1 text-xs">
-                  <div>Order: {lastTestOrder.order_id}</div>
-                  <div>User: {lastTestOrder.email}</div>
-                  <div>Session: {shorten(lastTestOrder.payment_session_id, 28)}</div>
-                  <div>Amount: {lastTestOrder.currency} {lastTestOrder.amount}</div>
-                  <div>Gateway mode: {cashfreeMode}</div>
-                </div>
+            <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/60 p-4">
+              <div className="text-[11px] uppercase tracking-[0.16em] text-[var(--text-muted)]" style={{ fontFamily: 'var(--font-mono)' }}>
+                Customer Billing
               </div>
-            )}
+              <p className="mt-2 text-sm text-[var(--text-secondary)]">
+                Customer payments are initiated from the public pricing page. This admin view now focuses on monitoring real orders, subscriptions, and webhook health.
+              </p>
+            </div>
+            <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/60 p-4">
+              <div className="text-[11px] uppercase tracking-[0.16em] text-[var(--text-muted)]" style={{ fontFamily: 'var(--font-mono)' }}>
+                Admin Alerts
+              </div>
+              <p className="mt-2 text-sm text-[var(--text-secondary)]">
+                Confirmed customer payments send an email notification to your configured admin notification inbox.
+              </p>
+            </div>
           </div>
         </section>
       </div>
@@ -418,7 +302,7 @@ export default function PaymentsPage() {
             <h2 className="text-sm font-semibold text-[var(--text-secondary)]" style={{ fontFamily: 'var(--font-heading)' }}>
               Payment Orders
             </h2>
-            <p className="mt-1 text-xs text-[var(--text-muted)]">Use this table to inspect orders and manually trigger verification after a checkout attempt.</p>
+            <p className="mt-1 text-xs text-[var(--text-muted)]">Inspect customer orders by user, plan, payment state, and gateway references.</p>
           </div>
           <div className="flex flex-col gap-2 md:flex-row">
             <div className="relative">
@@ -444,21 +328,20 @@ export default function PaymentsPage() {
                 <th className="px-3 py-3 font-medium">Amount</th>
                 <th className="px-3 py-3 font-medium">Status</th>
                 <th className="px-3 py-3 font-medium">Created</th>
-                <th className="px-3 py-3 font-medium">Action</th>
               </tr>
             </thead>
             <tbody>
               {loadingOrders ? (
                 Array.from({ length: 6 }).map((_, index) => (
                   <tr key={index} className="border-b border-[var(--border-subtle)]/70">
-                    {Array.from({ length: 7 }).map((__, col) => (
+                    {Array.from({ length: 6 }).map((__, col) => (
                       <td key={col} className="px-3 py-3"><div className="h-4 w-full animate-pulse rounded bg-[var(--bg-elevated)]" /></td>
                     ))}
                   </tr>
                 ))
               ) : orders.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="px-3 py-10 text-center text-sm text-[var(--text-muted)]">No payment orders matched the current filters.</td>
+                  <td colSpan={6} className="px-3 py-10 text-center text-sm text-[var(--text-muted)]">No payment orders matched the current filters.</td>
                 </tr>
               ) : (
                 orders.map((order) => (
@@ -479,16 +362,6 @@ export default function PaymentsPage() {
                       </span>
                     </td>
                     <td className="px-3 py-3 text-[var(--text-muted)]">{formatDate(order.created_at)}</td>
-                    <td className="px-3 py-3">
-                      <button
-                        onClick={() => handleVerifyOrder(order.order_id)}
-                        disabled={verifyLoadingOrderId === order.order_id || order.status === 'PAID'}
-                        className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] px-3 py-1.5 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--accent)]/35 hover:text-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-50"
-                      >
-                        {verifyLoadingOrderId === order.order_id ? <RefreshCw className="h-3.5 w-3.5 animate-spin" /> : <CheckCircle2 className="h-3.5 w-3.5" />}
-                        Verify
-                      </button>
-                    </td>
                   </tr>
                 ))
               )}

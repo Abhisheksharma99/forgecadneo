@@ -79,12 +79,12 @@ type SidePanel = 'chat' | 'params' | 'code' | 'reference' | 'analysis';
 
 // Fallback model list if API is unavailable
 const DEFAULT_MODELS: AIModel[] = [
-  { id: 'gemini-3.1-pro', name: 'Gemini 3.1 Pro', provider: 'openrouter', available: true, supports_vision: true, supports_thinking: true },
+  { id: 'claude-opus-4.7', name: 'Claude Opus 4.7', provider: 'openrouter', available: true, supports_vision: true, supports_thinking: true },
   { id: 'claude-sonnet-4.6', name: 'Claude Sonnet 4.6', provider: 'openrouter', available: true, supports_vision: true, supports_thinking: true },
-  { id: 'claude-opus-4.6', name: 'Claude Opus 4.6', provider: 'openrouter', available: true, supports_vision: true, supports_thinking: true },
-  { id: 'gpt-5.2', name: 'GPT-5.2', provider: 'openrouter', available: true, supports_vision: true, supports_thinking: true },
-  { id: 'gpt-4o', name: 'GPT-4o', provider: 'openrouter', available: true, supports_vision: true },
-  { id: 'gemini-2.5-flash', name: 'Gemini 2.5 Flash', provider: 'openrouter', available: true, supports_vision: true },
+  { id: 'gpt-5.5', name: 'GPT-5.5', provider: 'openrouter', available: true, supports_vision: true, supports_thinking: true },
+  { id: 'gemini-3.1-pro', name: 'Gemini 3.1 Pro', provider: 'openrouter', available: true, supports_vision: true, supports_thinking: true },
+  { id: 'gpt-5.4-mini', name: 'GPT-5.4 Mini', provider: 'openrouter', available: true, supports_vision: true },
+  { id: 'gemini-3-flash', name: 'Gemini 3 Flash', provider: 'openrouter', available: true, supports_vision: true, supports_thinking: true },
 ];
 
 const EXAMPLE_PROMPTS = [

@@ -199,7 +199,7 @@ export const ModernWorkflow: React.FC = () => {
 
   // Multi-model support state
   const [availableModels, setAvailableModels] = useState<AIModel[]>([]);
-  const [selectedModel, setSelectedModel] = useState<string>('gpt-4o');
+  const [selectedModel, setSelectedModel] = useState<string>('claude-sonnet-4.6');
 
   // Reference crops for chat context
   const [referenceCrops, setReferenceCrops] = useState<ReferenceCrop[]>([]);
@@ -1650,7 +1650,7 @@ export const ModernWorkflow: React.FC = () => {
                                   </option>
                                 ))
                               ) : (
-                                <option value="gpt-4o">GPT-4o (default)</option>
+                                <option value="claude-sonnet-4.6">Claude Sonnet 4.6 (default)</option>
                               )}
                             </select>
                           </div>
@@ -2702,7 +2702,7 @@ export const ModernWorkflow: React.FC = () => {
                               </option>
                             ))
                           ) : (
-                            <option value="gpt-4o">GPT-4o (default)</option>
+                            <option value="claude-sonnet-4.6">Claude Sonnet 4.6 (default)</option>
                           )}
                         </select>
                       </div>

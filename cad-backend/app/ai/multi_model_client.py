@@ -2,10 +2,12 @@
 Multi-Model LLM Client - OpenRouter-First Architecture
 
 Uses OpenRouter as unified gateway for ALL models:
-- Google Gemini 3.1 Pro
-- Anthropic Claude Opus 4.6
-- OpenAI GPT-5.2
-- Anthropic Claude Sonnet 4.6
+- Anthropic Claude Opus 4.7 (frontier reasoning)
+- Anthropic Claude Sonnet 4.6 (best balance)
+- OpenAI GPT-5.5 (frontier)
+- Google Gemini 3.1 Pro (frontier)
+- OpenAI GPT-5.4 Mini (fast/cheap)
+- Google Gemini 3 Flash (fast/cheap)
 
 Falls back to direct API calls if OpenRouter is unavailable.
 """
@@ -21,7 +23,7 @@ from pathlib import Path
 
 # OpenRouter configuration
 OPENROUTER_API_URL = "https://openrouter.ai/api/v1/chat/completions"
-OPENROUTER_TITLE_MODEL = "anthropic/claude-3.5-haiku"
+OPENROUTER_TITLE_MODEL = "openai/gpt-5.4-mini"
 
 
 class ModelProvider(Enum):
@@ -44,21 +46,10 @@ class ModelConfig:
 
 # Available models - matches NeoCad's model list via OpenRouter
 AVAILABLE_MODELS: Dict[str, ModelConfig] = {
-    "gemini-3.1-pro": ModelConfig(
-        id="google/gemini-3.1-pro-preview",
-        name="Gemini 3.1 Pro",
-        supports_thinking=True,
-        max_tokens=16000,
-    ),
-    "claude-opus-4.6": ModelConfig(
-        id="anthropic/claude-opus-4.6",
-        name="Claude Opus 4.6",
-        supports_thinking=True,
-        max_tokens=16000,
-    ),
-    "gpt-5.2": ModelConfig(
-        id="openai/gpt-5.2",
-        name="GPT-5.2",
+    # Frontier models (thinking-capable, highest quality)
+    "claude-opus-4.7": ModelConfig(
+        id="anthropic/claude-opus-4.7",
+        name="Claude Opus 4.7",
         supports_thinking=True,
         max_tokens=16000,
     ),
@@ -68,21 +59,34 @@ AVAILABLE_MODELS: Dict[str, ModelConfig] = {
         supports_thinking=True,
         max_tokens=16000,
     ),
-    # Fallback models (cheaper/faster)
-    "gpt-4o": ModelConfig(
-        id="openai/gpt-4o",
-        name="GPT-4o",
-        max_tokens=4096,
+    "gpt-5.5": ModelConfig(
+        id="openai/gpt-5.5",
+        name="GPT-5.5",
+        supports_thinking=True,
+        max_tokens=16000,
     ),
-    "gemini-2.5-flash": ModelConfig(
-        id="google/gemini-2.5-flash-preview-05-20",
-        name="Gemini 2.5 Flash",
+    "gemini-3.1-pro": ModelConfig(
+        id="google/gemini-3.1-pro-preview",
+        name="Gemini 3.1 Pro",
+        supports_thinking=True,
+        max_tokens=16000,
+    ),
+    # Fast/cheap models (high throughput, lower cost)
+    "gpt-5.4-mini": ModelConfig(
+        id="openai/gpt-5.4-mini",
+        name="GPT-5.4 Mini",
+        max_tokens=8192,
+    ),
+    "gemini-3-flash": ModelConfig(
+        id="google/gemini-3-flash-preview",
+        name="Gemini 3 Flash",
+        supports_thinking=True,
         max_tokens=8192,
     ),
 }
 
 # Default model
-DEFAULT_MODEL = "gemini-3.1-pro"
+DEFAULT_MODEL = "claude-sonnet-4.6"
 
 
 def get_openrouter_key() -> str:

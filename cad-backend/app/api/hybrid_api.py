@@ -104,7 +104,7 @@ def get_session_dir(session_id: str) -> Path:
 async def generate_from_drawing(
     request: Request,
     file: UploadFile = File(..., description="Engineering drawing (PNG/JPG)"),
-    model: Optional[str] = Query(None, description="AI model to use (e.g., gpt-4o, gemini-2.0-flash)"),
+    model: Optional[str] = Query(None, description="AI model to use (e.g., claude-sonnet-4.6, gpt-5.5)"),
     current_user: User = Depends(require_credit_available),
     db: Session = Depends(get_db),
 ):

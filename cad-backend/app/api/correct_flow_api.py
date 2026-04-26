@@ -873,7 +873,7 @@ def _validate_feature_tree(feature_tree_data: Dict[str, Any]) -> Dict[str, Any]:
 async def step5_generate_openscad(
     request: Request,
     session_id: str = Query(...),
-    model: str = Query(default="gpt-4o", description="AI model to use (e.g., gpt-4o, gemini-2.5-pro)"),
+    model: str = Query(default="claude-sonnet-4.6", description="AI model to use (e.g., claude-sonnet-4.6, gpt-5.5)"),
     current_user: User = Depends(require_credit_available),
     db_session: DBSession = Depends(get_db),
 ):
@@ -1359,7 +1359,7 @@ async def step5_chat_refine(
             image_path=primary_image,
             error_message=error_message,
             conversation_history=chat_history[:-1],
-            model="gpt-4o"
+            model="claude-sonnet-4.6"
         )
 
         if not result["success"]:

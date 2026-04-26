@@ -95,7 +95,7 @@ export async function getAvailableModels(): Promise<{
  * Image → AI → OpenSCAD Code → STL
  *
  * @param file - Engineering drawing image file
- * @param model - Optional model ID (e.g., 'gpt-4o', 'gemini-2.0-flash')
+ * @param model - Optional model ID (e.g., 'claude-sonnet-4.6', 'gpt-5.5')
  */
 export async function generateFromDrawing(
   file: File,

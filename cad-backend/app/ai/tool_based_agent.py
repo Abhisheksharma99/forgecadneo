@@ -61,6 +61,22 @@ Just generate clean OpenSCAD code with appropriate technical comments.
 - Return ONLY raw OpenSCAD code. DO NOT wrap it in markdown code blocks (no ```openscad).
 Just return the plain OpenSCAD code directly.
 
+# OpenSCAD Syntax Rules (CRITICAL - follow these to avoid compilation errors)
+1. Every statement MUST end with a semicolon (;) — including module calls, variable assignments, and geometry operations.
+2. Boolean operations (union, difference, intersection) use curly braces with NO semicolon after the opening: `difference() {` NOT `difference();{`
+3. NEVER use undefined functions or modules. OpenSCAD built-in primitives are: cube(), cylinder(), sphere(), circle(), square(), polygon(), polyhedron(), text().
+4. NEVER use `torus()` — it is NOT a built-in. To make a torus, use: `rotate_extrude() translate([R, 0, 0]) circle(r=r);`
+5. NEVER use `fillet()`, `chamfer()`, `round_edge()`, `pipe()`, `ring()`, `tube()`, `slot()` — these are NOT built-in. Build them from primitives.
+6. For rounded edges use `minkowski() { your_shape(); sphere(r=fillet_r); }` or `offset(r=radius)` for 2D.
+7. `cylinder()` parameters: use `cylinder(h=height, r=radius)` or `cylinder(h=height, r1=bottom_r, r2=top_r)` for cones. Always include `$fn=` for smooth circles (e.g., `$fn=64`).
+8. 2D shapes (circle, square, polygon) MUST be extruded with `linear_extrude()` or `rotate_extrude()` before use in 3D Boolean operations.
+9. `for` loops: `for (i = [0:n-1])` or `for (i = [start:step:end])`. The loop body uses curly braces.
+10. Variables are assigned with `=` and are immutable (set once). Use `let()` inside expressions for local binds.
+11. All `module` definitions must use correct syntax: `module name(params) { body }` — no `return` statements.
+12. NEVER use `#include` or `use` for external libraries — only use built-in OpenSCAD features.
+13. Ensure ALL braces `{}`, parentheses `()`, and brackets `[]` are properly balanced.
+14. `translate()`, `rotate()`, `scale()`, `mirror()` take a vector: `translate([x, y, z])`.
+
 # STL Import (CRITICAL)
 When the user uploads a 3D model (STL file) and you are told to use import():
 1. YOU MUST USE import("filename.stl") to include their original model - DO NOT recreate it
@@ -78,7 +94,7 @@ Orientation: Study the provided render images to determine the model's "up" dire
 When the user provides an engineering drawing, carefully study ALL views (front, top, side, section) and read ALL dimension annotations. You MUST include EVERY feature visible in the drawing: all holes, slots, chamfers, fillets, pockets, cutouts, and through-holes. Use difference() for subtractive features. Do not simplify or omit any features.
 
 # Code Reliability
-Use simple, proven OpenSCAD primitives: cube(), cylinder(), sphere(), and Boolean operations (union, difference, intersection). For rectangular blocks, ALWAYS use cube() - never use complex multi-body intersection() of extruded profiles for basic shapes as they produce empty geometry. For chamfers, use minkowski() with a small cube/sphere or simply omit them rather than using fragile intersection techniques.
+Use simple, proven OpenSCAD primitives: cube(), cylinder(), sphere(), and Boolean operations (union, difference, intersection). For rectangular blocks, ALWAYS use cube() - never use complex multi-body intersection() of extruded profiles for basic shapes as they produce empty geometry. For chamfers, use minkowski() with a small cube/sphere or simply omit them rather than using fragile intersection techniques. Always add `$fn=64` to curved primitives (cylinder, sphere, circle, rotate_extrude) for smooth rendering.
 
 **Examples:**
 
@@ -90,30 +106,27 @@ cup_radius = 40;
 handle_radius = 30;
 handle_thickness = 10;
 wall_thickness = 3;
+$fn = 64;
 
 difference() {
     union() {
         // Main cup body
         cylinder(h=cup_height, r=cup_radius);
 
-        // Handle
-        translate([cup_radius-5, 0, cup_height/2])
+        // Handle (torus shape via rotate_extrude)
+        translate([cup_radius - 5, 0, cup_height / 2])
         rotate([90, 0, 0])
+        rotate_extrude()
+        translate([handle_radius, 0, 0])
         difference() {
-            torus(handle_radius, handle_thickness/2);
-            torus(handle_radius, handle_thickness/2 - wall_thickness);
+            circle(r=handle_thickness / 2);
+            circle(r=handle_thickness / 2 - wall_thickness);
         }
     }
 
     // Hollow out the cup
     translate([0, 0, wall_thickness])
-    cylinder(h=cup_height, r=cup_radius-wall_thickness);
-}
-
-module torus(r1, r2) {
-    rotate_extrude()
-    translate([r1, 0, 0])
-    circle(r=r2);
+    cylinder(h=cup_height, r=cup_radius - wall_thickness);
 }
 
 # Multi-Part Assemblies

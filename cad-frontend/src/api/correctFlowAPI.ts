@@ -287,7 +287,7 @@ export const correctFlowAPI = {
    * STEP 5 (RECOMMENDED): Generate OpenSCAD model from confirmed views
    * Uses the same AI approach as the hybrid workflow
    */
-  async step5GenerateOpenSCAD(sessionId: string, model: string = 'gpt-4o'): Promise<{
+  async step5GenerateOpenSCAD(sessionId: string, model: string = 'claude-sonnet-4.6'): Promise<{
     success: boolean;
     session_id: string;
     scad_code: string;

@@ -14,7 +14,7 @@ class Settings(BaseSettings):
     anthropic_api_key: Optional[str] = None
 
     # AI Vision Model Settings
-    ai_vision_model: str = "gpt-4o-mini"  # gpt-4o-mini, gpt-4o, gpt-4-vision-preview
+    ai_vision_model: str = "gpt-5.4-mini"  # gpt-5.4-mini, gpt-5.5, claude-sonnet-4.6
     ai_vision_detail: str = "high"  # low, high, auto
     ai_temperature: float = 0.1  # Low temperature for precise extraction
     ai_max_tokens: int = 16000  # Set to 0 for no limit (or 16384 for gpt-4o-mini max)

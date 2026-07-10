@@ -25,10 +25,13 @@ from fastapi.responses import FileResponse, Response
 from typing import Dict, Any, List, Optional
 import os
 import tempfile
+import traceback
 import uuid
 from pathlib import Path
 import json
 import base64
+import functools
+import anyio
 from datetime import datetime
 
 from sqlalchemy.orm import Session as DBSession
@@ -906,7 +909,6 @@ async def step5_generate_openscad(
 
     try:
         from app.ai.tool_based_agent import process_with_tools
-        import traceback
 
         # Collect all crop paths and dimensions for context
         crop_paths = []
@@ -1011,13 +1013,16 @@ CRITICAL INSTRUCTIONS:
             print(f"[Step 5 OpenSCAD] ⚠️ No sketches data available")
 
         print(f"[Step 5 OpenSCAD] Using AI model: {model}")
-        result = process_with_tools(
-            user_message=prompt,
-            current_code=None,
-            image_path=image_path,
-            error_message=None,
-            conversation_history=None,
-            model=model  # Use selected model instead of hardcoded gpt-4o
+        result = await anyio.to_thread.run_sync(
+            functools.partial(
+                process_with_tools,
+                user_message=prompt,
+                current_code=None,
+                image_path=image_path,
+                error_message=None,
+                conversation_history=None,
+                model=model,
+            )
         )
 
         if not result["success"]:
@@ -1309,7 +1314,6 @@ async def step5_chat_refine(
 
     try:
         from app.ai.tool_based_agent import process_with_tools
-        import traceback
 
         # Build image paths for context
         image_paths = []
@@ -1353,13 +1357,16 @@ async def step5_chat_refine(
         print(f"[Step 5 Chat] Using {len(image_paths)} images")
         print(f"[Step 5 Chat] Error to fix: {error_message}")
 
-        result = process_with_tools(
-            user_message=message,
-            current_code=current_code,
-            image_path=primary_image,
-            error_message=error_message,
-            conversation_history=chat_history[:-1],
-            model="claude-sonnet-4.6"
+        result = await anyio.to_thread.run_sync(
+            functools.partial(
+                process_with_tools,
+                user_message=message,
+                current_code=current_code,
+                image_path=primary_image,
+                error_message=error_message,
+                conversation_history=chat_history[:-1],
+                model="claude-sonnet-4.6",
+            )
         )
 
         if not result["success"]:

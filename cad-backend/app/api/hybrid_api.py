@@ -30,10 +30,12 @@ from datetime import datetime
 import json
 import traceback
 import re
+import functools
+import anyio
 
 from sqlalchemy.orm import Session
 from app.core.database import get_db
-from app.core.security import get_current_user, get_optional_user
+from app.core.security import get_current_user, get_optional_user, get_super_admin_user
 from app.dependencies.credits import require_credit, require_credit_available, require_credit_chat_refine, deduct_credit_for_user
 from app.models.user import User
 from app.middleware.rate_limit import limiter, get_tier_limit
@@ -195,20 +197,35 @@ async def generate_from_drawing(
             # Continue without sketch info - AI will work from image alone
 
         try:
-            result = process_with_tools(
-                user_message="Create an OpenSCAD model from this engineering drawing.",
-                current_code=None,
-                image_path=str(drawing_path),
-                error_message=None,
-                conversation_history=None,
-                model=selected_model,
-                sketch_info=sketch_info
+            result = await anyio.to_thread.run_sync(
+                functools.partial(
+                    process_with_tools,
+                    user_message="Create an OpenSCAD model from this engineering drawing.",
+                    current_code=None,
+                    image_path=str(drawing_path),
+                    error_message=None,
+                    conversation_history=None,
+                    model=selected_model,
+                    sketch_info=sketch_info,
+                )
             )
         except ValueError as e:
             # Handle API key errors gracefully
             if "API_KEY" in str(e):
                 raise HTTPException(400, str(e))
             raise
+
+        from app.services.model_stats_service import log_event, served_model_estimate
+        log_event(
+            "generate",
+            user_id=str(current_user.id),
+            session_id=session_id,
+            task_type="image_to_3d",
+            model_requested=selected_model,
+            model_served=served_model_estimate(selected_model, has_image=True),
+            success=bool(result.get("success")),
+            detail=f"drawing: {file.filename}",
+        )
 
         if not result["success"]:
             raise HTTPException(500, f"AI code generation failed: {result.get('message', 'Unknown error')}")
@@ -245,13 +262,6 @@ async def generate_from_drawing(
             {"role": "assistant", "content": scad_code}
         ]
         store.update_session(session_id, chat_history=chat_history)
-
-        # Verify session was created
-        verify = store.get_session(session_id)
-        if verify:
-            print(f"[generate-from-drawing] ✅ Session verified in database: {session_id}")
-        else:
-            print(f"[generate-from-drawing] ❌ CRITICAL: Session NOT found after creation: {session_id}")
 
         # Check if client is still connected before deducting credits
         if await request.is_disconnected():
@@ -396,7 +406,9 @@ async def generate_from_text(
     try:
         from app.ai.scad_generator import generate_scad_from_text
 
-        result = generate_scad_from_text(description, dimensions=dimensions)
+        result = await anyio.to_thread.run_sync(
+            functools.partial(generate_scad_from_text, description, dimensions=dimensions)
+        )
 
         if not result["success"]:
             raise HTTPException(500, f"AI code generation failed: {result['error']}")
@@ -505,13 +517,28 @@ async def create_from_prompt(
             user_msg = f"{prompt}" if prompt.strip() else "Create an OpenSCAD model from this engineering drawing."
 
         # Use tool-based agent for generation (NeoCad architecture)
-        result = process_with_tools(
-            user_message=user_msg,
-            current_code=None,
-            image_path=image_path,
-            error_message=None,
-            conversation_history=None,
-            model=selected_model,
+        result = await anyio.to_thread.run_sync(
+            functools.partial(
+                process_with_tools,
+                user_message=user_msg,
+                current_code=None,
+                image_path=image_path,
+                error_message=None,
+                conversation_history=None,
+                model=selected_model,
+            )
+        )
+
+        from app.services.model_stats_service import log_event, served_model_estimate
+        log_event(
+            "generate",
+            user_id=str(current_user.id),
+            session_id=session_id,
+            task_type="image_to_3d" if image_path else "text_to_3d",
+            model_requested=selected_model,
+            model_served=served_model_estimate(selected_model, has_image=image_path is not None),
+            success=bool(result.get("success")),
+            detail=prompt,
         )
 
         if not result["success"]:
@@ -664,13 +691,27 @@ async def refine_model(
         drawing_exists = drawing_path and os.path.exists(drawing_path)
 
         # Process with tool-based agent (pass original drawing for context)
-        result = process_with_tools(
-            user_message=enhanced_message,
-            current_code=current_code,
-            image_path=drawing_path if drawing_exists else None,
-            error_message=None,
-            conversation_history=chat_history[:-1],
-            model=selected_model,
+        result = await anyio.to_thread.run_sync(
+            functools.partial(
+                process_with_tools,
+                user_message=enhanced_message,
+                current_code=current_code,
+                image_path=drawing_path if drawing_exists else None,
+                error_message=None,
+                conversation_history=chat_history[:-1],
+                model=selected_model,
+            )
+        )
+
+        from app.services.model_stats_service import log_event, served_model_estimate
+        log_event(
+            "refine",
+            user_id=str(current_user.id),
+            session_id=session_id,
+            model_requested=selected_model,
+            model_served=served_model_estimate(selected_model, has_image=bool(drawing_exists)),
+            success=bool(result.get("success")),
+            detail=message,
         )
 
         if not result["success"]:
@@ -722,6 +763,42 @@ async def refine_model(
 # ============================================================================
 # CHAT REFINEMENT - NeoCad-style iterative improvement
 # ============================================================================
+
+@router.post("/sessions/{session_id}/accept")
+async def accept_session_model(
+    session_id: str,
+    request: Request,
+    current_user: User = Depends(get_current_user),
+):
+    """Record that the user accepted the AI-generated model (quality signal).
+
+    Fire-and-forget analytics from the workspace Accept button — feeds the
+    per-model acceptance rate behind the "best for" picker badges.
+    """
+    store = get_session_store()
+    session = store.get_session(session_id)
+    if not session:
+        raise HTTPException(404, "Session not found")
+    if session.get("user_id") and session["user_id"] != str(current_user.id):
+        raise HTTPException(403, "Access denied")
+
+    model = None
+    try:
+        body = await request.json()
+        model = body.get("model")
+    except Exception:
+        pass
+
+    from app.services.model_stats_service import log_event
+    log_event(
+        "accept",
+        user_id=str(current_user.id),
+        session_id=session_id,
+        model_requested=model,
+        model_served=model,
+    )
+    return {"success": True}
+
 
 @router.post("/chat/{session_id}")
 @limiter.limit(get_tier_limit)
@@ -883,13 +960,16 @@ async def chat_refine(
 
         # Process with tool-based agent (NeoCad style!)
         # NeoCad sends FULL conversation history - no truncation
-        result = process_with_tools(
-            user_message=enhanced_message,
-            current_code=current_code,
-            image_path=image_path_to_use,  # Pass primary image
-            error_message=error_message,
-            conversation_history=chat_history[:-1],  # All history except current message
-            additional_images=additional_image_paths if additional_image_paths else None
+        result = await anyio.to_thread.run_sync(
+            functools.partial(
+                process_with_tools,
+                user_message=enhanced_message,
+                current_code=current_code,
+                image_path=image_path_to_use,
+                error_message=error_message,
+                conversation_history=chat_history[:-1],
+                additional_images=additional_image_paths if additional_image_paths else None,
+            )
         )
 
         if not result["success"]:
@@ -924,8 +1004,6 @@ async def chat_refine(
             chat_history=chat_history
         )
 
-        # Get updated session
-        session = store.get_session(session_id)
         history = store.get_history(session_id, limit=1)
 
         return {
@@ -1222,11 +1300,15 @@ async def export_step(session_id: str, current_user: User = Depends(get_current_
         # Check if we have an intent we can replay
         if session.get("intent"):
             from app.core.cadquery_replay import replay_intent_to_step
-            step_path = replay_intent_to_step(session["intent"])
+            step_path = await anyio.to_thread.run_sync(
+                functools.partial(replay_intent_to_step, session["intent"])
+            )
         else:
             # Try to convert from SCAD code
             from app.core.cadquery_replay import convert_scad_to_step
-            step_path = convert_scad_to_step(session["scad_code"])
+            step_path = await anyio.to_thread.run_sync(
+                functools.partial(convert_scad_to_step, session["scad_code"])
+            )
 
         # Update session with STEP path
         store.update_session(session_id=session_id, step_path=step_path)
@@ -1258,7 +1340,9 @@ async def export_step_direct(
     """
     try:
         from app.core.cadquery_replay import convert_scad_to_step
-        step_path = convert_scad_to_step(scad_code)
+        step_path = await anyio.to_thread.run_sync(
+            functools.partial(convert_scad_to_step, scad_code)
+        )
 
         # Create a session in database for download
         session_id = str(uuid.uuid4())
@@ -1338,7 +1422,9 @@ async def export_step_from_stl(
 
         # Convert STL → STEP (uses pythonOCC if available, otherwise pure-Python)
         from app.core.cadquery_replay import convert_stl_to_step
-        step_path = convert_stl_to_step(str(stl_path), part_name=f"model_{session_id[:8]}")
+        step_path = await anyio.to_thread.run_sync(
+            functools.partial(convert_stl_to_step, str(stl_path), part_name=f"model_{session_id[:8]}")
+        )
 
         # Update session with STEP path
         if session:
@@ -1370,6 +1456,128 @@ async def export_step_from_stl(
     except Exception as e:
         traceback.print_exc()
         raise HTTPException(500, f"STEP export failed: {str(e)}")
+
+
+async def _save_uploaded_stl(stl_file: UploadFile, session_id: str) -> str:
+    """Persist an uploaded STL mesh to a temp file and return its path."""
+    content = await stl_file.read()
+    if len(content) < 84:  # 80-byte header + 4-byte triangle count
+        raise HTTPException(400, "Invalid STL file: too small")
+    stl_dir = Path(tempfile.gettempdir()) / "forgecad_stl_uploads"
+    stl_dir.mkdir(exist_ok=True)
+    stl_path = stl_dir / f"{session_id}.stl"
+    with open(stl_path, "wb") as f:
+        f.write(content)
+    return str(stl_path)
+
+
+@router.post("/export-3mf-from-stl/{session_id}")
+async def export_3mf_from_stl(
+    session_id: str,
+    stl_file: UploadFile = File(..., description="STL compiled by frontend WASM"),
+    current_user: User = Depends(get_current_user),
+):
+    """Convert a frontend-compiled STL mesh to 3MF and stream it back for download."""
+    stl_path = await _save_uploaded_stl(stl_file, session_id)
+    try:
+        from app.exporters.mesh_exporter import convert_stl_to_3mf
+        out_path = await anyio.to_thread.run_sync(
+            functools.partial(convert_stl_to_3mf, stl_path, part_name=f"model_{session_id[:8]}")
+        )
+        return FileResponse(
+            out_path,
+            filename=f"model_{session_id}.3mf",
+            media_type="model/3mf",
+        )
+    except Exception as e:
+        traceback.print_exc()
+        raise HTTPException(500, f"3MF export failed: {str(e)}")
+    finally:
+        try:
+            os.unlink(stl_path)
+        except OSError:
+            pass
+
+
+@router.post("/export-dxf-from-stl/{session_id}")
+async def export_dxf_from_stl(
+    session_id: str,
+    stl_file: UploadFile = File(..., description="STL compiled by frontend WASM"),
+    current_user: User = Depends(get_current_user),
+):
+    """Project a frontend-compiled STL to a 2D top-view outline and return it as DXF."""
+    stl_path = await _save_uploaded_stl(stl_file, session_id)
+    try:
+        from app.exporters.mesh_exporter import convert_stl_to_dxf
+        out_path = await anyio.to_thread.run_sync(
+            functools.partial(convert_stl_to_dxf, stl_path, part_name=f"model_{session_id[:8]}")
+        )
+        return FileResponse(
+            out_path,
+            filename=f"model_{session_id}.dxf",
+            media_type="application/dxf",
+        )
+    except Exception as e:
+        traceback.print_exc()
+        raise HTTPException(500, f"DXF export failed: {str(e)}")
+    finally:
+        try:
+            os.unlink(stl_path)
+        except OSError:
+            pass
+
+
+@router.post("/export-gcode-from-stl/{session_id}")
+async def export_gcode_from_stl(
+    session_id: str,
+    stl_file: UploadFile = File(..., description="STL compiled by frontend WASM"),
+    current_user: User = Depends(get_current_user),
+):
+    """Slice a frontend-compiled STL into printer-ready G-code (generic FDM profile)."""
+    from app.exporters.gcode_exporter import slicer_available, convert_stl_to_gcode
+    if not slicer_available():
+        raise HTTPException(
+            501,
+            "G-code slicing is not available on this server (no slicer installed).",
+        )
+    stl_path = await _save_uploaded_stl(stl_file, session_id)
+    try:
+        out_path = await anyio.to_thread.run_sync(
+            functools.partial(convert_stl_to_gcode, stl_path, part_name=f"model_{session_id[:8]}")
+        )
+        return FileResponse(
+            out_path,
+            filename=f"model_{session_id}.gcode",
+            media_type="text/x.gcode",
+        )
+    except Exception as e:
+        traceback.print_exc()
+        raise HTTPException(500, f"G-code export failed: {str(e)}")
+    finally:
+        try:
+            os.unlink(stl_path)
+        except OSError:
+            pass
+
+
+@router.get("/export-capabilities")
+async def export_capabilities(response: Response):
+    """Report which optional export formats are available on this server."""
+    try:
+        from app.exporters.gcode_exporter import slicer_available
+        gcode = slicer_available()
+    except Exception:
+        gcode = False
+    response.headers["Cache-Control"] = "public, max-age=300"
+    return {
+        "stl": True,
+        "step": True,
+        "scad": True,
+        "3mf": True,
+        "dxf": True,
+        "gcode": gcode,
+        "drawing": True,
+    }
 
 
 # ============================================================================
@@ -1679,19 +1887,52 @@ async def delete_crop(session_id: str, crop_id: str, current_user: User = Depend
 # ============================================================================
 
 @router.get("/models")
-async def get_models(current_user: User = Depends(get_current_user)):
+async def get_models(
+    response: Response,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
     """
     Get list of available AI models for generation.
 
-    Returns models with their availability status based on configured API keys.
-    Frontend should use this to populate the model selector dropdown.
+    Returns models with their availability status based on configured API keys,
+    a capabilities list ('text_to_3d', 'image_to_3d'), and usage-derived
+    best_for badges ('text_to_3d'/'image_to_3d' where the model currently has
+    the top acceptance-weighted score with enough samples).
     """
     from app.ai.multi_model_client import get_available_models, get_default_model
+    from app.services.model_stats_service import best_for
 
+    models = get_available_models()
+    winners = best_for(db)  # {'text_to_3d': key, 'image_to_3d': key}
+    for m in models:
+        m["capabilities"] = (
+            ["text_to_3d", "image_to_3d"] if m["supports_vision"] else ["text_to_3d"]
+        )
+        m["best_for"] = [task for task, key in winners.items() if key == m["id"]]
+
+    response.headers["Cache-Control"] = "private, max-age=60"
     return {
         "success": True,
-        "models": get_available_models(),
+        "models": models,
         "default": get_default_model()
+    }
+
+
+@router.get("/models/insights")
+async def get_model_insights_endpoint(
+    current_user: User = Depends(get_super_admin_user),
+    db: Session = Depends(get_db),
+):
+    """Per-model quality stats (admin): generations, success/acceptance/refine
+    rates and score per task type, aggregated from the generation event log."""
+    from app.services.model_stats_service import compute_best_for, get_model_insights
+
+    insights = get_model_insights(db)
+    return {
+        "success": True,
+        "insights": insights,
+        "best_for": compute_best_for(insights),
     }
 
 

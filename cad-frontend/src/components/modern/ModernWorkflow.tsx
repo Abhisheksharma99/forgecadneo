@@ -40,10 +40,13 @@ import {
 import { useAuth } from '../../contexts/AuthContext';
 import toast from 'react-hot-toast';
 import type * as THREE from 'three';
+import { useShallow } from 'zustand/react/shallow';
 import { useWorkflowStore, useWorkflowHydrated } from '../../store/workflowStore';
+import { useAppModeStore } from '../../store/appModeStore';
 import { correctFlowAPI, ViewIdentification } from '../../api/correctFlowAPI';
 import * as hybridAPI from '../../api/hybridAPI';
 import type { ChatMessage, HybridParameter, AIModel, ReferenceCrop } from '../../api/hybridAPI';
+import { modelOptionLabel } from '../../api/hybridAPI';
 import { API_BASE } from '../../api/client';
 import { useOpenSCAD } from '../../hooks/useOpenSCAD';
 import { Logo } from '../Logo';
@@ -80,7 +83,73 @@ const workflowSteps = [
 ];
 
 export const ModernWorkflow: React.FC = () => {
-  const store = useWorkflowStore();
+  // Reactive state — component re-renders only when these specific fields change
+  const {
+    currentStep, uploadedFile, uploadedImagePreview, annotatedImageUrl, error,
+    hybridSessionId, scadCode, scadParameters, warnings, dimensionsByView,
+    dimensionOverlays, sketchesByView, sketchConfirmations, partType,
+    skeletonPreviewUrl, skeletonStlUrl, exportUrls,
+  } = useWorkflowStore(useShallow((s) => ({
+    currentStep: s.currentStep,
+    uploadedFile: s.uploadedFile,
+    uploadedImagePreview: s.uploadedImagePreview,
+    annotatedImageUrl: s.annotatedImageUrl,
+    error: s.error,
+    hybridSessionId: s.hybridSessionId,
+    scadCode: s.scadCode,
+    scadParameters: s.scadParameters,
+    warnings: s.warnings,
+    dimensionsByView: s.dimensionsByView,
+    dimensionOverlays: s.dimensionOverlays,
+    sketchesByView: s.sketchesByView,
+    sketchConfirmations: s.sketchConfirmations,
+    partType: s.partType,
+    skeletonPreviewUrl: s.skeletonPreviewUrl,
+    skeletonStlUrl: s.skeletonStlUrl,
+    exportUrls: s.exportUrls,
+  })));
+
+  // Actions — stable Zustand references, never trigger re-renders
+  const {
+    setCurrentStep, setError, setUploadedFile, setUploadedImagePreview,
+    setAnnotatedImageUrl, setSessionId, setDimensionsByView, setDimensionOverlays,
+    setSketchesByView, setSketchConfirmations, setFeatureTree, setPartType,
+    setWarnings, setWorkflowMode, setHybridSessionId, setScadCode, setScadParameters,
+    setHybridStlUrl, setHybridStepUrl, setSkeletonId, setSkeletonPreviewUrl,
+    setSkeletonStlUrl, setExportUrls, addDimension, removeDimension,
+    updateDimension, reset, clearPersistedSession, restoreSession,
+  } = useWorkflowStore(useShallow((s) => ({
+    setCurrentStep: s.setCurrentStep,
+    setError: s.setError,
+    setUploadedFile: s.setUploadedFile,
+    setUploadedImagePreview: s.setUploadedImagePreview,
+    setAnnotatedImageUrl: s.setAnnotatedImageUrl,
+    setSessionId: s.setSessionId,
+    setDimensionsByView: s.setDimensionsByView,
+    setDimensionOverlays: s.setDimensionOverlays,
+    setSketchesByView: s.setSketchesByView,
+    setSketchConfirmations: s.setSketchConfirmations,
+    setFeatureTree: s.setFeatureTree,
+    setPartType: s.setPartType,
+    setWarnings: s.setWarnings,
+    setWorkflowMode: s.setWorkflowMode,
+    setHybridSessionId: s.setHybridSessionId,
+    setScadCode: s.setScadCode,
+    setScadParameters: s.setScadParameters,
+    setHybridStlUrl: s.setHybridStlUrl,
+    setHybridStepUrl: s.setHybridStepUrl,
+    setSkeletonId: s.setSkeletonId,
+    setSkeletonPreviewUrl: s.setSkeletonPreviewUrl,
+    setSkeletonStlUrl: s.setSkeletonStlUrl,
+    setExportUrls: s.setExportUrls,
+    addDimension: s.addDimension,
+    removeDimension: s.removeDimension,
+    updateDimension: s.updateDimension,
+    reset: s.reset,
+    clearPersistedSession: s.clearPersistedSession,
+    restoreSession: s.restoreSession,
+  })));
+
   const hasHydrated = useWorkflowHydrated();
   const { user, logout } = useAuth();
   const navigate = useNavigate();
@@ -93,6 +162,8 @@ export const ModernWorkflow: React.FC = () => {
   const [currentGeometry, setCurrentGeometry] = useState<THREE.BufferGeometry | null>(null);
   const isMobile = useIsMobile();
   const { assertCreditsAvailable } = useCreditGuard();
+  const incrementBusy = useAppModeStore((s) => s.incrementBusy);
+  const decrementBusy = useAppModeStore((s) => s.decrementBusy);
 
   // Version timeline snapshots from store
   const snapshots = useWorkflowStore((s) => s.snapshots);
@@ -137,7 +208,7 @@ export const ModernWorkflow: React.FC = () => {
 
       prevBlobUrlRef.current = url;
       setStlBlobUrl(url);
-      store.setHybridStlUrl(url);
+      setHybridStlUrl(url);
     }
     // No cleanup here — handled by unmount effect below
   }, [scadOutput]);
@@ -194,7 +265,7 @@ export const ModernWorkflow: React.FC = () => {
   const [hasAttemptedRecovery, setHasAttemptedRecovery] = useState(false);
 
   // Walkthrough auto-shows only once the editor is fully loaded (not recovering)
-  const walkthroughReady = store.currentStep === 'hybrid_preview' && !isRecoveringSession && !!stlBlobUrl;
+  const walkthroughReady = currentStep === 'hybrid_preview' && !isRecoveringSession && !!stlBlobUrl;
   const walkthrough = useWalkthrough(walkthroughReady);
 
   // Multi-model support state
@@ -234,6 +305,15 @@ export const ModernWorkflow: React.FC = () => {
     fetchModels();
   }, []);
 
+  // This workflow always sends an image — never leave a text-only model selected.
+  useEffect(() => {
+    const current = availableModels.find((m) => m.id === selectedModel);
+    if (current && !current.supports_vision) {
+      const fallback = availableModels.find((m) => m.supports_vision && m.available);
+      if (fallback) setSelectedModel(fallback.id);
+    }
+  }, [availableModels, selectedModel]);
+
   // Effect: Recover session from localStorage or URL on mount
   // IMPORTANT: Wait for Zustand hydration before attempting recovery
   useEffect(() => {
@@ -253,7 +333,7 @@ export const ModernWorkflow: React.FC = () => {
       const urlSessionId = urlParams.get('session');
 
       // Check store session (now safe to read after hydration)
-      const storeSessionId = store.hybridSessionId;
+      const storeSessionId = hybridSessionId;
 
       // Determine which session to load
       const sessionIdToLoad = urlSessionId || storeSessionId;
@@ -262,15 +342,15 @@ export const ModernWorkflow: React.FC = () => {
         urlSessionId,
         storeSessionId,
         sessionIdToLoad,
-        hasScadCode: !!store.scadCode,
+        hasScadCode: !!scadCode,
         hasStlBlobUrl: !!stlBlobUrl,
-        currentStep: store.currentStep,
+        currentStep: currentStep,
       });
 
       // Need to recover if:
       // 1. We have a session ID (from URL or store)
       // 2. Either we don't have code OR we don't have a compiled STL
-      const needsRecovery = sessionIdToLoad && (!store.scadCode || !stlBlobUrl);
+      const needsRecovery = sessionIdToLoad && (!scadCode || !stlBlobUrl);
 
       if (needsRecovery) {
         console.log('[Session Recovery] Attempting to recover session:', sessionIdToLoad);
@@ -283,7 +363,7 @@ export const ModernWorkflow: React.FC = () => {
             console.log('[Session Recovery] Session found on backend, restoring...');
 
             // Restore full session state
-            store.restoreSession({
+            restoreSession({
               session_id: session.session_id,
               scad_code: session.scad_code,
               parameters: session.parameters,
@@ -304,7 +384,7 @@ export const ModernWorkflow: React.FC = () => {
         } catch (error) {
           console.warn('[Session Recovery] Failed to recover session:', error);
           toast.error('Session not found. Please start fresh.');
-          store.clearPersistedSession();
+          clearPersistedSession();
           // Remove invalid session from URL
           if (urlSessionId) {
             window.history.replaceState({}, '', window.location.pathname);
@@ -314,11 +394,11 @@ export const ModernWorkflow: React.FC = () => {
         }
       }
       // If we have code but no STL, just recompile
-      else if (storeSessionId && store.scadCode && !stlBlobUrl) {
+      else if (storeSessionId && scadCode && !stlBlobUrl) {
         console.log('[Session Recovery] Have code, just need to recompile...');
         setIsRecoveringSession(true);
         try {
-          await compileScad(store.scadCode);
+          await compileScad(scadCode);
           toast.success('Model recompiled!');
         } catch (error) {
           console.warn('[Session Recovery] Failed to recompile:', error);
@@ -354,12 +434,12 @@ export const ModernWorkflow: React.FC = () => {
       step7_exporting: 7,
       completed: 7,
     };
-    return stepMap[store.currentStep] || 1;
+    return stepMap[currentStep] || 1;
   };
 
   // ===== HYBRID WORKFLOW (NeoCad-Style) - RECOMMENDED =====
   const handleHybridGenerate = async () => {
-    if (!store.uploadedFile) {
+    if (!uploadedFile) {
       toast.error('No file uploaded');
       return;
     }
@@ -372,14 +452,15 @@ export const ModernWorkflow: React.FC = () => {
     setLocalParameters([]);
 
     setShowWorkflowSelection(false);
-    store.setWorkflowMode('hybrid');
-    store.setCurrentStep('hybrid_generating');
+    setWorkflowMode('hybrid');
+    setCurrentStep('hybrid_generating');
+    incrementBusy();
 
     try {
       const modelName = availableModels.find(m => m.id === selectedModel)?.name || selectedModel;
       toast.loading(`${modelName} is generating OpenSCAD code...`, { id: 'hybrid-gen' });
 
-      const result = await hybridAPI.generateFromDrawing(store.uploadedFile, selectedModel);
+      const result = await hybridAPI.generateFromDrawing(uploadedFile, selectedModel);
 
       toast.dismiss('hybrid-gen');
 
@@ -389,9 +470,9 @@ export const ModernWorkflow: React.FC = () => {
 
       // Store hybrid session data
       console.log('[Generation] Storing session ID:', result.session_id);
-      store.setHybridSessionId(result.session_id);
-      store.setScadCode(result.scad_code);
-      store.setScadParameters(result.parameters);
+      setHybridSessionId(result.session_id);
+      setScadCode(result.scad_code);
+      setScadParameters(result.parameters);
       // Verify by getting fresh state (Zustand updates are synchronous)
       const verifyState = useWorkflowStore.getState();
       console.log('[Generation] Session stored. Fresh state verification:', verifyState.hybridSessionId);
@@ -440,7 +521,7 @@ export const ModernWorkflow: React.FC = () => {
       url.searchParams.set('session', result.session_id);
       window.history.replaceState({}, '', url.toString());
 
-      store.setCurrentStep('hybrid_preview');
+      setCurrentStep('hybrid_preview');
       toast.success('3D model generated! Review and export.');
     } catch (err: any) {
       toast.dismiss('hybrid-gen');
@@ -464,9 +545,9 @@ export const ModernWorkflow: React.FC = () => {
               toast.dismiss('timeout-recovery');
               toast.success('Model was generated! Recovering session...');
               const session = await hybridAPI.getSession(latest.session_id);
-              store.setHybridSessionId(latest.session_id);
-              store.setScadCode(session.scad_code);
-              store.setScadParameters(session.parameters);
+              setHybridSessionId(latest.session_id);
+              setScadCode(session.scad_code);
+              setScadParameters(session.parameters);
               setLocalParameters(session.parameters || []);
               setChatHistory(session.chat_history || []);
               toast.loading('Compiling 3D model...', { id: 'recovery-compile' });
@@ -475,7 +556,7 @@ export const ModernWorkflow: React.FC = () => {
               const url = new URL(window.location.href);
               url.searchParams.set('session', latest.session_id);
               window.history.replaceState({}, '', url.toString());
-              store.setCurrentStep('hybrid_preview');
+              setCurrentStep('hybrid_preview');
               toast.success('3D model recovered successfully!');
               return;
             }
@@ -486,10 +567,12 @@ export const ModernWorkflow: React.FC = () => {
         toast.dismiss('timeout-recovery');
         toast.error('The AI model took too long. Your model may still be processing — try refreshing in a moment.');
       } else {
-        store.setError(err.message || 'Hybrid generation failed');
+        setError(err.message || 'Hybrid generation failed');
         toast.error('Generation failed. Try again or use legacy workflow.');
       }
-      store.setCurrentStep('upload');
+      setCurrentStep('upload');
+    } finally {
+      decrementBusy();
     }
   };
 
@@ -519,7 +602,7 @@ export const ModernWorkflow: React.FC = () => {
 
       if (result.success) {
         const stepFullUrl = `${API_BASE}${result.step_url}`;
-        store.setHybridStepUrl(stepFullUrl);
+        setHybridStepUrl(stepFullUrl);
         // Trigger actual download
         const a = document.createElement('a');
         a.href = stepFullUrl;
@@ -553,7 +636,7 @@ export const ModernWorkflow: React.FC = () => {
     // CRITICAL: Always get fresh state to avoid stale closures
     const currentSessionId = useWorkflowStore.getState().hybridSessionId;
     console.log('[handleChatMessage] Called with session:', currentSessionId);
-    console.log('[handleChatMessage] Store reactive value:', store.hybridSessionId);
+    console.log('[handleChatMessage] Store reactive value:', hybridSessionId);
 
     if (!currentSessionId) {
       console.error('[handleChatMessage] No session ID! Cannot send message.');
@@ -587,12 +670,12 @@ export const ModernWorkflow: React.FC = () => {
       if (result.success) {
         // Update chat history
         setChatHistory(result.chat_history);
-        store.setChatHistory(result.chat_history); // Also update store for persistence
+        useWorkflowStore.getState().setChatHistory(result.chat_history); // persist to store
         setCanUndo(result.can_undo);
 
         // Update code and parameters
-        store.setScadCode(result.scad_code);
-        store.setScadParameters(result.parameters);
+        setScadCode(result.scad_code);
+        setScadParameters(result.parameters);
         setLocalParameters(result.parameters);
 
         // Recompile with new code
@@ -616,8 +699,8 @@ export const ModernWorkflow: React.FC = () => {
           if (session.scad_code && session.scad_code !== currentCode) {
             toast.dismiss('refine-recovery');
             toast.success('Refinement completed! Recovering...');
-            store.setScadCode(session.scad_code);
-            store.setScadParameters(session.parameters);
+            setScadCode(session.scad_code);
+            setScadParameters(session.parameters);
             setLocalParameters(session.parameters || []);
             setChatHistory(session.chat_history || []);
             await compileScad(session.scad_code);
@@ -645,8 +728,8 @@ export const ModernWorkflow: React.FC = () => {
       const result = await hybridAPI.undoChange(currentSessionId);
 
       if (result.success) {
-        store.setScadCode(result.scad_code);
-        store.setScadParameters(result.parameters);
+        setScadCode(result.scad_code);
+        setScadParameters(result.parameters);
         setLocalParameters(result.parameters);
         setCanUndo(result.can_undo);
 
@@ -741,8 +824,8 @@ export const ModernWorkflow: React.FC = () => {
       console.log('[handleParameterCommit] New code preview:', result.scad_code?.substring(0, 300));
 
       if (result.success) {
-        store.setScadCode(result.scad_code);
-        store.setScadParameters(result.parameters);
+        setScadCode(result.scad_code);
+        setScadParameters(result.parameters);
         setLocalParameters(result.parameters);
 
         // Recompile with updated parameters
@@ -766,7 +849,7 @@ export const ModernWorkflow: React.FC = () => {
   // Reset parameters to defaults
   const handleResetParameters = async () => {
     const defaults: Record<string, number | boolean> = {};
-    store.scadParameters.forEach((p: any) => {
+    scadParameters.forEach((p: any) => {
       defaults[p.name] = p.defaultValue ?? p.value;
     });
 
@@ -785,7 +868,7 @@ export const ModernWorkflow: React.FC = () => {
       toast.loading('Compiling edited code...', { id: 'compile-edit' });
 
       // Update store with new code
-      store.setScadCode(editableCode);
+      setScadCode(editableCode);
 
       // Recompile using WASM
       await compileScad(editableCode);
@@ -818,7 +901,7 @@ export const ModernWorkflow: React.FC = () => {
       }
 
       if (newParams.length > 0) {
-        store.setScadParameters(newParams);
+        setScadParameters(newParams);
         setLocalParameters(newParams);
       }
 
@@ -833,8 +916,8 @@ export const ModernWorkflow: React.FC = () => {
 
   // Sync local parameters when store parameters change
   useEffect(() => {
-    setLocalParameters(store.scadParameters as HybridParameter[]);
-  }, [store.scadParameters]);
+    setLocalParameters(scadParameters as HybridParameter[]);
+  }, [scadParameters]);
 
   // State for workflow selection visibility
   const [showWorkflowSelection, setShowWorkflowSelection] = useState(false);
@@ -856,10 +939,10 @@ export const ModernWorkflow: React.FC = () => {
       type: mime,
     });
 
-    store.setUploadedFile(processedFile);
-    store.setUploadedImagePreview(processedImageData);
-    store.setAnnotatedImageUrl(processedImageData);
-    store.setError(null);
+    setUploadedFile(processedFile);
+    setUploadedImagePreview(processedImageData);
+    setAnnotatedImageUrl(processedImageData);
+    setError(null);
 
     // Show workflow selection instead of immediately creating session
     setShowWorkflowSelection(true);
@@ -868,7 +951,7 @@ export const ModernWorkflow: React.FC = () => {
 
   // Start legacy workflow (7-step)
   const handleStartLegacyWorkflow = async () => {
-    if (!store.uploadedFile) return;
+    if (!uploadedFile) return;
 
     // Clear chat history when starting a new workflow
     setChatHistory([]);
@@ -877,12 +960,12 @@ export const ModernWorkflow: React.FC = () => {
     setShowWorkflowSelection(false);
 
     try {
-      const result = await correctFlowAPI.createManualSession(store.uploadedFile);
-      store.setSessionId(result.session_id);
-      store.setCurrentStep('step2_confirm_views');
+      const result = await correctFlowAPI.createManualSession(uploadedFile);
+      setSessionId(result.session_id);
+      setCurrentStep('step2_confirm_views');
       toast.success('Starting 7-step workflow. Now crop and label views.');
     } catch (err: any) {
-      store.setError(err.message || 'An unexpected error occurred');
+      setError(err.message || 'An unexpected error occurred');
       toast.error('Failed to create session');
     }
   };
@@ -892,7 +975,8 @@ export const ModernWorkflow: React.FC = () => {
   };
 
   const handleBatchCropComplete = async (views: CroppedView[]) => {
-    if (!store.sessionId || !store.annotatedImageUrl) {
+    const sessionId = useWorkflowStore.getState().sessionId;
+    if (!sessionId || !annotatedImageUrl) {
       toast.error('Session or image not found');
       return;
     }
@@ -940,7 +1024,8 @@ export const ModernWorkflow: React.FC = () => {
   };
 
   const handleConfirmAndContinue = async () => {
-    if (!store.sessionId) return;
+    const sessionId = useWorkflowStore.getState().sessionId;
+    if (!sessionId) return;
 
     const confirmedViews = detectedViews.filter((v) => viewConfirmations[v.id]);
     if (confirmedViews.length === 0) {
@@ -952,10 +1037,11 @@ export const ModernWorkflow: React.FC = () => {
   };
 
   const handleViewsConfirmed = async (views: any[]) => {
-    if (!store.sessionId) return;
+    const sessionId = useWorkflowStore.getState().sessionId;
+    if (!sessionId) return;
 
     try {
-      store.setCurrentStep('step3_extracting');
+      setCurrentStep('step3_extracting');
 
       // Normalize bbox format - convert {x, y, width, height} to [x, y, width, height]
       const normalizedViews = views.map((v) => {
@@ -973,45 +1059,46 @@ export const ModernWorkflow: React.FC = () => {
       });
 
       await correctFlowAPI.step2ConfirmViews({
-        session_id: store.sessionId,
+        session_id: sessionId,
         views: normalizedViews,
       });
 
-      const result = await correctFlowAPI.step3ExtractDimensions(store.sessionId);
-      store.setDimensionsByView(result.dimensions_by_view);
+      const result = await correctFlowAPI.step3ExtractDimensions(sessionId);
+      setDimensionsByView(result.dimensions_by_view);
 
       // Fetch dimension overlays for visualization
       const overlays: Record<string, string> = {};
       for (const viewId of Object.keys(result.dimensions_by_view)) {
         try {
-          const vizData = await correctFlowAPI.getDimensionOverlay(store.sessionId, viewId);
+          const vizData = await correctFlowAPI.getDimensionOverlay(sessionId, viewId);
           overlays[viewId] = vizData.annotated;
         } catch (err) {
           console.warn(`Failed to load overlay for ${viewId}:`, err);
         }
       }
-      store.setDimensionOverlays(overlays);
+      setDimensionOverlays(overlays);
 
-      store.setCurrentStep('step3_review_dimensions');
+      setCurrentStep('step3_review_dimensions');
       toast.success(`Extracted ${result.total_dimensions} dimensions!`);
     } catch (err: any) {
-      store.setError(err.message || 'An unexpected error occurred');
+      setError(err.message || 'An unexpected error occurred');
       toast.error('Failed to extract dimensions');
     }
   };
 
   const handleStep4Interpret = async () => {
-    if (!store.sessionId) return;
+    const sessionId = useWorkflowStore.getState().sessionId;
+    if (!sessionId) return;
 
     try {
-      store.setCurrentStep('step4_interpreting');
-      const result = await correctFlowAPI.step4InterpretDimensions(store.sessionId);
-      store.setPartType(result.part_type);
-      store.setWarnings([...store.warnings, ...(result.warnings || [])]);
-      store.setCurrentStep('step5_generating');
+      setCurrentStep('step4_interpreting');
+      const result = await correctFlowAPI.step4InterpretDimensions(sessionId);
+      setPartType(result.part_type);
+      setWarnings([...warnings, ...(result.warnings || [])]);
+      setCurrentStep('step5_generating');
       toast.success(`Part identified as: ${result.part_type}`);
     } catch (err: any) {
-      store.setError(err.message || 'An unexpected error occurred');
+      setError(err.message || 'An unexpected error occurred');
       toast.error('Failed to interpret dimensions');
     }
   };
@@ -1021,24 +1108,25 @@ export const ModernWorkflow: React.FC = () => {
     // Pre-flight credit check
     if (!(await assertCreditsAvailable())) return;
 
-    store.setWorkflowMode('quick');
+    setWorkflowMode('quick');
     await handleStep4Interpret();
 
-    if (!store.sessionId) return;
+    const sessionId = useWorkflowStore.getState().sessionId;
+    if (!sessionId) return;
 
     try {
-      store.setCurrentStep('step5_generating');
-      const result = await correctFlowAPI.step5GenerateSkeleton(store.sessionId);
-      store.setSkeletonId(result.skeleton_id);
-      store.setSkeletonPreviewUrl(`${API_BASE}${result.preview_url}`);
+      setCurrentStep('step5_generating');
+      const result = await correctFlowAPI.step5GenerateSkeleton(sessionId);
+      setSkeletonId(result.skeleton_id);
+      setSkeletonPreviewUrl(`${API_BASE}${result.preview_url}`);
       if (result.stl_preview_url) {
-        store.setSkeletonStlUrl(`${API_BASE}${result.stl_preview_url}`);
+        setSkeletonStlUrl(`${API_BASE}${result.stl_preview_url}`);
       }
-      store.setCurrentStep('step6_editing');
+      setCurrentStep('step6_editing');
       toast.success('3D skeleton generated!');
     } catch (err: any) {
-      store.setError(err.message || 'An unexpected error occurred');
-      store.setCurrentStep('error');
+      setError(err.message || 'An unexpected error occurred');
+      setCurrentStep('error');
       toast.error('Failed to generate 3D model');
     }
   };
@@ -1049,26 +1137,27 @@ export const ModernWorkflow: React.FC = () => {
     setChatHistory([]);
     setLocalParameters([]);
 
-    store.setWorkflowMode('detailed');
+    setWorkflowMode('detailed');
     await handleExtractSketches();
   };
 
   const handleExtractSketches = async () => {
-    if (!store.sessionId) return;
+    const sessionId = useWorkflowStore.getState().sessionId;
+    if (!sessionId) return;
 
     try {
-      store.setCurrentStep('step3_5_extracting_sketches');
+      setCurrentStep('step3_5_extracting_sketches');
       toast.loading('Extracting sketches from dimensions...', { id: 'sketch-extract' });
 
-      const result = await correctFlowAPI.step3_5ExtractSketches(store.sessionId);
+      const result = await correctFlowAPI.step3_5ExtractSketches(sessionId);
 
       // DEBUG: Log the raw response
       console.log('[Debug] Extract sketches response:', JSON.stringify(result, null, 2));
 
       // Store the raw response - the structure is:
       // { view_id: { sketches: [...], overlay_image, analyses, success, warnings } }
-      store.setSketchesByView(result.sketches_by_view || {});
-      store.setPartType(result.part_type || 'unknown');
+      setSketchesByView(result.sketches_by_view || {});
+      setPartType(result.part_type || 'unknown');
 
       // Auto-confirm all sketches by default - use sketch_id as key
       const confirmations: Record<string, boolean> = {};
@@ -1079,10 +1168,10 @@ export const ModernWorkflow: React.FC = () => {
           confirmations[sketchId] = true;
         });
       });
-      store.setSketchConfirmations(confirmations);
+      setSketchConfirmations(confirmations);
 
       toast.dismiss('sketch-extract');
-      store.setCurrentStep('step3_5_confirm_sketches');
+      setCurrentStep('step3_5_confirm_sketches');
 
       const totalSketches = Object.values(result.sketches_by_view || {}).reduce(
         (sum: number, v: any) => sum + (v?.sketches?.length || 0), 0
@@ -1090,7 +1179,7 @@ export const ModernWorkflow: React.FC = () => {
       toast.success(`Extracted ${totalSketches} sketches from ${Object.keys(result.sketches_by_view || {}).length} views!`);
     } catch (err: any) {
       toast.dismiss('sketch-extract');
-      store.setError(err.message || 'An unexpected error occurred');
+      setError(err.message || 'An unexpected error occurred');
       toast.error('Failed to extract sketches');
       // Fallback to quick generate
       toast('Falling back to quick generate...', { icon: 'ℹ️' });
@@ -1099,7 +1188,8 @@ export const ModernWorkflow: React.FC = () => {
   };
 
   const handleConfirmSketches = async () => {
-    if (!store.sessionId) return;
+    const sessionId = useWorkflowStore.getState().sessionId;
+    if (!sessionId) return;
 
     try {
       // Build confirmations array from store - use actual sketch_ids
@@ -1108,15 +1198,15 @@ export const ModernWorkflow: React.FC = () => {
       const confirmations: any[] = [];
 
       // Iterate through sketches and build proper confirmations
-      Object.entries(store.sketchesByView).forEach(([viewId, viewData]: [string, any]) => {
+      Object.entries(sketchesByView).forEach(([viewId, viewData]: [string, any]) => {
         const sketches = viewData?.sketches || [];
         sketches.forEach((sketch: any, idx: number) => {
           const sketchId = sketch.sketch_id || `sketch_${viewId}_${idx}`;
 
           // Only include confirmed sketches
-          if (store.sketchConfirmations[sketchId]) {
+          if (sketchConfirmations[sketchId]) {
             const operation = sketchOperations[sketchId] || 'extrude';
-            const depth = sketchDepths[sketchId] ?? (store.dimensionsByView[viewId]?.[0]?.value || 50.0);
+            const depth = sketchDepths[sketchId] ?? (dimensionsByView[viewId]?.[0]?.value || 50.0);
 
             confirmations.push({
               sketch_id: sketchId,
@@ -1136,28 +1226,29 @@ export const ModernWorkflow: React.FC = () => {
       // DEBUG: Log confirmations being sent
       console.log('[Debug] Sending confirmations:', JSON.stringify(confirmations, null, 2));
 
-      await correctFlowAPI.step3_5ConfirmSketches(store.sessionId, confirmations);
+      await correctFlowAPI.step3_5ConfirmSketches(sessionId, confirmations);
       toast.success('Sketches confirmed!');
 
       // Proceed to build feature tree
       await handleBuildFeatureTree();
     } catch (err: any) {
-      store.setError(err.message || 'An unexpected error occurred');
+      setError(err.message || 'An unexpected error occurred');
       toast.error('Failed to confirm sketches');
     }
   };
 
   const handleBuildFeatureTree = async () => {
-    if (!store.sessionId) return;
+    const sessionId = useWorkflowStore.getState().sessionId;
+    if (!sessionId) return;
 
     try {
-      store.setCurrentStep('step4_building_feature_tree');
+      setCurrentStep('step4_building_feature_tree');
       toast.loading('Building feature tree...', { id: 'feature-tree' });
 
-      const result = await correctFlowAPI.step4BuildFeatureTree(store.sessionId);
+      const result = await correctFlowAPI.step4BuildFeatureTree(sessionId);
 
-      store.setFeatureTree(result.feature_tree || result);
-      store.setWarnings([...store.warnings, ...(result.warnings || [])]);
+      setFeatureTree(result.feature_tree || result);
+      setWarnings([...warnings, ...(result.warnings || [])]);
 
       toast.dismiss('feature-tree');
       toast.success(`Feature tree built with ${result.feature_tree?.features?.length || 0} features!`);
@@ -1166,7 +1257,7 @@ export const ModernWorkflow: React.FC = () => {
       await handleGenerateFromFeatureTree();
     } catch (err: any) {
       toast.dismiss('feature-tree');
-      store.setError(err.message || 'An unexpected error occurred');
+      setError(err.message || 'An unexpected error occurred');
       toast.error('Failed to build feature tree');
       // Fallback to quick generate
       toast('Falling back to quick generate...', { icon: 'ℹ️' });
@@ -1176,28 +1267,29 @@ export const ModernWorkflow: React.FC = () => {
 
   // Use OpenSCAD for detailed workflow (recommended approach)
   const handleGenerateWithOpenSCAD = async () => {
-    if (!store.sessionId) return;
+    const sessionId = useWorkflowStore.getState().sessionId;
+    if (!sessionId) return;
 
     // Pre-flight credit check
     if (!(await assertCreditsAvailable())) return;
 
     try {
-      store.setCurrentStep('step5_generating');
+      setCurrentStep('step5_generating');
       const modelName = availableModels.find(m => m.id === selectedModel)?.name || selectedModel;
       toast.loading(`${modelName} generating 3D model...`, { id: 'generate-3d' });
 
       // Use OpenSCAD generation which produces better results - pass selected model
-      const result = await correctFlowAPI.step5GenerateOpenSCAD(store.sessionId, selectedModel);
+      const result = await correctFlowAPI.step5GenerateOpenSCAD(sessionId, selectedModel);
 
       if (result.success && result.scad_code) {
         // Store the OpenSCAD code
-        store.setScadCode(result.scad_code);
-        store.setScadParameters(result.parameters || []);
+        setScadCode(result.scad_code);
+        setScadParameters(result.parameters || []);
         setLocalParameters(result.parameters || []);
 
         // Switch to hybrid preview mode to show the model
-        store.setHybridSessionId(store.sessionId);
-        store.setWorkflowMode('hybrid');
+        setHybridSessionId(sessionId);
+        setWorkflowMode('hybrid');
 
         // Compile with OpenSCAD WASM
         toast.dismiss('generate-3d');
@@ -1210,7 +1302,7 @@ export const ModernWorkflow: React.FC = () => {
         // Validate the generated model against sketches and dimensions
         try {
           toast.loading('Validating model...', { id: 'validate' });
-          const validation = await correctFlowAPI.step5Validate(store.sessionId);
+          const validation = await correctFlowAPI.step5Validate(sessionId);
           toast.dismiss('validate');
 
           if (validation.validation_passed) {
@@ -1230,12 +1322,12 @@ export const ModernWorkflow: React.FC = () => {
           // Don't block the flow if validation fails
         }
 
-        store.setCurrentStep('hybrid_preview');
+        setCurrentStep('hybrid_preview');
         toast.success('3D model generated with AI!');
 
         // Fetch reference crops from the session (they were stored during generation)
         try {
-          const session = await hybridAPI.getSession(store.sessionId);
+          const session = await hybridAPI.getSession(sessionId);
           if (session.reference_crops && session.reference_crops.length > 0) {
             setReferenceCrops(session.reference_crops);
             console.log(`[Detailed Workflow] Loaded ${session.reference_crops.length} reference crops`);
@@ -1246,7 +1338,7 @@ export const ModernWorkflow: React.FC = () => {
 
         // Update URL with session ID for recovery
         const url = new URL(window.location.href);
-        url.searchParams.set('session', store.sessionId);
+        url.searchParams.set('session', sessionId);
         window.history.replaceState({}, '', url.toString());
       } else {
         throw new Error(result.message || 'OpenSCAD generation failed');
@@ -1260,21 +1352,21 @@ export const ModernWorkflow: React.FC = () => {
       toast('Trying alternative generation method...', { icon: 'ℹ️' });
 
       try {
-        const result = await correctFlowAPI.step5GenerateFromFeatureTree(store.sessionId);
+        const result = await correctFlowAPI.step5GenerateFromFeatureTree(sessionId);
 
-        store.setSkeletonId(result.skeleton_id || result.model_id);
+        setSkeletonId(result.skeleton_id || result.model_id);
         if (result.preview_url) {
-          store.setSkeletonPreviewUrl(`${API_BASE}${result.preview_url}`);
+          setSkeletonPreviewUrl(`${API_BASE}${result.preview_url}`);
         }
         if (result.stl_preview_url) {
-          store.setSkeletonStlUrl(`${API_BASE}${result.stl_preview_url}`);
+          setSkeletonStlUrl(`${API_BASE}${result.stl_preview_url}`);
         }
 
-        store.setCurrentStep('step6_editing');
+        setCurrentStep('step6_editing');
         toast.success('3D model generated (fallback method)');
       } catch (fallbackErr: any) {
-        store.setError(fallbackErr.message || 'An unexpected error occurred');
-        store.setCurrentStep('error');
+        setError(fallbackErr.message || 'An unexpected error occurred');
+        setCurrentStep('error');
         toast.error('Failed to generate 3D model');
       }
     }
@@ -1286,7 +1378,7 @@ export const ModernWorkflow: React.FC = () => {
     lines.push('Use these exact confirmed dimensions and context to generate a precise 3D model:\n');
 
     // Confirmed views
-    const confirmedViews = Object.entries(store.viewConfirmations || {})
+    const confirmedViews = Object.entries(useWorkflowStore.getState().viewConfirmations || {})
       .filter(([, confirmed]) => confirmed)
       .map(([id]) => id);
     if (confirmedViews.length > 0) {
@@ -1294,7 +1386,7 @@ export const ModernWorkflow: React.FC = () => {
     }
 
     // All extracted dimensions per view
-    Object.entries(store.dimensionsByView).forEach(([viewId, dims]) => {
+    Object.entries(dimensionsByView).forEach(([viewId, dims]) => {
       const dimArray = Array.isArray(dims) ? dims : (dims as any)?.dimensions || [];
       if (dimArray.length > 0) {
         lines.push(`\nDimensions for view "${viewId}":`);
@@ -1309,13 +1401,13 @@ export const ModernWorkflow: React.FC = () => {
     });
 
     // Part type
-    if (store.partType) {
-      lines.push(`\nDetected part type: ${store.partType.replace(/_/g, ' ')}`);
+    if (partType) {
+      lines.push(`\nDetected part type: ${partType.replace(/_/g, ' ')}`);
     }
 
     // Feature tree
-    if (store.featureTree) {
-      const features = store.featureTree.features || [];
+    if (useWorkflowStore.getState().featureTree) {
+      const features = useWorkflowStore.getState().featureTree.features || [];
       if (features.length > 0) {
         lines.push(`\nFeature tree (${features.length} features):`);
         features.forEach((f: any, i: number) => {
@@ -1325,7 +1417,7 @@ export const ModernWorkflow: React.FC = () => {
     }
 
     // Sketch confirmations
-    const confirmedSketches = Object.entries(store.sketchConfirmations)
+    const confirmedSketches = Object.entries(sketchConfirmations)
       .filter(([, confirmed]) => confirmed)
       .map(([id]) => {
         const op = sketchOperations[id] || 'extrude';
@@ -1343,7 +1435,7 @@ export const ModernWorkflow: React.FC = () => {
 
   // Generate with enriched context: use hybrid API + structured context from 7 steps
   const handleGenerateWithEnrichedContext = async () => {
-    if (!store.uploadedFile) {
+    if (!uploadedFile) {
       // No file in memory — fall back to session-based generation
       console.warn('[EnrichedContext] No uploadedFile, falling back to correctFlow OpenSCAD');
       await handleGenerateWithOpenSCAD();
@@ -1351,21 +1443,21 @@ export const ModernWorkflow: React.FC = () => {
     }
 
     try {
-      store.setCurrentStep('step5_generating');
+      setCurrentStep('step5_generating');
       const modelName = availableModels.find(m => m.id === selectedModel)?.name || selectedModel;
       toast.loading(`${modelName} generating 3D model...`, { id: 'enriched-gen' });
 
       // Step 1: Use proven hybrid API endpoint
-      const result = await hybridAPI.generateFromDrawing(store.uploadedFile, selectedModel);
+      const result = await hybridAPI.generateFromDrawing(uploadedFile, selectedModel);
 
       if (!result.success) {
         throw new Error(result.error || 'Generation failed');
       }
 
       // Store session data
-      store.setHybridSessionId(result.session_id);
-      store.setScadCode(result.scad_code);
-      store.setScadParameters(result.parameters);
+      setHybridSessionId(result.session_id);
+      setScadCode(result.scad_code);
+      setScadParameters(result.parameters);
       setLocalParameters(result.parameters || []);
 
       toast.dismiss('enriched-gen');
@@ -1376,8 +1468,8 @@ export const ModernWorkflow: React.FC = () => {
       toast.dismiss('compile-stl');
 
       // Switch to hybrid preview right away so user sees the model
-      store.setWorkflowMode('hybrid');
-      store.setCurrentStep('hybrid_preview');
+      setWorkflowMode('hybrid');
+      setCurrentStep('hybrid_preview');
 
       // Update URL with session ID
       const url = new URL(window.location.href);
@@ -1393,8 +1485,8 @@ export const ModernWorkflow: React.FC = () => {
 
       hybridAPI.chatRefine(result.session_id, contextSummary).then((refinedResult) => {
         if (refinedResult.success) {
-          store.setScadCode(refinedResult.scad_code);
-          store.setScadParameters(refinedResult.parameters);
+          setScadCode(refinedResult.scad_code);
+          setScadParameters(refinedResult.parameters);
           setLocalParameters(refinedResult.parameters || []);
           setChatHistory(refinedResult.chat_history || []);
 
@@ -1425,25 +1517,26 @@ export const ModernWorkflow: React.FC = () => {
   };
 
   const handleStep7Export = async () => {
-    if (!store.sessionId) return;
+    const sessionId = useWorkflowStore.getState().sessionId;
+    if (!sessionId) return;
 
     try {
-      store.setCurrentStep('step7_exporting');
+      setCurrentStep('step7_exporting');
       const result = await correctFlowAPI.step7Export({
-        session_id: store.sessionId,
+        session_id: sessionId,
         formats: ['step', 'iges', 'stl'],
       });
-      store.setExportUrls(result.downloads);
-      store.setCurrentStep('completed');
+      setExportUrls(result.downloads);
+      setCurrentStep('completed');
       toast.success('Export complete!');
     } catch (err: any) {
-      store.setError(err.message || 'An unexpected error occurred');
+      setError(err.message || 'An unexpected error occurred');
       toast.error('Failed to export files');
     }
   };
 
   const handleReset = () => {
-    store.reset();
+    reset();
     setShowWorkflowSelection(false);
     setDetectedViews([]);
     setCroppedViewUrls({});
@@ -1492,10 +1585,10 @@ export const ModernWorkflow: React.FC = () => {
             </div>
             <div className="flex items-center gap-1.5 md:gap-3 flex-shrink-0">
               {/* Tour button — always visible when in editor */}
-              {store.currentStep === 'hybrid_preview' && (
+              {currentStep === 'hybrid_preview' && (
                 <WalkthroughTrigger onClick={walkthrough.open} />
               )}
-              {store.currentStep !== 'upload' && (
+              {currentStep !== 'upload' && (
                 <button
                   onClick={handleReset}
                   className="p-2 rounded-lg hover:bg-[var(--bg-elevated)] transition-colors text-[var(--text-muted)] hover:text-[var(--text-primary)] md:hidden"
@@ -1504,7 +1597,7 @@ export const ModernWorkflow: React.FC = () => {
                   <Undo2 className="w-4 h-4" />
                 </button>
               )}
-              {store.currentStep !== 'upload' && (
+              {currentStep !== 'upload' && (
                 <Button variant="ghost" size="sm" onClick={handleReset} className="hidden md:flex">
                   Reset Workflow
                 </Button>
@@ -1546,14 +1639,14 @@ export const ModernWorkflow: React.FC = () => {
 
       <div className="max-w-7xl mx-auto px-3 md:px-6 py-4 md:py-8">
         {/* Step Progress */}
-        {store.currentStep !== 'upload' && (
+        {currentStep !== 'upload' && (
           <StepProgress steps={workflowSteps} currentStep={getCurrentStepNumber()} />
         )}
 
         {/* Main Content */}
         <AnimatePresence mode="wait">
           {/* STEP 1: Upload */}
-          {store.currentStep === 'upload' && (
+          {currentStep === 'upload' && (
             <motion.div
               key="upload"
               initial={{ opacity: 0, y: 20 }}
@@ -1580,7 +1673,7 @@ export const ModernWorkflow: React.FC = () => {
               </Suspense>
 
               {/* Workflow Mode Selection - Shows after perspective correction */}
-              {showWorkflowSelection && store.uploadedFile && (
+              {showWorkflowSelection && uploadedFile && (
                 <motion.div
                   initial={{ opacity: 0, y: 20 }}
                   animate={{ opacity: 1, y: 0 }}
@@ -1594,11 +1687,11 @@ export const ModernWorkflow: React.FC = () => {
                       </h3>
 
                       {/* Preview of processed image */}
-                      {store.uploadedImagePreview && (
+                      {uploadedImagePreview && (
                         <div className="mb-6 bg-[var(--bg-elevated)] rounded-xl p-4">
                           <p className="text-sm text-[var(--text-muted)] mb-2 font-medium">Your processed drawing:</p>
                           <img
-                            src={store.uploadedImagePreview}
+                            src={uploadedImagePreview}
                             alt="Processed drawing"
                             className="max-h-48 mx-auto rounded-lg border-2 border-[var(--border-default)]"
                           />
@@ -1644,9 +1737,9 @@ export const ModernWorkflow: React.FC = () => {
                                   <option
                                     key={model.id}
                                     value={model.id}
-                                    disabled={!model.available}
+                                    disabled={!model.available || !model.supports_vision}
                                   >
-                                    {model.name} {!model.available && '(API key not set)'}
+                                    {modelOptionLabel(model)}{!model.available ? ' (API key not set)' : ''}
                                   </option>
                                 ))
                               ) : (
@@ -1697,7 +1790,7 @@ export const ModernWorkflow: React.FC = () => {
           )}
 
           {/* HYBRID: Generating (Cinematic Loader) */}
-          {store.currentStep === 'hybrid_generating' && (
+          {currentStep === 'hybrid_generating' && (
             <motion.div
               key="hybrid-generating"
               initial={{ opacity: 0, y: 20 }}
@@ -1709,7 +1802,7 @@ export const ModernWorkflow: React.FC = () => {
           )}
 
           {/* HYBRID: Preview & Edit - Tabbed Side Panel Layout */}
-          {store.currentStep === 'hybrid_preview' && (
+          {currentStep === 'hybrid_preview' && (
             <motion.div
               key="hybrid-preview"
               initial={{ opacity: 0, y: 20 }}
@@ -1748,9 +1841,9 @@ export const ModernWorkflow: React.FC = () => {
                   </Button>
 
                   {/* SCAD download */}
-                  {store.hybridSessionId && (
+                  {hybridSessionId && (
                     <a
-                      href={hybridAPI.getScadUrl(store.hybridSessionId)}
+                      href={hybridAPI.getScadUrl(hybridSessionId)}
                       download
                       className="hidden md:flex px-3 py-2 bg-[var(--bg-elevated)] hover:bg-[var(--bg-card)] border border-[var(--border-subtle)] rounded-xl text-sm text-[var(--text-secondary)] items-center gap-2 transition-colors"
                     >
@@ -1860,7 +1953,7 @@ export const ModernWorkflow: React.FC = () => {
                       onModelUpdated={(url) => {
                         // When model is edited via CAD operations, update the STL viewer
                         setStlBlobUrl(url);
-                        store.setHybridStlUrl(url);
+                        setHybridStlUrl(url);
                       }}
                     />
                   )}
@@ -1883,7 +1976,7 @@ export const ModernWorkflow: React.FC = () => {
                         { id: 'params' as const, label: 'Params', icon: Sliders, tour: 'params-tab' },
                         { id: 'code' as const, label: 'Code', icon: Code2, tour: 'code-tab' },
                         { id: 'analysis' as const, label: 'Analysis', icon: BarChart3, tour: undefined },
-                        ...(store.uploadedImagePreview ? [{ id: 'reference' as const, label: 'Ref', icon: Image, tour: undefined }] : []),
+                        ...(uploadedImagePreview ? [{ id: 'reference' as const, label: 'Ref', icon: Image, tour: undefined }] : []),
                       ].map((tab) => (
                         <button
                           key={tab.id}
@@ -1920,7 +2013,7 @@ export const ModernWorkflow: React.FC = () => {
                                     className="relative group aspect-square bg-[var(--bg-elevated)] rounded-lg border border-[var(--border-default)] overflow-hidden"
                                   >
                                     <img
-                                      src={hybridAPI.getCropUrl(store.hybridSessionId || '', crop.id)}
+                                      src={hybridAPI.getCropUrl(hybridSessionId || '', crop.id)}
                                       alt={crop.name}
                                       className="w-full h-full object-cover"
                                     />
@@ -1967,10 +2060,10 @@ export const ModernWorkflow: React.FC = () => {
                               availableCrops={referenceCrops.map(crop => ({
                                 id: crop.id,
                                 type: crop.name,
-                                url: hybridAPI.getCropUrl(store.hybridSessionId || '', crop.id),
+                                url: hybridAPI.getCropUrl(hybridSessionId || '', crop.id),
                               }))}
                               errorMessage={scadError?.message}
-                              sessionId={store.hybridSessionId || undefined}
+                              sessionId={hybridSessionId || undefined}
                             />
                           </div>
                         </div>
@@ -1991,7 +2084,7 @@ export const ModernWorkflow: React.FC = () => {
                       {sidePanel === 'code' && (
                         <div className="flex-1 overflow-hidden flex flex-col min-h-0">
                           <CodeEditor
-                            code={isCodeEditing ? editableCode : (store.scadCode || '')}
+                            code={isCodeEditing ? editableCode : (scadCode || '')}
                             onCodeChange={(code) => {
                               setEditableCode(code);
                               setIsCodeEditing(true);
@@ -2000,7 +2093,7 @@ export const ModernWorkflow: React.FC = () => {
                               setEditableCode(code);
                               setIsCodeEditing(true);
                               await compileScad(code);
-                              store.setScadCode(code);
+                              setScadCode(code);
                               setIsCodeEditing(false);
                             }}
                             error={scadError ? { message: scadError.message } : undefined}
@@ -2014,11 +2107,11 @@ export const ModernWorkflow: React.FC = () => {
                         </div>
                       )}
 
-                      {sidePanel === 'reference' && store.uploadedImagePreview && (
+                      {sidePanel === 'reference' && uploadedImagePreview && (
                         <div className="flex-1 overflow-auto p-3">
                           <div className="bg-[var(--bg-elevated)] rounded-lg p-2 border border-[var(--border-subtle)]">
                             <ImageMagnifier
-                              src={store.uploadedImagePreview}
+                              src={uploadedImagePreview}
                               alt="Reference drawing"
                               magnifierHeight={250}
                               magnifierWidth={250}
@@ -2038,7 +2131,7 @@ export const ModernWorkflow: React.FC = () => {
           )}
 
           {/* STEP 2: Crop Views */}
-          {store.currentStep === 'step2_confirm_views' && (
+          {currentStep === 'step2_confirm_views' && (
             <motion.div
               key="crop"
               initial={{ opacity: 0, y: 20 }}
@@ -2083,13 +2176,13 @@ export const ModernWorkflow: React.FC = () => {
                   </div>
 
                   {/* Show the scanned/processed image */}
-                  {store.annotatedImageUrl && detectedViews.length === 0 && (
+                  {annotatedImageUrl && detectedViews.length === 0 && (
                     <div className="bg-[var(--bg-elevated)]/50 rounded-xl p-6 border-2 border-[var(--border-default)] mb-6">
                       <h4 className="font-bold text-lg text-[var(--text-secondary)] mb-4">
                         Your Scanned Drawing:
                       </h4>
                       <img
-                        src={store.annotatedImageUrl}
+                        src={annotatedImageUrl}
                         alt="Scanned drawing"
                         className="w-full rounded-lg shadow-lg border-2 border-[var(--border-strong)]"
                       />
@@ -2101,13 +2194,13 @@ export const ModernWorkflow: React.FC = () => {
                   )}
 
                   {/* Scanned image (when views exist) */}
-                  {detectedViews.length > 0 && store.annotatedImageUrl && (
+                  {detectedViews.length > 0 && annotatedImageUrl && (
                     <div className="bg-[var(--bg-elevated)]/50 rounded-xl p-6 border-2 border-[var(--border-default)] mb-6">
                       <h4 className="font-bold text-lg text-[var(--text-secondary)] mb-4">
                         Your Scanned Drawing:
                       </h4>
                       <img
-                        src={store.annotatedImageUrl}
+                        src={annotatedImageUrl}
                         alt="Scanned drawing"
                         className="w-full rounded-lg shadow-lg border-2 border-[var(--border-strong)]"
                       />
@@ -2184,7 +2277,7 @@ export const ModernWorkflow: React.FC = () => {
               </Card>
 
               {/* Manual Crop Modal */}
-              {isManualCropMode && store.annotatedImageUrl && (
+              {isManualCropMode && annotatedImageUrl && (
                 <div className="fixed inset-0 bg-black/50 backdrop-blur-sm flex items-center justify-center z-50 p-4">
                   <div className="bg-[var(--bg-surface)] rounded-2xl shadow-2xl max-w-6xl w-full max-h-[90vh] overflow-auto">
                     <div className="p-6">
@@ -2192,7 +2285,7 @@ export const ModernWorkflow: React.FC = () => {
                         Crop Views
                       </h3>
                       <ManualViewCropper
-                        imageUrl={store.annotatedImageUrl}
+                        imageUrl={annotatedImageUrl}
                         onBatchCropComplete={handleBatchCropComplete}
                         onCropComplete={() => {}}
                         onCancel={() => setIsManualCropMode(false)}
@@ -2254,7 +2347,7 @@ export const ModernWorkflow: React.FC = () => {
           )}
 
           {/* STEP 3: Extracting (Loading) */}
-          {store.currentStep === 'step3_extracting' && (
+          {currentStep === 'step3_extracting' && (
             <motion.div
               key="extracting"
               initial={{ opacity: 0, y: 20 }}
@@ -2266,7 +2359,7 @@ export const ModernWorkflow: React.FC = () => {
           )}
 
           {/* STEP 3: Review Dimensions */}
-          {store.currentStep === 'step3_review_dimensions' && (
+          {currentStep === 'step3_review_dimensions' && (
             <motion.div
               key="dimensions"
               initial={{ opacity: 0, y: 20 }}
@@ -2285,7 +2378,7 @@ export const ModernWorkflow: React.FC = () => {
                           Dimensions Extracted
                         </h3>
                         <p className="text-[var(--text-muted)]">
-                          {Object.values(store.dimensionsByView).reduce(
+                          {Object.values(dimensionsByView).reduce(
                             (sum, dims) => sum + dims.length,
                             0
                           )}{' '}
@@ -2355,7 +2448,7 @@ export const ModernWorkflow: React.FC = () => {
                   </div>
 
                   <div className="space-y-6">
-                    {Object.entries(store.dimensionsByView).map(([viewId, viewData]) => {
+                    {Object.entries(dimensionsByView).map(([viewId, viewData]) => {
                       // Handle both formats: array or object with dimensions property
                       const dimensionArray = Array.isArray(viewData)
                         ? viewData
@@ -2373,13 +2466,14 @@ export const ModernWorkflow: React.FC = () => {
                             <div className="flex items-center gap-2">
                               <button
                                 onClick={async () => {
-                                  if (!store.sessionId) return;
+                                  const sessionId = useWorkflowStore.getState().sessionId;
+    if (!sessionId) return;
                                   try {
                                     toast.loading('Re-extracting dimensions...', { id: 're-extract' });
-                                    const result = await correctFlowAPI.step3ExtractDimensions(store.sessionId);
+                                    const result = await correctFlowAPI.step3ExtractDimensions(sessionId);
                                     if (result.dimensions_by_view[viewId]) {
-                                      store.setDimensionsByView({
-                                        ...store.dimensionsByView,
+                                      setDimensionsByView({
+                                        ...dimensionsByView,
                                         [viewId]: result.dimensions_by_view[viewId],
                                       });
                                     }
@@ -2454,7 +2548,7 @@ export const ModernWorkflow: React.FC = () => {
                                 <button
                                   onClick={() => {
                                     if (newDimValue === 0) { toast.error('Value required'); return; }
-                                    store.addDimension(viewId, {
+                                    addDimension(viewId, {
                                       value: newDimValue,
                                       type: newDimType,
                                       symbol: newDimSymbol || undefined,
@@ -2477,10 +2571,10 @@ export const ModernWorkflow: React.FC = () => {
                           )}
 
                           {/* Dimension overlay image */}
-                          {store.dimensionOverlays[viewId] && (
+                          {dimensionOverlays[viewId] && (
                             <div className="mb-6">
                               <img
-                                src={store.dimensionOverlays[viewId]}
+                                src={dimensionOverlays[viewId]}
                                 alt={`Dimensions for ${viewId}`}
                                 className="w-full rounded-lg shadow-xl border-2 border-[var(--border-strong)]"
                               />
@@ -2502,7 +2596,7 @@ export const ModernWorkflow: React.FC = () => {
                                     <button
                                       onClick={(e) => {
                                         e.stopPropagation();
-                                        store.removeDimension(viewId, idx);
+                                        removeDimension(viewId, idx);
                                         toast.success('Dimension removed');
                                       }}
                                       className="absolute top-1.5 right-1.5 p-1 bg-[var(--error)]/10 hover:bg-[var(--error)]/20 text-[var(--error)] rounded-full opacity-0 group-hover:opacity-100 transition-opacity"
@@ -2534,7 +2628,7 @@ export const ModernWorkflow: React.FC = () => {
                                         <div className="flex gap-1">
                                           <button
                                             onClick={() => {
-                                              store.updateDimension(viewId, idx, { value: editDimValue, type: editDimType });
+                                              updateDimension(viewId, idx, { value: editDimValue, type: editDimType });
                                               setEditingDimension(null);
                                               toast.success('Dimension updated');
                                             }}
@@ -2598,7 +2692,7 @@ export const ModernWorkflow: React.FC = () => {
           )}
 
           {/* STEP 3.5: Extracting Sketches (Loading) */}
-          {store.currentStep === 'step3_5_extracting_sketches' && (
+          {currentStep === 'step3_5_extracting_sketches' && (
             <motion.div
               key="extracting-sketches"
               initial={{ opacity: 0, y: 20 }}
@@ -2610,7 +2704,7 @@ export const ModernWorkflow: React.FC = () => {
           )}
 
           {/* STEP 3.5b: Confirm Sketches */}
-          {store.currentStep === 'step3_5_confirm_sketches' && (
+          {currentStep === 'step3_5_confirm_sketches' && (
             <motion.div
               key="confirm-sketches"
               initial={{ opacity: 0, y: 20 }}
@@ -2629,7 +2723,7 @@ export const ModernWorkflow: React.FC = () => {
                           Confirm Sketches
                         </h3>
                         <p className="text-[var(--text-muted)]">
-                          {Object.keys(store.sketchesByView).length} sketch(es) extracted from dimensions
+                          {Object.keys(sketchesByView).length} sketch(es) extracted from dimensions
                         </p>
                       </div>
                     </div>
@@ -2649,13 +2743,13 @@ export const ModernWorkflow: React.FC = () => {
                     <button
                       onClick={() => {
                         const allConfirmed: Record<string, boolean> = {};
-                        Object.entries(store.sketchesByView).forEach(([viewId, viewData]: [string, any]) => {
+                        Object.entries(sketchesByView).forEach(([viewId, viewData]: [string, any]) => {
                           (viewData?.sketches || []).forEach((sketch: any, idx: number) => {
                             const sketchId = sketch.sketch_id || `sketch_${viewId}_${idx}`;
                             allConfirmed[sketchId] = true;
                           });
                         });
-                        store.setSketchConfirmations(allConfirmed);
+                        setSketchConfirmations(allConfirmed);
                       }}
                       className="px-4 py-2 bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--bg-root)] rounded-lg text-sm font-bold transition-all"
                     >
@@ -2664,13 +2758,13 @@ export const ModernWorkflow: React.FC = () => {
                     <button
                       onClick={() => {
                         const noneConfirmed: Record<string, boolean> = {};
-                        Object.entries(store.sketchesByView).forEach(([viewId, viewData]: [string, any]) => {
+                        Object.entries(sketchesByView).forEach(([viewId, viewData]: [string, any]) => {
                           (viewData?.sketches || []).forEach((sketch: any, idx: number) => {
                             const sketchId = sketch.sketch_id || `sketch_${viewId}_${idx}`;
                             noneConfirmed[sketchId] = false;
                           });
                         });
-                        store.setSketchConfirmations(noneConfirmed);
+                        setSketchConfirmations(noneConfirmed);
                       }}
                       className="px-4 py-2 bg-[var(--bg-elevated)] hover:bg-[var(--bg-card)] border border-[var(--border-default)] rounded-lg text-sm font-medium text-[var(--text-secondary)] transition-all"
                     >
@@ -2696,9 +2790,9 @@ export const ModernWorkflow: React.FC = () => {
                               <option
                                 key={model.id}
                                 value={model.id}
-                                disabled={!model.available}
+                                disabled={!model.available || !model.supports_vision}
                               >
-                                {model.name} {!model.available && '(API key not set)'}
+                                {modelOptionLabel(model)}{!model.available ? ' (API key not set)' : ''}
                               </option>
                             ))
                           ) : (
@@ -2719,12 +2813,12 @@ export const ModernWorkflow: React.FC = () => {
                         <p className="text-sm text-[var(--text-muted)] mb-1">Part Type (used as context for AI generation)</p>
                         <input
                           type="text"
-                          value={store.partType || ''}
-                          onChange={(e) => store.setPartType(e.target.value)}
+                          value={partType || ''}
+                          onChange={(e) => setPartType(e.target.value)}
                           placeholder="e.g. flanged bearing housing, shaft coupling, bracket..."
                           className="w-full max-w-md px-3 py-2 bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-lg text-base font-bold text-[var(--accent)] placeholder:text-[var(--text-subtle)] placeholder:font-normal focus:ring-2 focus:ring-[var(--accent)]/30 focus:border-[var(--accent)] focus:outline-none"
                         />
-                        {(!store.partType || store.partType === 'unknown') && (
+                        {(!partType || partType === 'unknown') && (
                           <p className="text-xs text-[var(--text-muted)] mt-1.5">
                             Describe your part so the AI generates a more accurate model
                           </p>
@@ -2735,7 +2829,7 @@ export const ModernWorkflow: React.FC = () => {
 
                   {/* Sketches Grid */}
                   <div className="space-y-6">
-                    {Object.entries(store.sketchesByView).map(([viewId, viewData]: [string, any]) => {
+                    {Object.entries(sketchesByView).map(([viewId, viewData]: [string, any]) => {
                       // Extract sketches from the nested structure
                       const sketchArray = viewData?.sketches || [];
                       const overlayImage = viewData?.overlay_image;
@@ -2743,7 +2837,7 @@ export const ModernWorkflow: React.FC = () => {
 
                       // Check if any sketch in this view is confirmed
                       const hasConfirmedSketch = sketchArray.some((s: any) =>
-                        store.sketchConfirmations[s.sketch_id || `sketch_${viewId}`]
+                        sketchConfirmations[s.sketch_id || `sketch_${viewId}`]
                       );
 
                       return (
@@ -2821,11 +2915,11 @@ export const ModernWorkflow: React.FC = () => {
                                     <span className="text-sm text-[var(--text-muted)]">Include</span>
                                     <input
                                       type="checkbox"
-                                      checked={store.sketchConfirmations[sketchId] || false}
+                                      checked={sketchConfirmations[sketchId] || false}
                                       onChange={() => {
-                                        store.setSketchConfirmations({
-                                          ...store.sketchConfirmations,
-                                          [sketchId]: !store.sketchConfirmations[sketchId]
+                                        setSketchConfirmations({
+                                          ...sketchConfirmations,
+                                          [sketchId]: !sketchConfirmations[sketchId]
                                         });
                                       }}
                                       className="w-5 h-5 text-green-600 rounded focus:ring-2 focus:ring-green-500"
@@ -2851,7 +2945,7 @@ export const ModernWorkflow: React.FC = () => {
                                     <label className="text-xs text-[var(--text-muted)] block mb-1">Depth (mm)</label>
                                     <input
                                       type="number"
-                                      value={sketchDepths[sketchId] ?? (store.dimensionsByView[viewId]?.[0]?.value || 50)}
+                                      value={sketchDepths[sketchId] ?? (dimensionsByView[viewId]?.[0]?.value || 50)}
                                       onChange={(e) => setSketchDepths(prev => ({ ...prev, [sketchId]: parseFloat(e.target.value) || 0 }))}
                                       className="px-3 py-1.5 bg-[var(--bg-surface)] border border-[var(--border-default)] rounded-lg text-sm text-[var(--text-secondary)] w-24 focus:ring-2 focus:ring-[var(--accent)]/30 focus:outline-none"
                                       min={0}
@@ -2915,7 +3009,7 @@ export const ModernWorkflow: React.FC = () => {
                     })}
                   </div>
 
-                  {Object.keys(store.sketchesByView).length === 0 && (
+                  {Object.keys(sketchesByView).length === 0 && (
                     <div className="text-center py-12 bg-[var(--bg-elevated)] rounded-xl">
                       <AlertCircle className="w-12 h-12 text-[var(--text-subtle)] mx-auto mb-4" />
                       <p className="text-[var(--text-muted)]">No sketches were extracted.</p>
@@ -2934,7 +3028,7 @@ export const ModernWorkflow: React.FC = () => {
           )}
 
           {/* STEP 4: Building Feature Tree (Loading) */}
-          {store.currentStep === 'step4_building_feature_tree' && (
+          {currentStep === 'step4_building_feature_tree' && (
             <motion.div
               key="building-feature-tree"
               initial={{ opacity: 0, y: 20 }}
@@ -2946,7 +3040,7 @@ export const ModernWorkflow: React.FC = () => {
           )}
 
           {/* STEP 4: Interpreting (Legacy) */}
-          {store.currentStep === 'step4_interpreting' && (
+          {currentStep === 'step4_interpreting' && (
             <motion.div
               key="interpreting"
               initial={{ opacity: 0, y: 20 }}
@@ -2958,7 +3052,7 @@ export const ModernWorkflow: React.FC = () => {
           )}
 
           {/* STEP 5: Generating */}
-          {store.currentStep === 'step5_generating' && (
+          {currentStep === 'step5_generating' && (
             <motion.div
               key="generating"
               initial={{ opacity: 0, y: 20 }}
@@ -2970,7 +3064,7 @@ export const ModernWorkflow: React.FC = () => {
           )}
 
           {/* STEP 6: Edit/Preview */}
-          {store.currentStep === 'step6_editing' && (
+          {currentStep === 'step6_editing' && (
             <motion.div
               key="editing"
               initial={{ opacity: 0, y: 20 }}
@@ -3004,13 +3098,13 @@ export const ModernWorkflow: React.FC = () => {
                   </div>
 
                   {/* Warnings */}
-                  {store.warnings.length > 0 && (
+                  {warnings.length > 0 && (
                     <div className="mb-6 bg-yellow-50 border-2 border-yellow-300 rounded-xl p-4">
                       <h4 className="font-bold text-yellow-800 mb-2 flex items-center gap-2">
                         <span>⚠️</span> Warnings:
                       </h4>
                       <ul className="list-disc list-inside text-yellow-700 text-sm space-y-1">
-                        {store.warnings.map((w, idx) => (
+                        {warnings.map((w, idx) => (
                           <li key={idx}>{w}</li>
                         ))}
                       </ul>
@@ -3024,9 +3118,9 @@ export const ModernWorkflow: React.FC = () => {
                       <h4 className="font-bold text-lg text-[var(--text-secondary)] mb-4">
                         Original Drawing
                       </h4>
-                      {store.uploadedImagePreview && (
+                      {uploadedImagePreview && (
                         <img
-                          src={store.uploadedImagePreview}
+                          src={uploadedImagePreview}
                           alt="Original drawing"
                           className="w-full rounded-lg shadow-lg border-2 border-[var(--border-strong)]"
                         />
@@ -3039,9 +3133,9 @@ export const ModernWorkflow: React.FC = () => {
                         <h4 className="font-bold text-lg text-[var(--text-secondary)]">
                           Generated 3D Model
                         </h4>
-                        {store.skeletonPreviewUrl && (
+                        {skeletonPreviewUrl && (
                           <a
-                            href={store.skeletonPreviewUrl}
+                            href={skeletonPreviewUrl}
                             download
                             className="px-4 py-2 bg-blue-600 text-white text-sm font-bold rounded-lg hover:bg-blue-700 transition shadow-md"
                           >
@@ -3050,11 +3144,11 @@ export const ModernWorkflow: React.FC = () => {
                         )}
                       </div>
 
-                      {store.skeletonStlUrl ? (
+                      {skeletonStlUrl ? (
                         <div className="space-y-3">
                           <div className="rounded-lg overflow-hidden border-2 border-[var(--border-default)] bg-gray-900">
                             <STLViewer
-                              stlUrl={store.skeletonStlUrl}
+                              stlUrl={skeletonStlUrl}
                               showGrid={true}
                               showAxes={true}
                             />
@@ -3067,7 +3161,7 @@ export const ModernWorkflow: React.FC = () => {
                             </p>
                           </div>
                         </div>
-                      ) : store.skeletonPreviewUrl ? (
+                      ) : skeletonPreviewUrl ? (
                         <div className="space-y-4">
                           <div className="flex items-center justify-center h-64 bg-[var(--bg-elevated)] rounded-lg border-2 border-[var(--border-default)]">
                             <div className="text-center">
@@ -3100,8 +3194,8 @@ export const ModernWorkflow: React.FC = () => {
           )}
 
           {/* STEP 7: Export/Completed */}
-          {(store.currentStep === 'step7_exporting' ||
-            store.currentStep === 'completed') && (
+          {(currentStep === 'step7_exporting' ||
+            currentStep === 'completed') && (
             <motion.div
               key="export"
               initial={{ opacity: 0, y: 20 }}
@@ -3125,7 +3219,7 @@ export const ModernWorkflow: React.FC = () => {
                   </p>
 
                   <div className="flex gap-4 justify-center flex-wrap">
-                    {store.exportUrls.step && Object.entries(store.exportUrls).map(([format, url]) => (
+                    {exportUrls.step && Object.entries(exportUrls).map(([format, url]) => (
                       <a
                         key={format}
                         href={`${API_BASE}${url}`}
@@ -3160,20 +3254,20 @@ export const ModernWorkflow: React.FC = () => {
           )}
 
           {/* Error State */}
-          {store.error && (
+          {error && (
             <motion.div
               initial={{ opacity: 0, x: -20 }}
               animate={{ opacity: 1, x: 0 }}
               className="bg-red-900/30 border border-red-700 rounded-lg p-4 mb-6"
             >
-              <p className="text-red-300 font-medium">Error: {store.error}</p>
+              <p className="text-red-300 font-medium">Error: {error}</p>
             </motion.div>
           )}
         </AnimatePresence>
       </div>
 
       {/* ═══ Mobile FAB + Chatbot Dialog — portaled to document.body to bypass CSS containment ═══ */}
-      {store.currentStep === 'hybrid_preview' && createPortal(
+      {currentStep === 'hybrid_preview' && createPortal(
         <>
           {/* Floating Action Button */}
           {!mobileChatOpen && (
@@ -3247,14 +3341,14 @@ export const ModernWorkflow: React.FC = () => {
                 {mobilePanel === 'chat' && (
                   <div className="flex-1 flex flex-col min-h-0 overflow-y-auto">
                     {/* Reference Drawing (collapsible) */}
-                    {store.uploadedImagePreview && (
+                    {uploadedImagePreview && (
                       <details className="border-b border-[var(--border-subtle)] flex-shrink-0">
                         <summary className="p-2.5 cursor-pointer flex items-center gap-2 hover:bg-[var(--bg-elevated)] transition-colors text-xs text-[var(--text-muted)]">
                           <Scan className="w-3.5 h-3.5" />
                           Reference Drawing
                         </summary>
                         <div className="p-2 pt-0">
-                          <img src={store.uploadedImagePreview} alt="Reference" className="max-h-32 w-full object-contain rounded-lg border border-[var(--border-subtle)]" />
+                          <img src={uploadedImagePreview} alt="Reference" className="max-h-32 w-full object-contain rounded-lg border border-[var(--border-subtle)]" />
                         </div>
                       </details>
                     )}
@@ -3270,7 +3364,7 @@ export const ModernWorkflow: React.FC = () => {
                           {referenceCrops.map((crop) => (
                             <div key={crop.id} className="aspect-square rounded-md overflow-hidden border border-[var(--border-subtle)]">
                               <img
-                                src={hybridAPI.getCropUrl(store.hybridSessionId || '', crop.id)}
+                                src={hybridAPI.getCropUrl(hybridSessionId || '', crop.id)}
                                 alt={crop.name}
                                 className="w-full h-full object-cover"
                               />
@@ -3292,10 +3386,10 @@ export const ModernWorkflow: React.FC = () => {
                         availableCrops={referenceCrops.map(crop => ({
                           id: crop.id,
                           type: crop.name,
-                          url: hybridAPI.getCropUrl(store.hybridSessionId || '', crop.id),
+                          url: hybridAPI.getCropUrl(hybridSessionId || '', crop.id),
                         }))}
                         errorMessage={scadError?.message}
-                        sessionId={store.hybridSessionId || undefined}
+                        sessionId={hybridSessionId || undefined}
                       />
                     </div>
                   </div>
@@ -3316,7 +3410,7 @@ export const ModernWorkflow: React.FC = () => {
                 {mobilePanel === 'code' && (
                   <div className="flex-1 overflow-hidden flex flex-col min-h-0">
                     <CodeEditor
-                      code={isCodeEditing ? editableCode : (store.scadCode || '')}
+                      code={isCodeEditing ? editableCode : (scadCode || '')}
                       onCodeChange={(code) => {
                         setEditableCode(code);
                         setIsCodeEditing(true);

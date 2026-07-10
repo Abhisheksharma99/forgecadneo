@@ -74,6 +74,22 @@ export interface AIModel {
   available: boolean;
   supports_vision: boolean;
   supports_thinking?: boolean;
+  cost_tier?: 'free' | 'cheap' | 'premium';
+  best_for?: ('text_to_3d' | 'image_to_3d')[];
+}
+
+/**
+ * Build a human-readable label for a model option in dropdowns.
+ * Shared by all model selects so labels stay consistent.
+ */
+export function modelOptionLabel(m: AIModel, opts?: { attachedFile?: boolean }): string {
+  const parts = [m.name];
+  parts.push(m.supports_vision ? 'Text+Image → 3D' : 'Text → 3D');
+  if (m.cost_tier === 'free' && import.meta.env.DEV) parts.push('Free');
+  if (m.best_for?.includes('image_to_3d')) parts.push('★ best for images');
+  else if (m.best_for?.includes('text_to_3d')) parts.push('★ best for text');
+  if (opts?.attachedFile && !m.supports_vision) parts.push('text-only');
+  return parts.join(' · ');
 }
 
 /**
@@ -534,6 +550,51 @@ export async function exportStepWithFallback(
 }
 
 /**
+ * Export the compiled STL mesh to 3MF or DXF.
+ *
+ * The backend converts the uploaded mesh (3MF container via trimesh, or a
+ * top-view 2D outline as DXF) and streams the file back directly, so we
+ * receive a Blob and trigger a browser download.
+ */
+export async function exportMeshFromStl(
+  sessionId: string,
+  stlBlob: Blob,
+  format: '3mf' | 'dxf' | 'gcode'
+): Promise<Blob> {
+  const formData = new FormData();
+  formData.append('stl_file', stlBlob, 'model.stl');
+
+  const response = await authFetch(
+    `${API_BASE}/api/hybrid/export-${format}-from-stl/${sessionId}`,
+    {
+      method: 'POST',
+      body: formData,
+    }
+  );
+
+  if (!response.ok) {
+    const error = await safeResponseJson(response);
+    throw new Error(extractErrorMessage(error, `${format.toUpperCase()} export failed`));
+  }
+
+  return response.blob();
+}
+
+/**
+ * Report which optional export formats are available on this server
+ * (e.g. G-code requires a slicer binary to be installed).
+ */
+export async function getExportCapabilities(): Promise<Record<string, boolean>> {
+  try {
+    const response = await authFetch(`${API_BASE}/api/hybrid/export-capabilities`);
+    if (!response.ok) return {};
+    return response.json();
+  } catch {
+    return {};
+  }
+}
+
+/**
  * Check API health and capabilities
  */
 export async function checkHealth(): Promise<{
@@ -702,6 +763,17 @@ export async function uploadCrops(
   }
 
   return response.json();
+}
+
+/**
+ * Record that the user accepted the current AI-generated model (analytics).
+ */
+export async function acceptModel(sessionId: string, model: string): Promise<void> {
+  await authFetch(`${API_BASE}/api/hybrid/sessions/${encodeURIComponent(sessionId)}/accept`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ model }),
+  });
 }
 
 /**

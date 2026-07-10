@@ -42,6 +42,7 @@ class ModelConfig:
     supports_tools: bool = True
     supports_thinking: bool = False
     max_tokens: int = 16000
+    cost_tier: str = "premium"  # "free" | "cheap" | "premium"
 
 
 # Available models - matches NeoCad's model list via OpenRouter
@@ -52,36 +53,130 @@ AVAILABLE_MODELS: Dict[str, ModelConfig] = {
         name="Claude Opus 4.7",
         supports_thinking=True,
         max_tokens=16000,
+        cost_tier="premium",
     ),
     "claude-sonnet-4.6": ModelConfig(
         id="anthropic/claude-sonnet-4.6",
         name="Claude Sonnet 4.6",
         supports_thinking=True,
         max_tokens=16000,
+        cost_tier="premium",
     ),
     "gpt-5.5": ModelConfig(
         id="openai/gpt-5.5",
         name="GPT-5.5",
         supports_thinking=True,
         max_tokens=16000,
+        cost_tier="premium",
     ),
     "gemini-3.1-pro": ModelConfig(
         id="google/gemini-3.1-pro-preview",
         name="Gemini 3.1 Pro",
         supports_thinking=True,
         max_tokens=16000,
+        cost_tier="premium",
+    ),
+    # Vision-strong additions (image → 3D)
+    "grok-4.5": ModelConfig(
+        id="x-ai/grok-4.5",
+        name="Grok 4.5",
+        supports_thinking=True,
+        max_tokens=16000,
+        cost_tier="premium",
+    ),
+    "glm-4.6v": ModelConfig(
+        id="z-ai/glm-4.6v",
+        name="GLM 4.6V",
+        max_tokens=8192,
+        cost_tier="premium",
+    ),
+    "kimi-k2.6": ModelConfig(
+        id="moonshotai/kimi-k2.6",
+        name="Kimi K2.6",
+        max_tokens=8192,
+        cost_tier="premium",
     ),
     # Fast/cheap models (high throughput, lower cost)
     "gpt-5.4-mini": ModelConfig(
         id="openai/gpt-5.4-mini",
         name="GPT-5.4 Mini",
         max_tokens=8192,
+        cost_tier="premium",
     ),
     "gemini-3-flash": ModelConfig(
         id="google/gemini-3-flash-preview",
         name="Gemini 3 Flash",
         supports_thinking=True,
         max_tokens=8192,
+        cost_tier="premium",
+    ),
+    # --- Free models (OpenRouter :free variants, cost_tier='free') ---
+    # Code generation — free chain
+    "qwen3-coder-free": ModelConfig(
+        id="qwen/qwen3-coder:free",
+        name="Qwen3 Coder (Free)",
+        supports_vision=False,
+        supports_tools=True,   # Qwen3 supports function calling
+        max_tokens=8192,
+        cost_tier="free",
+    ),
+    "gpt-oss-120b-free": ModelConfig(
+        id="openai/gpt-oss-120b:free",
+        name="GPT OSS 120B (Free)",
+        supports_vision=False,
+        supports_tools=True,
+        max_tokens=8192,
+        cost_tier="free",
+    ),
+    "nemotron-super-120b-free": ModelConfig(
+        id="nvidia/nemotron-3-super-120b-a12b:free",
+        name="Nemotron Super 120B (Free)",
+        supports_vision=False,
+        supports_tools=False,  # uncertain — set False conservatively
+        max_tokens=8192,
+        cost_tier="free",
+    ),
+    # Vision — free chain
+    "nemotron-omni-30b-free": ModelConfig(
+        id="nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+        name="Nemotron Omni 30B (Free)",
+        supports_vision=True,
+        supports_tools=False,
+        max_tokens=8192,
+        cost_tier="free",
+    ),
+    "nemotron-nano-vl-free": ModelConfig(
+        id="nvidia/nemotron-nano-12b-v2-vl:free",
+        name="Nemotron Nano 12B VL (Free)",
+        supports_vision=True,
+        supports_tools=False,
+        max_tokens=8192,
+        cost_tier="free",
+    ),
+    "gemma-4-31b-free": ModelConfig(
+        id="google/gemma-4-31b-it:free",
+        name="Gemma 4 31B (Free)",
+        supports_vision=True,
+        supports_tools=False,  # per §0.8 spec
+        max_tokens=8192,
+        cost_tier="free",
+    ),
+    # --- Cheap paid terminals (cost_tier='cheap') ---
+    "deepseek-v4-flash": ModelConfig(
+        id="deepseek/deepseek-v4-flash",
+        name="DeepSeek V4 Flash",
+        supports_vision=False,
+        supports_tools=True,
+        max_tokens=8192,
+        cost_tier="cheap",
+    ),
+    "qwen3-vl-30b-cheap": ModelConfig(
+        id="qwen/qwen3-vl-30b-a3b-instruct",
+        name="Qwen3 VL 30B",
+        supports_vision=True,
+        supports_tools=False,
+        max_tokens=8192,
+        cost_tier="cheap",
     ),
 }
 
@@ -98,6 +193,69 @@ def get_openrouter_key() -> str:
     return key
 
 
+# =============================================================================
+# Prompt caching (Anthropic via OpenRouter)
+# =============================================================================
+# Anthropic models support explicit prompt caching through `cache_control`
+# breakpoints. OpenRouter passes these through. We cache (1) the static system
+# prompt (e.g. the ~1.6k-token STRICT_CODE_PROMPT, sent on every inner call)
+# and (2) the end of the conversation prefix, so multi-turn refinements reuse
+# the full prior context instead of re-billing it each turn.
+#
+# OpenAI/Gemini cache automatically with no markers, so we only inject markers
+# for Anthropic model IDs and leave other providers' messages untouched.
+
+ENABLE_PROMPT_CACHE = os.getenv("ENABLE_PROMPT_CACHE", "1") != "0"
+
+
+def _supports_prompt_cache(model_key: str) -> bool:
+    if not ENABLE_PROMPT_CACHE:
+        return False
+    try:
+        config = get_model_config(model_key)
+    except Exception:
+        return False
+    return config.id.startswith("anthropic/")
+
+
+def _mark_cache_breakpoint(msg: Dict[str, Any]) -> Dict[str, Any]:
+    """Return a copy of msg with a cache_control breakpoint on its last content block."""
+    content = msg.get("content")
+    new_msg = dict(msg)
+    if isinstance(content, str):
+        new_msg["content"] = [
+            {"type": "text", "text": content, "cache_control": {"type": "ephemeral"}}
+        ]
+    elif isinstance(content, list) and content:
+        last = dict(content[-1])
+        last["cache_control"] = {"type": "ephemeral"}
+        new_msg["content"] = list(content[:-1]) + [last]
+    return new_msg
+
+
+def apply_prompt_caching(
+    model_key: str, messages: List[Dict[str, Any]]
+) -> List[Dict[str, Any]]:
+    """Inject Anthropic cache_control breakpoints for cacheable prefixes.
+
+    Marks two breakpoints (Anthropic allows up to 4):
+      - the leading system message (caches the static instruction block), and
+      - the final message (caches the whole system+history prefix so the next
+        refinement turn reuses it).
+    No-op for non-Anthropic models or when caching is disabled.
+    """
+    if not messages or not _supports_prompt_cache(model_key):
+        return messages
+
+    out = list(messages)
+    if out[0].get("role") == "system":
+        out[0] = _mark_cache_breakpoint(out[0])
+    # Mark the end of the prefix (skip if it's the same single message already marked).
+    if len(out) > 1:
+        out[-1] = _mark_cache_breakpoint(out[-1])
+    return out
+
+
 def get_available_models() -> List[Dict[str, Any]]:
     """Get list of available models for frontend"""
     has_openrouter = bool(os.getenv("OPENROUTER_API_KEY"))
@@ -110,6 +268,7 @@ def get_available_models() -> List[Dict[str, Any]]:
             "available": has_openrouter,
             "supports_vision": config.supports_vision,
             "supports_thinking": config.supports_thinking,
+            "cost_tier": config.cost_tier,
         })
     return models
 
@@ -132,28 +291,95 @@ def get_model_config(model_key: str) -> ModelConfig:
 
 
 def _convert_pdf_to_png(pdf_path: str) -> str:
-    """Convert first page of a PDF to a PNG image. Returns path to the PNG."""
+    """Convert first page of a PDF to a PNG image using pypdfium2 (BSD/Apache).
+
+    Renders at 2x resolution (≈144 DPI) for engineering drawing clarity.
+    Caps the longest dimension at 4000px to avoid oversized images.
+    Returns the path to the generated PNG.
+    """
     try:
-        import fitz  # pymupdf
+        import pypdfium2 as pdfium
     except ImportError:
         raise ValueError(
-            "PDF support requires pymupdf. Install it with: pip install pymupdf"
+            "PDF support requires pypdfium2. Install it with: pip install pypdfium2"
         )
 
-    doc = fitz.open(pdf_path)
+    doc = pdfium.PdfDocument(pdf_path)
     page = doc[0]
+    # Page dimensions are in PDF points (1 pt = 1/72 inch)
+    page_w = page.get_width()
+    page_h = page.get_height()
     # Render at 2x resolution for engineering drawing clarity
     # Cap at 4000px on longest side to avoid oversized images
-    zoom = 2
-    pix = page.get_pixmap(matrix=fitz.Matrix(zoom, zoom))
-    if max(pix.width, pix.height) > 4000:
-        scale = 4000 / max(pix.width, pix.height)
-        pix = page.get_pixmap(matrix=fitz.Matrix(zoom * scale, zoom * scale))
+    zoom = 2.0
+    if max(page_w * zoom, page_h * zoom) > 4000:
+        zoom = 4000.0 / max(page_w, page_h)
+    bitmap = page.render(scale=zoom)
+    pil_image = bitmap.to_pil()
     png_path = pdf_path.rsplit(".", 1)[0] + ".png"
-    pix.save(png_path)
+    pil_image.save(png_path)
+    rendered_w, rendered_h = pil_image.size
     doc.close()
-    print(f"[PDF] Converted {pdf_path} → {png_path} ({pix.width}x{pix.height})")
+    print(f"[PDF] Converted {pdf_path} → {png_path} ({rendered_w}x{rendered_h})")
     return png_path
+
+
+def extract_pdf_vector_context(pdf_path: str) -> Optional[str]:
+    """Extract structured vector/text context from a CAD-exported PDF (page 1).
+
+    Returns a compact context string (~2000 chars max) with dimension strings,
+    vector object counts, and page size.  Returns None for scanned / raster-only
+    PDFs (no text layer) or PDFs with too few vector objects to be a CAD drawing.
+    """
+    import re
+    try:
+        import pdfplumber
+    except ImportError:
+        return None
+
+    try:
+        with pdfplumber.open(pdf_path) as pdf:
+            if not pdf.pages:
+                return None
+            page = pdf.pages[0]
+
+            # Scanned/raster check: no text layer → not a CAD-exported PDF
+            words = page.extract_words() or []
+            if not words:
+                return None
+
+            lines = page.lines or []
+            rects = page.rects or []
+            curves = page.curves or []
+            n_vector = len(lines) + len(rects) + len(curves)
+
+            # Require enough vector structure to be useful (CAD drawings have many)
+            if n_vector < 5:
+                return None
+
+            # Regex: dimension-like tokens (numbers+units, Ø, R, ± prefixes)
+            DIM_RE = re.compile(
+                r'(?:Ø|R|±)\d+(?:\.\d+)?|\d+(?:\.\d+)?\s*(?:mm|cm|in|ft|°)'
+            )
+            all_text = " ".join(w["text"] for w in words)
+            dims = DIM_RE.findall(all_text)
+
+            pw, ph = page.width, page.height
+            parts = [
+                f"[PDF Vector Context] Page: {pw:.0f}x{ph:.0f} pts",
+                f"Vector objects: {len(lines)} lines, {len(rects)} rects, {len(curves)} curves",
+            ]
+            if dims:
+                parts.append(f"Dimensions: {', '.join(dims[:40])}")
+            else:
+                raw = [w["text"] for w in words[:30]]
+                parts.append(f"Text content: {' '.join(raw)}")
+
+            context = "\n".join(parts)
+            return context[:2000]
+
+    except Exception:
+        return None
 
 
 def encode_image(image_path: str) -> tuple:
@@ -178,6 +404,25 @@ def encode_image(image_path: str) -> tuple:
     return image_data, media_type
 
 
+def _log_cache_usage(model_id: str, usage: Optional[Dict[str, Any]]) -> None:
+    """Print a compact cache-effectiveness line from OpenRouter usage details."""
+    if not usage:
+        return
+    try:
+        prompt = usage.get("prompt_tokens", 0)
+        details = usage.get("prompt_tokens_details") or {}
+        cached = details.get("cached_tokens", 0)
+        completion = usage.get("completion_tokens", 0)
+        if prompt:
+            pct = (cached / prompt * 100) if prompt else 0
+            print(
+                f"[Tokens] {model_id}: prompt={prompt} (cached={cached}, {pct:.0f}%) "
+                f"completion={completion}"
+            )
+    except Exception:
+        pass
+
+
 def openrouter_chat(
     model_key: str,
     messages: List[Dict[str, Any]],
@@ -195,8 +440,11 @@ def openrouter_chat(
 
     body: Dict[str, Any] = {
         "model": config.id,
-        "messages": messages,
+        "messages": apply_prompt_caching(model_key, messages),
         "max_tokens": max_tokens or config.max_tokens,
+        # Ask OpenRouter to return detailed usage (incl. cached prompt tokens)
+        # so cache effectiveness can be measured.
+        "usage": {"include": True},
     }
 
     if tools:
@@ -234,7 +482,9 @@ def openrouter_chat(
             pass
         raise ValueError(f"OpenRouter API error ({response.status_code}): {error_text}")
 
-    return response.json()
+    data = response.json()
+    _log_cache_usage(config.id, data.get("usage"))
+    return data
 
 
 def openrouter_chat_stream(
@@ -252,7 +502,7 @@ def openrouter_chat_stream(
 
     body: Dict[str, Any] = {
         "model": config.id,
-        "messages": messages,
+        "messages": apply_prompt_caching(model_key, messages),
         "stream": True,
         "max_tokens": max_tokens or config.max_tokens,
     }
@@ -294,16 +544,27 @@ def build_vision_message(
     text: str,
     image_path: Optional[str] = None,
     additional_images: Optional[List[str]] = None,
+    pdf_vector_context: Optional[str] = None,  # pre-extracted CAD vector context; auto-detected for .pdf paths
 ) -> Dict[str, Any]:
     """Build an OpenAI-format user message with optional images.
 
     IMPORTANT: Text comes FIRST, then images. This matches NeoCad's ordering
     and is critical for vision models to process the instruction before the image.
+
+    For PDF image_path, vector context is auto-extracted via pdfplumber and
+    appended to the text block so vision models get both the rasterised image
+    and the structured dimension/line metadata.  Non-PDF paths are unchanged.
     """
+    # Auto-extract vector context for PDF inputs (unless caller pre-supplied one)
+    if image_path and pdf_vector_context is None:
+        if Path(image_path).suffix.lower() == ".pdf":
+            pdf_vector_context = extract_pdf_vector_context(image_path)
+
     content = []
 
-    # Text FIRST (matches NeoCad's formatUserMessage ordering)
-    content.append({"type": "text", "text": text})
+    # Text FIRST — append PDF vector context when available (CAD drawings only)
+    full_text = text if not pdf_vector_context else f"{text}\n\n{pdf_vector_context}"
+    content.append({"type": "text", "text": full_text})
 
     # Collect all images
     image_blocks = []

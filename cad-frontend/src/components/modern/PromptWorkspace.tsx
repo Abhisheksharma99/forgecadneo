@@ -36,6 +36,11 @@ import {
   X,
   BarChart3,
   Edit3,
+  History,
+  RotateCcw,
+  Check,
+  FileImage,
+  ChevronDown,
 } from 'lucide-react';
 import type * as THREE from 'three';
 import { useOpenSCAD } from '../../hooks/useOpenSCAD';
@@ -47,11 +52,21 @@ import { ModelAnalysis } from '../ModelAnalysis';
 import { CodeEditor } from '../CodeEditor';
 import { VersionTimeline } from '../VersionTimeline';
 import { useWorkflowStore, type ModelSnapshot } from '../../store/workflowStore';
+import { useAppModeStore } from '../../store/appModeStore';
+import { FlipToggle } from '../FlipToggle';
 import ParameterSliders from './ParameterSliders';
 import { parseAssembly } from '../../lib/assemblyParser';
 import { useAssemblyCompiler } from '../../hooks/useAssemblyCompiler';
 import { AssemblyViewer } from '../assembly';
 import { useAssemblyStore } from '../assembly/useAssemblyStore';
+import { DrawingViewer } from '../drawing/DrawingViewer';
+import {
+  generateDrawing,
+  downloadDrawingDxf,
+  type DrawingData,
+  type DrawingOptions,
+} from '../../api/drawingsAPI';
+import { EXAMPLE_PROMPTS, REFINEMENT_CHIPS } from '../../content/examples';
 import {
   createFromPrompt,
   refineModel,
@@ -62,7 +77,11 @@ import {
   getScadUrl,
   getAvailableModels,
   exportStepWithFallback,
+  exportMeshFromStl,
+  getExportCapabilities,
   updateSessionDescription,
+  modelOptionLabel,
+  acceptModel,
   type HybridParameter,
   type ChatMessage,
   type AIModel,
@@ -75,34 +94,109 @@ import { FloatingEditPanel } from '../editor/FloatingEditPanel';
 import { useViewerState } from '../viewer/useViewerState';
 
 type WorkspacePhase = 'prompt' | 'generating' | 'recovering' | 'workspace';
-type SidePanel = 'chat' | 'params' | 'code' | 'reference' | 'analysis';
+type SidePanel = 'chat' | 'params' | 'code' | 'reference' | 'analysis' | 'history';
 
-// Fallback model list if API is unavailable
+const HISTORY_TRIGGER_LABEL: Record<ModelSnapshot['trigger'], string> = {
+  initial: 'Created',
+  chat: 'Refined',
+  parameter: 'Parameters',
+  code_edit: 'Code edit',
+  undo: 'Reverted',
+};
+
+function snapshotRelativeTime(ts: number): string {
+  const diff = Date.now() - ts;
+  if (diff < 60_000) return 'just now';
+  if (diff < 3_600_000) return `${Math.floor(diff / 60_000)}m ago`;
+  if (diff < 86_400_000) return `${Math.floor(diff / 3_600_000)}h ago`;
+  return `${Math.floor(diff / 86_400_000)}d ago`;
+}
+
+function HistoryPanel({
+  snapshots,
+  currentIndex,
+  onRestore,
+}: {
+  snapshots: ModelSnapshot[];
+  currentIndex: number;
+  onRestore: (index: number) => void;
+}) {
+  if (snapshots.length === 0) {
+    return (
+      <div className="flex-1 flex flex-col items-center justify-center text-center px-6 py-14">
+        <History className="w-8 h-8 mb-3 text-[var(--text-subtle)]" />
+        <p className="text-sm text-[var(--text-muted)]">
+          Version history appears here as you refine your model.
+        </p>
+      </div>
+    );
+  }
+  // Newest first
+  const ordered = snapshots.map((s, i) => ({ s, i })).reverse();
+  return (
+    <div className="flex-1 overflow-y-auto p-3 space-y-2 min-h-0">
+      {ordered.map(({ s, i }) => {
+        const isCurrent = i === currentIndex;
+        return (
+          <div
+            key={s.id}
+            className={`group flex items-center justify-between gap-3 p-3 rounded-lg border transition-colors ${
+              isCurrent
+                ? 'border-[var(--accent)] bg-[var(--accent-subtle)]'
+                : 'border-[var(--border-subtle)] bg-[var(--bg-card)] hover:bg-[var(--bg-elevated)]'
+            }`}
+          >
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <span
+                  className="text-[10px] px-1.5 py-0.5 rounded-md bg-[var(--bg-elevated)] text-[var(--text-muted)]"
+                  style={{ fontFamily: 'var(--font-mono)' }}
+                >
+                  v{i + 1}
+                </span>
+                <span className="text-sm text-[var(--text-primary)] truncate">{s.label}</span>
+              </div>
+              <div className="text-[11px] text-[var(--text-muted)] mt-0.5">
+                {HISTORY_TRIGGER_LABEL[s.trigger]} · {snapshotRelativeTime(s.timestamp)}
+              </div>
+            </div>
+            {isCurrent ? (
+              <span className="text-[11px] font-medium text-[var(--accent)] shrink-0">Current</span>
+            ) : (
+              <button
+                onClick={() => onRestore(i)}
+                title="Restore this version"
+                className="flex items-center gap-1.5 px-2 py-1.5 text-[11px] text-[var(--text-muted)] hover:text-[var(--text-primary)] bg-[var(--bg-elevated)] hover:bg-[var(--bg-card)] border border-[var(--border-subtle)] rounded-md transition-colors opacity-0 group-hover:opacity-100 shrink-0"
+              >
+                <RotateCcw className="w-3 h-3" />
+                Restore
+              </button>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+// Fallback model list if API is unavailable (ids match AVAILABLE_MODELS keys in multi_model_client.py)
 const DEFAULT_MODELS: AIModel[] = [
-  { id: 'claude-opus-4.7', name: 'Claude Opus 4.7', provider: 'openrouter', available: true, supports_vision: true, supports_thinking: true },
-  { id: 'claude-sonnet-4.6', name: 'Claude Sonnet 4.6', provider: 'openrouter', available: true, supports_vision: true, supports_thinking: true },
-  { id: 'gpt-5.5', name: 'GPT-5.5', provider: 'openrouter', available: true, supports_vision: true, supports_thinking: true },
-  { id: 'gemini-3.1-pro', name: 'Gemini 3.1 Pro', provider: 'openrouter', available: true, supports_vision: true, supports_thinking: true },
-  { id: 'gpt-5.4-mini', name: 'GPT-5.4 Mini', provider: 'openrouter', available: true, supports_vision: true },
-  { id: 'gemini-3-flash', name: 'Gemini 3 Flash', provider: 'openrouter', available: true, supports_vision: true, supports_thinking: true },
+  { id: 'claude-opus-4.7', name: 'Claude Opus 4.7', provider: 'openrouter', available: true, supports_vision: true, supports_thinking: true, cost_tier: 'premium' },
+  { id: 'claude-sonnet-4.6', name: 'Claude Sonnet 4.6', provider: 'openrouter', available: true, supports_vision: true, supports_thinking: true, cost_tier: 'premium' },
+  { id: 'gpt-5.5', name: 'GPT-5.5', provider: 'openrouter', available: true, supports_vision: true, supports_thinking: true, cost_tier: 'premium' },
+  { id: 'gemini-3.1-pro', name: 'Gemini 3.1 Pro', provider: 'openrouter', available: true, supports_vision: true, supports_thinking: true, cost_tier: 'premium' },
+  { id: 'gpt-5.4-mini', name: 'GPT-5.4 Mini', provider: 'openrouter', available: true, supports_vision: true, cost_tier: 'premium' },
+  { id: 'gemini-3-flash', name: 'Gemini 3 Flash', provider: 'openrouter', available: true, supports_vision: true, supports_thinking: true, cost_tier: 'premium' },
 ];
 
-const EXAMPLE_PROMPTS = [
-  'A rectangular mounting bracket 100x50x5mm with 4 corner holes of 8mm diameter',
-  'A cylindrical enclosure with ventilation slots, 80mm diameter and 120mm tall',
-  'A phone stand with adjustable angle, 100mm wide',
-  'A gear with 24 teeth, module 2, 15mm thick with a 10mm center bore',
-  'An L-shaped bracket with reinforcement ribs and mounting holes',
-  'A cable management clip that snaps onto a 25mm desk edge',
-  'A box with a hinged lid and latch assembly',
-  'A pen assembly with cap, body, grip, and ink cartridge',
-];
 
 export function PromptWorkspace() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const isMobile = useIsMobile();
   const { assertCreditsAvailable } = useCreditGuard();
+  const incrementBusy = useAppModeStore((s) => s.incrementBusy);
+  const decrementBusy = useAppModeStore((s) => s.decrementBusy);
 
   // Phase management
   const [phase, setPhase] = useState<WorkspacePhase>('prompt');
@@ -126,6 +220,25 @@ export function PromptWorkspace() {
   const [mobileChatOpen, setMobileChatOpen] = useState(false);
   const [chatMessage, setChatMessage] = useState('');
   const [isExporting, setIsExporting] = useState(false);
+  const [gcodeAvailable, setGcodeAvailable] = useState(false);
+  // 2D Drawing state (P3.3/P3.4)
+  const [drawingCapable, setDrawingCapable] = useState(false);
+  const [isGeneratingDrawing, setIsGeneratingDrawing] = useState(false);
+  const [currentDrawing, setCurrentDrawing] = useState<DrawingData | null>(null);
+  const [drawingBlob, setDrawingBlob] = useState<Blob | null>(null);
+  const [drawingFilename, setDrawingFilename] = useState('model.stl');
+  const [drawingOptions, setDrawingOptions] = useState<DrawingOptions>({
+    views: ['front', 'top', 'right', 'iso'],
+    sheet: 'A4',
+    include_hidden: true,
+    include_dimensions: true,
+  });
+  const [showDrawingOptions, setShowDrawingOptions] = useState(false);
+  // AI-suggestion gate: a freshly AI-generated/refined model is shown as a
+  // proposal the user can Accept, refine further, or manually tweak.
+  const [pendingSuggestion, setPendingSuggestion] = useState(false);
+  const [refineInputOpen, setRefineInputOpen] = useState(false);
+  const [refineInputValue, setRefineInputValue] = useState('');
   const [attachedFile, setAttachedFile] = useState<File | null>(null);
   const [filePreview, setFilePreview] = useState<string | null>(null);
   const [referenceImageUrl, setReferenceImageUrl] = useState<string | null>(null);
@@ -175,6 +288,15 @@ export function PromptWorkspace() {
       })
       .catch(() => {
         // Keep defaults
+      });
+    getExportCapabilities()
+      .then((caps) => {
+        setGcodeAvailable(!!caps.gcode);
+        setDrawingCapable(!!caps.drawing);
+      })
+      .catch(() => {
+        setGcodeAvailable(false);
+        setDrawingCapable(false);
       });
   }, []);
 
@@ -231,6 +353,14 @@ export function PromptWorkspace() {
     }
   }, [stlBlob]);
 
+  // Keep busyCount in sync with WASM compile state (blocks mode flip while compiling)
+  useEffect(() => {
+    if (isCompiling || isCompilingAssembly) {
+      incrementBusy();
+      return () => { decrementBusy(); };
+    }
+  }, [isCompiling, isCompilingAssembly]); // eslint-disable-line react-hooks/exhaustive-deps
+
   // Auto-scroll chat
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -242,6 +372,17 @@ export function PromptWorkspace() {
       promptInputRef.current?.focus();
     }
   }, [phase]);
+
+  // Image/PDF input needs a vision model: if a file is attached while a
+  // text-only model is selected, switch to the first vision-capable model.
+  useEffect(() => {
+    if (!attachedFile) return;
+    const current = availableModels.find((m) => m.id === selectedModel);
+    if (current && !current.supports_vision) {
+      const fallback = availableModels.find((m) => m.supports_vision);
+      if (fallback) setSelectedModel(fallback.id);
+    }
+  }, [attachedFile, availableModels, selectedModel]);
 
   // Handle file selection for image/PDF upload
   const handleFileSelect = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
@@ -291,6 +432,7 @@ export function PromptWorkspace() {
 
     setGeneratingWithImage(!!attachedFile);
     setPhase('generating');
+    incrementBusy();
 
     try {
       const result = await createFromPrompt(prompt.trim(), selectedModel, attachedFile || undefined);
@@ -307,7 +449,8 @@ export function PromptWorkspace() {
         trigger: 'initial',
         label: prompt.trim().slice(0, 40),
       });
-      toast.success('Model created successfully');
+      setPendingSuggestion(true);
+      toast.success('AI draft ready — review and accept, or refine it');
       // Preserve reference image for comparison before clearing the file
       if (filePreview) {
         setReferenceImageUrl(filePreview);
@@ -350,19 +493,20 @@ export function PromptWorkspace() {
         toast.error(err.message || 'Failed to create model');
       }
       setPhase('prompt');
+    } finally {
+      decrementBusy();
     }
   };
 
   // === REFINEMENT ===
-  const handleSendMessage = async () => {
-    if (!chatMessage.trim() || !sessionId || isRefining) return;
+  const submitRefinement = async (msg: string) => {
+    if (!msg.trim() || !sessionId || isRefining) return;
 
     // Pre-flight credit check (chat_refine action, tier-aware)
     if (!(await assertCreditsAvailable('chat_refine', sessionId))) return;
 
-    const msg = chatMessage.trim();
-    setChatMessage('');
     setIsRefining(true);
+    incrementBusy();
 
     // Get selected region from viewer state (for targeted refinement)
     const viewerState = useViewerState.getState();
@@ -390,6 +534,8 @@ export function PromptWorkspace() {
       setChatHistory(result.chat_history);
       setCanUndo(result.can_undo);
       createSnapshot('chat', msg.slice(0, 40), result.scad_code, result.parameters);
+      // Each AI revision is a fresh suggestion to accept or keep refining.
+      setPendingSuggestion(true);
     } catch (err: any) {
       // On timeout, the backend may have already saved the refined model
       const isTimeout = err.message?.toLowerCase().includes('timed out')
@@ -427,7 +573,15 @@ export function PromptWorkspace() {
       ]);
     } finally {
       setIsRefining(false);
+      decrementBusy();
     }
+  };
+
+  const handleSendMessage = async () => {
+    if (!chatMessage.trim() || !sessionId || isRefining) return;
+    const msg = chatMessage.trim();
+    setChatMessage('');
+    await submitRefinement(msg);
   };
 
   // Helper: extract error line from OpenSCAD error messages
@@ -458,6 +612,23 @@ export function PromptWorkspace() {
       setStlData(snapshot.stlArrayBuffer);
     }
   }, [snapshots, restoreSnapshotStore]);
+
+  // Accept the current AI suggestion as the working model.
+  const handleAcceptSuggestion = useCallback(() => {
+    setPendingSuggestion(false);
+    toast.success('Model accepted — make manual tweaks anytime');
+    if (sessionId) acceptModel(sessionId, selectedModel).catch(() => {});
+  }, [sessionId, selectedModel]);
+
+  // Submit a refinement from the tooltip's inline input.
+  const handleTooltipRefine = async () => {
+    const msg = refineInputValue.trim();
+    if (!msg || isRefining) return;
+    setRefineInputOpen(false);
+    setRefineInputValue('');
+    setPendingSuggestion(false);
+    await submitRefinement(msg);
+  };
 
   // === PARAMETERS ===
   // Pre-edit state for revert support
@@ -571,6 +742,73 @@ export function PromptWorkspace() {
     window.open(getScadUrl(sessionId), '_blank');
   };
 
+  // P3.3 — Generate 2D drawing from current STL blob (free, no credit guard)
+  const handleGenerateDrawing = async (opts?: DrawingOptions) => {
+    if (!stlBlob) return;
+    const filename = `${prompt || 'model'}.stl`;
+    const options = opts ?? drawingOptions;
+    setDrawingBlob(stlBlob);
+    setDrawingFilename(filename);
+    setShowDrawingOptions(false);
+    setIsGeneratingDrawing(true);
+    try {
+      const drawing = await generateDrawing(stlBlob, filename, {
+        ...options,
+        part_name: prompt || undefined,
+        session_id: sessionId || undefined,
+      });
+      setCurrentDrawing(drawing);
+    } catch (err: any) {
+      toast.error(err.message || 'Failed to generate drawing');
+    } finally {
+      setIsGeneratingDrawing(false);
+    }
+  };
+
+  // P3.3 — DXF re-post using the retained blob + options
+  const handleDownloadDrawingDxf = async () => {
+    if (!drawingBlob) return;
+    try {
+      const blob = await downloadDrawingDxf(drawingBlob, drawingFilename, drawingOptions);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${prompt || 'model'}.dxf`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    } catch (err: any) {
+      toast.error(err.message || 'DXF export failed');
+    }
+  };
+
+  const handleExportMesh = async (format: '3mf' | 'dxf' | 'gcode') => {
+    if (!stlBlob || stlBlob.size <= 84) {
+      toast.error('Model not ready yet — wait for the preview to finish.');
+      return;
+    }
+    setIsExporting(true);
+    if (format === 'gcode') toast.loading('Slicing model…', { id: 'gcode-slice' });
+    try {
+      const blob = await exportMeshFromStl(sessionId || 'model', stlBlob, format);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `model.${format}`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      toast.success(`${format.toUpperCase()} file downloading`);
+    } catch (err: any) {
+      toast.error(err.message || `${format.toUpperCase()} export failed`);
+    } finally {
+      toast.dismiss('gcode-slice');
+      setIsExporting(false);
+    }
+  };
+
   // === GENERATING PHASE (Cinematic Loader) ===
   // === RECOVERING PHASE (loading session from API) ===
   if (phase === 'recovering') {
@@ -653,7 +891,7 @@ export function PromptWorkspace() {
         <div
           className="fixed top-[20%] left-[50%] -translate-x-1/2 w-[600px] h-[400px] rounded-full pointer-events-none"
           style={{
-            background: 'radial-gradient(ellipse, rgba(232,162,62,0.04) 0%, transparent 70%)',
+            background: 'radial-gradient(ellipse, var(--accent-subtle) 0%, transparent 70%)',
           }}
         />
 
@@ -672,7 +910,9 @@ export function PromptWorkspace() {
               Create from Prompt
             </span>
           </div>
-          <div className="w-20" />
+          <div className="flex items-center justify-end w-20">
+            <FlipToggle />
+          </div>
         </header>
 
         {/* Main content */}
@@ -745,8 +985,12 @@ export function PromptWorkspace() {
                       style={{ fontFamily: 'var(--font-mono)' }}
                     >
                       {availableModels.map((m) => (
-                        <option key={m.id} value={m.id}>
-                          {m.name}
+                        <option
+                          key={m.id}
+                          value={m.id}
+                          disabled={!!attachedFile && !m.supports_vision}
+                        >
+                          {modelOptionLabel(m, { attachedFile: !!attachedFile })}
                         </option>
                       ))}
                     </select>
@@ -819,7 +1063,7 @@ export function PromptWorkspace() {
                 Try an example
               </p>
               <div className="flex flex-wrap gap-2 justify-center">
-                {EXAMPLE_PROMPTS.map((example, i) => (
+                {EXAMPLE_PROMPTS.forge.map((example, i) => (
                   <motion.button
                     key={i}
                     initial={{ opacity: 0, y: 10 }}
@@ -953,6 +1197,140 @@ export function PromptWorkspace() {
             </a>
           )}
 
+          {stlBlob && (
+            <button
+              onClick={() => handleExportMesh('3mf')}
+              disabled={isExporting}
+              title="Export 3MF (modern 3D-print format)"
+              className="flex items-center gap-1.5 px-2 md:px-3 py-2 text-xs text-[var(--text-muted)] hover:text-[var(--text-secondary)] bg-[var(--bg-elevated)] hover:bg-[var(--bg-card)] border border-[var(--border-subtle)] rounded-lg transition-colors disabled:opacity-40"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span className="hidden md:inline">3MF</span>
+            </button>
+          )}
+
+          {stlBlob && (
+            <button
+              onClick={() => handleExportMesh('dxf')}
+              disabled={isExporting}
+              title="Flat outline (DXF) — 2D top-view silhouette for laser cutting or CNC"
+              className="flex items-center gap-1.5 px-2 md:px-3 py-2 text-xs text-[var(--text-muted)] hover:text-[var(--text-secondary)] bg-[var(--bg-elevated)] hover:bg-[var(--bg-card)] border border-[var(--border-subtle)] rounded-lg transition-colors disabled:opacity-40"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span className="hidden md:inline">Flat outline (DXF)</span>
+            </button>
+          )}
+
+          {/* P3.3/P3.4 — 2D Drawing button with options popover */}
+          {stlBlob && drawingCapable && (
+            <div className="relative flex items-stretch">
+              <button
+                onClick={() => handleGenerateDrawing()}
+                disabled={isGeneratingDrawing || isExporting}
+                title="Generate dimensioned 2D engineering drawing (free)"
+                className="flex items-center gap-1.5 px-2 md:px-3 py-2 text-xs text-[var(--text-muted)] hover:text-[var(--text-secondary)] bg-[var(--bg-elevated)] hover:bg-[var(--bg-card)] border border-[var(--border-subtle)] rounded-l-lg transition-colors disabled:opacity-40"
+              >
+                {isGeneratingDrawing ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <FileImage className="w-3.5 h-3.5" />
+                )}
+                <span className="hidden md:inline">2D Drawing</span>
+              </button>
+              <button
+                onClick={() => setShowDrawingOptions((v) => !v)}
+                title="Drawing options"
+                className="flex items-center px-1.5 py-2 text-xs text-[var(--text-muted)] hover:text-[var(--text-secondary)] bg-[var(--bg-elevated)] hover:bg-[var(--bg-card)] border border-l-0 border-[var(--border-subtle)] rounded-r-lg transition-colors"
+              >
+                <ChevronDown className="w-3 h-3" />
+              </button>
+              {showDrawingOptions && (
+                <div className="absolute top-full right-0 mt-1 z-50 w-64 p-3 rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)] shadow-xl shadow-black/20 space-y-3">
+                  <p className="text-[11px] font-semibold text-[var(--text-muted)] uppercase tracking-wider" style={{ fontFamily: 'var(--font-mono)' }}>
+                    Drawing options
+                  </p>
+                  {/* Views */}
+                  <div>
+                    <p className="text-xs text-[var(--text-secondary)] mb-1.5">Views</p>
+                    <div className="grid grid-cols-2 gap-1">
+                      {(['front', 'top', 'right', 'iso', 'bottom', 'left', 'back'] as const).map((v) => (
+                        <label key={v} className="flex items-center gap-1.5 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={(drawingOptions.views ?? ['front', 'top', 'right', 'iso']).includes(v)}
+                            onChange={(e) => {
+                              const cur = drawingOptions.views ?? ['front', 'top', 'right', 'iso'];
+                              setDrawingOptions((o) => ({
+                                ...o,
+                                views: e.target.checked ? [...cur, v] : cur.filter((x) => x !== v),
+                              }));
+                            }}
+                            className="accent-[var(--accent)] w-3 h-3"
+                          />
+                          <span className="text-xs text-[var(--text-secondary)] capitalize">{v}</span>
+                        </label>
+                      ))}
+                    </div>
+                  </div>
+                  {/* Sheet */}
+                  <div>
+                    <p className="text-xs text-[var(--text-secondary)] mb-1.5">Sheet</p>
+                    <div className="flex gap-2">
+                      {(['A4', 'A3'] as const).map((s) => (
+                        <button
+                          key={s}
+                          onClick={() => setDrawingOptions((o) => ({ ...o, sheet: s }))}
+                          className={`flex-1 py-1 text-xs rounded-lg border transition-colors ${drawingOptions.sheet === s ? 'border-[var(--accent)] text-[var(--accent)] bg-[var(--accent-subtle)]' : 'border-[var(--border-subtle)] text-[var(--text-muted)] hover:bg-[var(--bg-elevated)]'}`}
+                        >
+                          {s}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  {/* Toggles */}
+                  <div className="space-y-1.5">
+                    <label className="flex items-center justify-between cursor-pointer">
+                      <span className="text-xs text-[var(--text-secondary)]">Hidden lines</span>
+                      <input
+                        type="checkbox"
+                        checked={drawingOptions.include_hidden ?? true}
+                        onChange={(e) => setDrawingOptions((o) => ({ ...o, include_hidden: e.target.checked }))}
+                        className="accent-[var(--accent)] w-3 h-3"
+                      />
+                    </label>
+                    <label className="flex items-center justify-between cursor-pointer">
+                      <span className="text-xs text-[var(--text-secondary)]">Dimensions</span>
+                      <input
+                        type="checkbox"
+                        checked={drawingOptions.include_dimensions ?? true}
+                        onChange={(e) => setDrawingOptions((o) => ({ ...o, include_dimensions: e.target.checked }))}
+                        className="accent-[var(--accent)] w-3 h-3"
+                      />
+                    </label>
+                  </div>
+                  <button
+                    onClick={() => handleGenerateDrawing(drawingOptions)}
+                    className="w-full py-1.5 text-xs font-medium text-[var(--bg-root)] bg-[var(--accent)] hover:bg-[var(--accent-hover)] rounded-lg transition-colors"
+                  >
+                    Regenerate
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
+          {stlBlob && gcodeAvailable && (
+            <button
+              onClick={() => handleExportMesh('gcode')}
+              disabled={isExporting}
+              title="Export G-code (sliced for 3D printing, generic FDM profile)"
+              className="flex items-center gap-1.5 px-2 md:px-3 py-2 text-xs text-[var(--text-muted)] hover:text-[var(--text-secondary)] bg-[var(--bg-elevated)] hover:bg-[var(--bg-card)] border border-[var(--border-subtle)] rounded-lg transition-colors disabled:opacity-40"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span className="hidden md:inline">G-code</span>
+            </button>
+          )}
+
           <button
             onClick={handleDownloadSCAD}
             disabled={!sessionId}
@@ -999,7 +1377,19 @@ export function PromptWorkspace() {
       <div className="flex-1 flex overflow-hidden relative">
         {/* 3D Viewer — takes full space */}
         <div className="flex-1 relative bg-[var(--bg-surface)]" data-tour="viewer">
-          {isAssemblyMode ? (
+          {/* P3.3 — Drawing generation loader (takes priority over all 3D views) */}
+          {isGeneratingDrawing ? (
+            <div className="absolute inset-0 flex flex-col items-center justify-center overflow-auto">
+              <GenerationLoader variant="3d-to-2d" />
+            </div>
+          ) : currentDrawing ? (
+            /* P3.3 — DrawingViewer branch */
+            <DrawingViewer
+              drawing={currentDrawing}
+              onClose={() => setCurrentDrawing(null)}
+              onDownloadDxf={handleDownloadDrawingDxf}
+            />
+          ) : isAssemblyMode ? (
             /* Assembly mode: multi-part viewer with animation controls */
             isCompilingAssembly ? (
               <div className="absolute inset-0 flex items-center justify-center">
@@ -1053,7 +1443,7 @@ export function PromptWorkspace() {
             </div>
           )}
           {/* Floating Edit Tools (left side) */}
-          {stlData && !isAssemblyMode && (
+          {stlData && !isAssemblyMode && !currentDrawing && !isGeneratingDrawing && (
             <FloatingEditPanel
               stlBlob={stlBlob}
               onModelUpdated={(url) => {
@@ -1062,6 +1452,89 @@ export function PromptWorkspace() {
               }}
             />
           )}
+
+          {/* AI Suggestion banner — proposal to accept or keep refining */}
+          <AnimatePresence>
+            {pendingSuggestion && (stlData || isAssemblyMode) && (
+              <motion.div
+                initial={{ opacity: 0, y: -12 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -12 }}
+                transition={{ duration: 0.25, ease: [0.22, 1, 0.36, 1] }}
+                className="absolute top-4 left-1/2 -translate-x-1/2 z-30 w-[min(92%,560px)]"
+              >
+                <div className="glass-strong rounded-2xl border border-[var(--accent)]/30 px-4 py-3 flex flex-col gap-2 shadow-lg shadow-[var(--accent-glow)]">
+                  {/* Header row */}
+                  <div className="flex items-center gap-3">
+                    <div className="w-8 h-8 rounded-lg bg-[var(--accent-muted)] flex items-center justify-center shrink-0">
+                      <Sparkles className="w-4 h-4 text-[var(--accent)]" />
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div
+                        className="text-sm font-semibold text-[var(--text-primary)]"
+                        style={{ fontFamily: 'var(--font-heading)' }}
+                      >
+                        AI draft ready
+                      </div>
+                      <div className="text-xs text-[var(--text-muted)] truncate">
+                        {refineInputOpen
+                          ? 'Describe what should change'
+                          : 'Accept it, describe changes to refine, or tweak parameters directly.'}
+                      </div>
+                    </div>
+                    {!refineInputOpen && (
+                      <>
+                        <button
+                          onClick={handleAcceptSuggestion}
+                          className="flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-[var(--bg-root)] bg-[var(--accent)] hover:bg-[var(--accent-hover)] rounded-lg transition-all duration-200 hover:shadow-lg hover:shadow-[var(--accent-glow)] shrink-0"
+                        >
+                          <Check className="w-3.5 h-3.5" />
+                          Accept
+                        </button>
+                        <button
+                          onClick={() => { setRefineInputOpen(true); setRefineInputValue(''); }}
+                          title="Refine with a prompt"
+                          className="flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-[var(--text-secondary)] bg-[var(--bg-elevated)] hover:bg-[var(--bg-card)] border border-[var(--border-subtle)] rounded-lg transition-colors shrink-0"
+                        >
+                          <Wand2 className="w-3.5 h-3.5" />
+                          Refine
+                        </button>
+                      </>
+                    )}
+                  </div>
+                  {/* Refine input row */}
+                  {refineInputOpen && (
+                    <div className="flex items-center gap-2">
+                      <input
+                        autoFocus
+                        type="text"
+                        value={refineInputValue}
+                        onChange={(e) => setRefineInputValue(e.target.value)}
+                        onKeyDown={(e) => { if (e.key === 'Enter') handleTooltipRefine(); }}
+                        placeholder="What should change? e.g. make the holes 6mm"
+                        className="flex-1 bg-[var(--bg-input)] border border-[var(--border-subtle)] rounded-lg px-3 py-2 text-sm text-[var(--text-primary)] focus:outline-none focus:border-[var(--border-focus)]"
+                      />
+                      <button
+                        onClick={handleTooltipRefine}
+                        disabled={!refineInputValue.trim() || isRefining}
+                        className="flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-[var(--bg-root)] bg-[var(--accent)] hover:bg-[var(--accent-hover)] rounded-lg transition-all duration-200 hover:shadow-lg hover:shadow-[var(--accent-glow)] shrink-0 disabled:opacity-40 disabled:cursor-not-allowed"
+                      >
+                        <Send className="w-3.5 h-3.5" />
+                        Send
+                      </button>
+                      <button
+                        onClick={() => setRefineInputOpen(false)}
+                        title="Cancel"
+                        className="text-[var(--text-subtle)] hover:text-[var(--text-secondary)] transition-colors shrink-0"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
 
           {/* Version Timeline */}
           {snapshots.length > 1 && (
@@ -1090,6 +1563,7 @@ export function PromptWorkspace() {
                   { id: 'params' as SidePanel, label: 'Params', icon: Sliders, tour: 'params-tab' },
                   { id: 'code' as SidePanel, label: 'Code', icon: Code2, tour: 'code-tab' },
                   { id: 'analysis' as SidePanel, label: 'Analysis', icon: BarChart3, tour: undefined },
+                  { id: 'history' as SidePanel, label: 'History', icon: History, tour: undefined },
                   ...(referenceImageUrl ? [{ id: 'reference' as SidePanel, label: 'Ref', icon: Image, tour: undefined }] : []),
                 ].map((tab) => (
                   <button
@@ -1105,6 +1579,14 @@ export function PromptWorkspace() {
                   >
                     <tab.icon className="w-3.5 h-3.5" />
                     {tab.label}
+                    {tab.id === 'history' && snapshots.length > 0 && (
+                      <span
+                        className="text-[10px] px-1.5 py-0.5 rounded-md bg-[var(--bg-elevated)] text-[var(--text-muted)]"
+                        style={{ fontFamily: 'var(--font-mono)' }}
+                      >
+                        {snapshots.length}
+                      </span>
+                    )}
                     {tab.id === 'params' && parameters.length > 0 && (
                       <span
                         className="text-[10px] px-1.5 py-0.5 rounded-md bg-[var(--bg-elevated)] text-[var(--text-muted)]"
@@ -1131,7 +1613,7 @@ export function PromptWorkspace() {
                             Describe changes to refine your model
                           </p>
                           <div className="flex flex-wrap gap-2 justify-center">
-                            {['Make it taller', 'Add more holes', 'Round the corners', 'Make walls thicker'].map((s) => (
+                            {REFINEMENT_CHIPS.map((s) => (
                               <button
                                 key={s}
                                 onClick={() => setChatMessage(s)}
@@ -1277,6 +1759,14 @@ export function PromptWorkspace() {
                   <ModelAnalysis geometry={currentGeometry} />
                 )}
 
+                {sidePanel === 'history' && (
+                  <HistoryPanel
+                    snapshots={snapshots}
+                    currentIndex={currentSnapshotIndex}
+                    onRestore={handleVersionRestore}
+                  />
+                )}
+
                 {/* Reference Image Panel */}
                 {sidePanel === 'reference' && (
                   <div className="flex-1 flex flex-col min-h-0">
@@ -1373,6 +1863,7 @@ export function PromptWorkspace() {
                   { id: 'params' as SidePanel, label: 'Params', icon: Sliders },
                   { id: 'code' as SidePanel, label: 'Code', icon: Code2 },
                   { id: 'analysis' as SidePanel, label: 'Analysis', icon: BarChart3 },
+                  { id: 'history' as SidePanel, label: 'History', icon: History },
                   ...(referenceImageUrl ? [{ id: 'reference' as SidePanel, label: 'Ref', icon: Image }] : []),
                 ].map((tab) => (
                   <button
@@ -1403,7 +1894,7 @@ export function PromptWorkspace() {
                             Describe changes to refine your model
                           </p>
                           <div className="flex flex-wrap gap-1.5 justify-center">
-                            {['Make it taller', 'Add more holes', 'Round the corners', 'Make walls thicker'].map((s) => (
+                            {REFINEMENT_CHIPS.map((s) => (
                               <button
                                 key={s}
                                 onClick={() => setChatMessage(s)}
@@ -1534,6 +2025,14 @@ export function PromptWorkspace() {
 
                 {sidePanel === 'analysis' && (
                   <ModelAnalysis geometry={currentGeometry} />
+                )}
+
+                {sidePanel === 'history' && (
+                  <HistoryPanel
+                    snapshots={snapshots}
+                    currentIndex={currentSnapshotIndex}
+                    onRestore={handleVersionRestore}
+                  />
                 )}
 
                 {sidePanel === 'reference' && referenceImageUrl && (

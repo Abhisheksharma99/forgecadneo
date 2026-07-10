@@ -22,6 +22,7 @@ from app.ai.multi_model_client import (
     get_model_config,
     encode_image,
 )
+from app.ai.model_router import route_chat
 
 
 # =============================================================================
@@ -372,6 +373,8 @@ def call_inner_agent(
     error: Optional[str],
     model_key: str,
     thinking: bool = False,
+    needs_vision: bool = False,
+    has_customer_files: bool = False,
 ) -> str:
     """
     Call the inner agent (code generator) via OpenRouter.
@@ -398,8 +401,13 @@ def call_inner_agent(
         *final_user,
     ]
 
-    result = openrouter_chat(
-        model_key=model_key,
+    task_type = "vision" if needs_vision else "code_gen"
+    result, _served = route_chat(
+        task_type=task_type,
+        needs_tools=False,
+        needs_vision=needs_vision,
+        has_customer_files=has_customer_files,
+        requested_model=model_key,
         messages=code_messages,
         thinking=thinking,
         max_tokens=16000,
@@ -429,8 +437,12 @@ def call_inner_agent(
             {"role": "user", "content": "The code above was truncated and is incomplete (unbalanced braces/parentheses). Please regenerate the COMPLETE model but be more concise - use loops and modules to avoid repetition. Keep all the same parameters and features but write shorter code. Return the FULL code from start to finish."},
         ]
 
-        retry_result = openrouter_chat(
-            model_key=model_key,
+        retry_result, _served_retry = route_chat(
+            task_type=task_type,
+            needs_tools=False,
+            needs_vision=needs_vision,
+            has_customer_files=has_customer_files,
+            requested_model=model_key,
             messages=retry_messages,
             thinking=thinking,
             max_tokens=16000,
@@ -562,8 +574,15 @@ def process_with_tools(
             *messages_to_send,
         ]
 
-        result = openrouter_chat(
-            model_key=model_key,
+        _has_files = bool(
+            (image_path and os.path.exists(image_path)) or additional_images
+        )
+        result, _served_outer = route_chat(
+            task_type="vision" if _has_files else "code_gen",
+            needs_tools=True,
+            needs_vision=_has_files,
+            has_customer_files=_has_files,
+            requested_model=model_key,
             messages=outer_messages,
             tools=TOOLS,
             thinking=thinking,
@@ -610,6 +629,8 @@ def process_with_tools(
                             error=error,
                             model_key=model_key,
                             thinking=thinking,
+                            needs_vision=_has_files,
+                            has_customer_files=_has_files,
                         )
 
                         if code and code != "404" and has_geometry(code):
@@ -620,7 +641,6 @@ def process_with_tools(
                             break
                 except Exception as inner_err:
                     print(f"[Agent] ERROR in inner agent: {inner_err}")
-                    import traceback
                     traceback.print_exc()
                     try:
                         from app.services.error_service import log_generation_error

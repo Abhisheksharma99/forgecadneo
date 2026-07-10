@@ -20,6 +20,7 @@ from app.ai.multi_model_client import (
     get_default_model,
     encode_image,
 )
+from app.ai.model_router import route_chat
 
 
 def call_with_retry(func, max_retries=3, base_delay=2):
@@ -366,8 +367,16 @@ class SCADGenerator:
 
             print(f"[SCADGenerator] Generating from image: {image_path} via OpenRouter ({self.model_key})")
 
-            result = call_with_retry(
-                lambda: openrouter_chat(self.model_key, messages, max_tokens=16000),
+            result, _served = call_with_retry(
+                lambda: route_chat(
+                    task_type="vision",
+                    needs_tools=False,
+                    needs_vision=True,
+                    has_customer_files=True,  # uploaded image — privacy rule applies
+                    requested_model=self.model_key,
+                    messages=messages,
+                    max_tokens=16000,
+                ),
                 max_retries=3,
                 base_delay=2,
             )
@@ -417,8 +426,17 @@ class SCADGenerator:
                 correction = f"{feedback}\n\nThe OpenSCAD code generated has failed to compile and has given the following error, fix any syntax, logic, parameter, library, or other issues: {error_message}"
             messages.append({"role": "user", "content": correction})
 
-            result = call_with_retry(
-                lambda: openrouter_chat(self.model_key, messages, max_tokens=16000),
+            _has_image = bool(image_path and os.path.exists(image_path))
+            result, _served = call_with_retry(
+                lambda: route_chat(
+                    task_type="vision" if _has_image else "code_gen",
+                    needs_tools=False,
+                    needs_vision=_has_image,
+                    has_customer_files=_has_image,  # uploaded image — privacy rule
+                    requested_model=self.model_key,
+                    messages=messages,
+                    max_tokens=16000,
+                ),
                 max_retries=3,
                 base_delay=2,
             )
@@ -470,7 +488,15 @@ class SCADGenerator:
                 {"role": "user", "content": user_message},
             ]
 
-            result = openrouter_chat(self.model_key, messages, max_tokens=16000)
+            result, _served = route_chat(
+                task_type="code_gen",
+                needs_tools=False,
+                needs_vision=False,
+                has_customer_files=False,
+                requested_model=self.model_key,
+                messages=messages,
+                max_tokens=16000,
+            )
             raw_response = result["choices"][0]["message"]["content"]
             code = extract_scad_code(raw_response)
             parameters = self._extract_parameters(code)

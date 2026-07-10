@@ -39,6 +39,11 @@ logger = logging.getLogger(__name__)
 
 BREVO_API_URL = "https://api.brevo.com/v3/smtp/email"
 
+# Transaction types that count as "user activity" for retention logic.
+# drawing_2d rows have amount=0 so they don't affect credit balance,
+# but they prove the user engaged with the product.
+_ACTIVITY_TX_TYPES = ("generation", "drawing_2d")
+
 # ---------------------------------------------------------------------------
 # A/B Subject Line Variants
 # ---------------------------------------------------------------------------
@@ -540,12 +545,12 @@ async def send_credits_exhausted_email(user: User, db: Session) -> bool:
     name = user.full_name or user.username
     subject = _get_subject("credits_exhausted", str(user.id), name)
 
-    # Count how many generations they made
+    # Count how many generations (AI + drawings) they made
     gen_count = (
         db.query(CreditTransaction)
         .filter(
             CreditTransaction.user_id == user.id,
-            CreditTransaction.transaction_type == "generation",
+            CreditTransaction.transaction_type.in_(_ACTIVITY_TX_TYPES),
         )
         .count()
     )
@@ -755,12 +760,12 @@ async def send_win_back_email(user: User, db: Session) -> bool:
     remaining = (credit_balance.total_credits - credit_balance.used_credits) if credit_balance else 0
     used = credit_balance.used_credits if credit_balance else 0
 
-    # Count their generations
+    # Count their generations (AI + drawings)
     gen_count = (
         db.query(CreditTransaction)
         .filter(
             CreditTransaction.user_id == user.id,
-            CreditTransaction.transaction_type == "generation",
+            CreditTransaction.transaction_type.in_(_ACTIVITY_TX_TYPES),
         )
         .count()
     )
@@ -896,12 +901,12 @@ async def process_retention_emails(db: Session) -> dict:
                 and hours_since_login >= 20
                 and not _already_sent(db, user.id, "first_generation")
             ):
-                # Verify the generation happened 20-72h ago
+                # Verify the first activity (generation or drawing) happened 20-72h ago
                 first_gen = (
                     db.query(CreditTransaction)
                     .filter(
                         CreditTransaction.user_id == user.id,
-                        CreditTransaction.transaction_type == "generation",
+                        CreditTransaction.transaction_type.in_(_ACTIVITY_TX_TYPES),
                     )
                     .order_by(CreditTransaction.created_at.asc())
                     .first()
@@ -934,12 +939,12 @@ async def process_retention_emails(db: Session) -> dict:
                 and tier == "free"
                 and not _already_sent(db, user.id, "credits_exhausted")
             ):
-                # Check when they exhausted credits
+                # Check when they last used the product (generation or drawing)
                 last_gen = (
                     db.query(CreditTransaction)
                     .filter(
                         CreditTransaction.user_id == user.id,
-                        CreditTransaction.transaction_type == "generation",
+                        CreditTransaction.transaction_type.in_(_ACTIVITY_TX_TYPES),
                     )
                     .order_by(CreditTransaction.created_at.desc())
                     .first()

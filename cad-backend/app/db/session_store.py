@@ -234,7 +234,12 @@ class SessionStore:
         """List recent sessions, optionally filtered by user_id."""
         db = self._get_db()
         try:
-            query = db.query(CADSession)
+            query = db.query(
+                CADSession.id,
+                CADSession.description,
+                CADSession.created_at,
+                CADSession.updated_at,
+            )
 
             if user_id:
                 query = query.filter(CADSession.user_id == _to_uuid(user_id))

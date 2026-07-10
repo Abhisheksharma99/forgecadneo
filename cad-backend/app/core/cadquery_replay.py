@@ -469,7 +469,7 @@ def convert_stl_to_step(stl_path: str, part_name: str = "part") -> str:
     try:
         from OCC.Core.StlAPI import StlAPI_Reader
         from OCC.Core.BRepBuilderAPI import BRepBuilderAPI_Sewing, BRepBuilderAPI_MakeSolid
-        from OCC.Core.TopoDS import TopoDS_Shape, TopoDS
+        from OCC.Core.TopoDS import TopoDS_Shape, topods
         from OCC.Core.TopExp import TopExp_Explorer
         from OCC.Core.TopAbs import TopAbs_SHELL
         from app.exporters.step_exporter import export_step as occ_export_step
@@ -488,7 +488,7 @@ def convert_stl_to_step(stl_path: str, part_name: str = "part") -> str:
             try:
                 explorer = TopExp_Explorer(sewn_shape, TopAbs_SHELL)
                 if explorer.More():
-                    shell = TopoDS.Shell_s(explorer.Current())
+                    shell = topods.Shell(explorer.Current())
                     solid_maker = BRepBuilderAPI_MakeSolid(shell)
                     if solid_maker.IsDone():
                         final_shape = solid_maker.Solid()

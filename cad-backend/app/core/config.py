@@ -61,7 +61,10 @@ class Settings(BaseSettings):
     UPLOAD_DIR: str = "/tmp/forgecad_uploads"
     MAX_UPLOAD_SIZE_MB: int = 10
 
-    # Rate Limiting
+    # Rate Limiting — shared Redis backend (PERF.6)
+    # If unset, each uvicorn worker maintains its own in-process counter (limits not shared)
+    REDIS_URL: str = ""  # e.g. redis://redis:6379/0
+
     RATE_LIMIT_AUTH: str = "5/minute"
     RATE_LIMIT_FREE: str = "10/minute"
     RATE_LIMIT_PRO: str = "30/minute"
@@ -89,6 +92,18 @@ class Settings(BaseSettings):
 
     # Backend URL (used for webhook callbacks; if empty, derived from FRONTEND_URL)
     BACKEND_URL: str = ""
+
+    # Free-model routing (P7)
+    # Set ENABLE_FREE_MODELS=1 to route requests through OpenRouter :free variants.
+    # Requires a one-time $10 OpenRouter credit purchase to unlock 1,000 free req/day
+    # (vs 50) and 20 RPM cap. After purchasing, go to openrouter.ai/settings →
+    # "Privacy" and disable "Allow providers to train on my data" for free endpoints.
+    ENABLE_FREE_MODELS: bool = False
+    # JSON dict of ordered model chains per task type. Slugs are OpenRouter model IDs.
+    # Unknown or unavailable slugs are skipped automatically (free slugs rotate).
+    # Example: {"code_gen": ["qwen/qwen3-coder:free", "deepseek/deepseek-v4-flash"],
+    #           "vision":   ["nvidia/nemotron-nano-12b-v2-vl:free", "qwen/qwen3-vl-30b-a3b-instruct"]}
+    FREE_MODEL_ROUTING: str = ""
 
     # Admin Notifications
     ADMIN_NOTIFICATION_EMAIL: str = "abhisheksharma999r@gmail.com"

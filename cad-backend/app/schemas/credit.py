@@ -13,8 +13,8 @@ class CreditBalanceResponse(BaseModel):
     remaining: int
     subscription_tier: str = "free"
     tier_label: str = "Free"
-    tier_default_credits: int = 3
-    free_refinements_per_session: int = 0
+    tier_default_credits: int = 1
+    free_refinements_per_session: int = 1
 
     class Config:
         from_attributes = True

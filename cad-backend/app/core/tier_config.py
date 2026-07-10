@@ -4,8 +4,8 @@ Subscription tier configuration — single source of truth for tier limits.
 
 TIER_CONFIG = {
     "free": {
-        "default_credits": 3,
-        "free_refinements_per_session": 0,
+        "default_credits": 1,
+        "free_refinements_per_session": 1,
         "label": "Free",
         "price_paise": 0,
         "price_display": "Free",

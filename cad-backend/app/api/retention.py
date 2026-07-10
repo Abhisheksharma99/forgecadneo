@@ -27,6 +27,7 @@ from app.services.retention_email_service import (
     send_win_back_email,
     SUBJECT_VARIANTS,
     _pick_variant,
+    _ACTIVITY_TX_TYPES,
 )
 
 logger = logging.getLogger(__name__)
@@ -147,7 +148,7 @@ def retention_dashboard(
 
     users_with_gens = (
         db.query(sqlfunc.count(sqlfunc.distinct(CreditTransaction.user_id)))
-        .filter(CreditTransaction.transaction_type == "generation")
+        .filter(CreditTransaction.transaction_type.in_(_ACTIVITY_TX_TYPES))
         .scalar()
     )
 

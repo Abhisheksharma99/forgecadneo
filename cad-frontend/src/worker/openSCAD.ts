@@ -30,6 +30,42 @@ const fontsConf = `<?xml version="1.0" encoding="UTF-8"?>
 
 let defaultFont: ArrayBuffer;
 
+// ---------------------------------------------------------------------------
+// PERF.11 — worker-scoped WASM instance reuse
+//
+// Root cause of the original fresh-instance-per-compile design:
+//   OpenSCAD's C++ main() calls exit(), which Emscripten routes through
+//   exitJS() → exitRuntime() → FS.quit().  FS.quit() tears down the
+//   filesystem, making the instance unusable for a second compile.
+//
+// Fix: pass noExitRuntime: true when instantiating the module.  This makes
+//   keepRuntimeAlive() return true, so exitRuntime() / FS.quit() are never
+//   called.  The ExitStatus throw from quit_() is still caught by callMain's
+//   handleException() which returns the numeric exit code as before.
+//
+// Kill-switch: flip REUSE_WASM_INSTANCE to false to revert to the old
+//   fresh-instance-per-compile behaviour instantly.
+//
+// 2026-07-08: DISABLED after in-browser QA. Reused instances raise WASM traps
+//   on subsequent callMain runs ("NeoCad exited with an error" with a bare
+//   ExitStatus escaping the boundary): OpenSCAD's global C++ state is not
+//   safely re-runnable after main() completes, even with the runtime kept
+//   alive. Do NOT re-enable without an in-browser test covering >= 3
+//   consecutive compiles including a refinement and a 2D (SVG-fallback) run.
+// ---------------------------------------------------------------------------
+const REUSE_WASM_INSTANCE = false;
+
+// Proactively rebuild after this many successful compiles to bound heap growth.
+// Emscripten heaps grow but never shrink; 20 compiles is a pragmatic ceiling
+// before the worker's address space is uncomfortably large.
+const MAX_COMPILE_COUNT = 20;
+
+// Worker-scoped cached state (module-level so it survives across class method calls).
+let _cachedInstance: OpenSCAD | null = null;
+let _compileCount = 0;
+// Workspace-file paths currently written into _cachedInstance's FS (for sync on reuse).
+let _cachedFsPaths: Set<string> = new Set();
+
 class OpenSCADWrapper {
   log: { stdErr: string[]; stdOut: string[] } = {
     stdErr: [],
@@ -39,11 +75,54 @@ class OpenSCADWrapper {
   files: WorkspaceFile[] = [];
 
   async getInstance(): Promise<OpenSCAD> {
+    // -----------------------------------------------------------------
+    // Reuse path — return cached instance after syncing workspace files.
+    // -----------------------------------------------------------------
+    if (REUSE_WASM_INSTANCE && _cachedInstance !== null && _compileCount < MAX_COMPILE_COUNT) {
+      const instance = _cachedInstance;
+
+      // Remove workspace files that were unlinked since the last compile.
+      const currentPaths = new Set(
+        this.files.map((f) => f.path).filter(Boolean) as string[],
+      );
+      for (const p of _cachedFsPaths) {
+        if (!currentPaths.has(p)) {
+          try { instance.FS.unlink(p); } catch { /* already gone */ }
+          _cachedFsPaths.delete(p);
+        }
+      }
+
+      // Write / overwrite current workspace files into the live FS.
+      for (const file of this.files) {
+        if (file.path) {
+          const parts = file.path.split('/');
+          parts.pop();
+          const dir = parts.join('/');
+          if (dir && !this.fileExists(instance, dir)) {
+            this.createDirectoryRecursive(instance, dir);
+          }
+          const content = await file.arrayBuffer();
+          instance.FS.writeFile(file.path, new Int8Array(content));
+          _cachedFsPaths.add(file.path);
+        }
+      }
+
+      return instance;
+    }
+
+    // -----------------------------------------------------------------
+    // Fresh instance path. noExitRuntime is only set when reuse is on:
+    // with fresh-instance-per-compile the normal exit path (atexit
+    // handlers, stream flushing, FS.quit) must run exactly as it always
+    // did — the instance is discarded afterwards anyway.
+    // -----------------------------------------------------------------
     const instance = await openscad({
       noInitialRun: true,
+      ...(REUSE_WASM_INSTANCE ? { noExitRuntime: true } : {}),
       print: this.logger('stdOut'),
       printErr: this.logger('stdErr'),
     });
+
     try {
       if (!defaultFont) {
         // Use self.location.origin for worker context, fallback to relative path
@@ -74,6 +153,7 @@ class OpenSCADWrapper {
       // Continue without fonts - OpenSCAD can still work for most models
     }
 
+    const newPaths: Set<string> = new Set();
     for (const file of this.files) {
       // Make sure the directory of the file exists
       if (file.path) {
@@ -87,8 +167,14 @@ class OpenSCADWrapper {
 
         const content = await file.arrayBuffer();
         instance.FS.writeFile(file.path, new Int8Array(content));
+        newPaths.add(file.path);
       }
     }
+
+    // Cache for reuse.
+    _cachedInstance = instance;
+    _compileCount = 0;
+    _cachedFsPaths = newPaths;
 
     return instance;
   }
@@ -286,11 +372,6 @@ class OpenSCADWrapper {
   }
 
   async writeFile(data: FileSystemWorkerMessageData) {
-    // XXX Because of a bug I haven't figured out yet, where OpenSCAD would throw
-    // a number as an error, we cannot use a persistent instance of OpenSCAD. Instead,
-    // we have to create a new instance every time we want to use OpenSCAD. That is
-    // why the files are stored in this class, instead of written to the FS of OpenSCAD.
-
     // Filter out any existing file with the same path
     this.files = this.files.filter((file) => file.path !== data.path);
 
@@ -429,6 +510,13 @@ class OpenSCADWrapper {
     try {
       exitCode = instance.callMain(args);
     } catch (error) {
+      // callMain only throws on a WASM-level trap (function signature mismatch,
+      // RuntimeError, etc.) — not on a normal OpenSCAD exit.  Discard the
+      // cached instance because WASM memory may be corrupted.
+      _cachedInstance = null;
+      _compileCount = 0;
+      _cachedFsPaths = new Set();
+
       if (error instanceof Error) {
         throw new Error('NeoCad exited with an error: ' + error.message);
       } else {
@@ -453,6 +541,9 @@ class OpenSCADWrapper {
         this.log.stdErr,
       );
     }
+
+    // Advance the reuse counter on every successful compile.
+    if (REUSE_WASM_INSTANCE) _compileCount++;
 
     return {
       output,

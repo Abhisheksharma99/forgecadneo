@@ -116,9 +116,6 @@ function MeasurementClickHandler() {
     }
   }, [enabled, gl, raycaster, camera, scene, addPoint]);
 
-  // Attach/detach listener
-  useFrame(() => {}, 0); // Ensure component is in render loop
-
   // Use effect-like pattern in R3F
   const listenerRef = useRef<((e: PointerEvent) => void) | null>(null);
   if (listenerRef.current !== onPointerDown) {

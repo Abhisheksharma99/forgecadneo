@@ -11,6 +11,7 @@
 
 import { createContext, useContext, useState, useEffect, ReactNode, useCallback, useRef } from 'react';
 import { authAPI, type User } from '../api/auth';
+import { identifyUser, resetUser } from '../lib/analytics';
 
 interface AuthContextType {
   user: User | null;
@@ -123,6 +124,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
     return stopRefreshTimer;
   }, [user, startRefreshTimer, stopRefreshTimer]);
+
+  // Tie analytics identity to the authenticated user
+  useEffect(() => {
+    if (user) {
+      identifyUser(user);
+    } else {
+      resetUser();
+    }
+  }, [user]);
 
   // Listen for auth-expired events from the API client
   useEffect(() => {

@@ -4,8 +4,8 @@
  * PRESERVES CAMERA ORIENTATION during parameter updates (like NeoCad).
  */
 import { useRef, useEffect, useState, useCallback } from 'react';
-import { Canvas, useThree, useFrame } from '@react-three/fiber';
-import { OrbitControls, Grid, Environment, GizmoHelper, GizmoViewcube } from '@react-three/drei';
+import { Canvas, useThree } from '@react-three/fiber';
+import { OrbitControls, Grid, Environment, GizmoHelper, GizmoViewcube, PerspectiveCamera, OrthographicCamera } from '@react-three/drei';
 import * as THREE from 'three';
 import { ViewerMesh } from './ViewerMesh';
 import { ViewerToolbar } from './ViewerToolbar';
@@ -36,6 +36,47 @@ const cameraState = {
   position: new THREE.Vector3(-100, 100, 100),
   target: new THREE.Vector3(0, 0, 0),
 };
+
+// Swap perspective ↔ orthographic at runtime without remounting Canvas.
+// Reads cameraState at toggle time so position/target carry across.
+function DynamicCamera({ isOrthographic }: { isOrthographic: boolean }) {
+  const { size, invalidate } = useThree();
+
+  const pos = cameraState.position;
+  const tgt = cameraState.target;
+
+  // zoom that matches the apparent framing of a 45° perspective camera
+  // formula: zoom = height_px / (2 * distance * tan(fov/2))
+  const distance = Math.max(pos.distanceTo(tgt), 0.001);
+  const fovRad = (45 * Math.PI) / 180;
+  const zoom = size.height / (2 * distance * Math.tan(fovRad / 2));
+
+  useEffect(() => {
+    invalidate();
+  }, [isOrthographic, invalidate]);
+
+  if (isOrthographic) {
+    return (
+      <OrthographicCamera
+        makeDefault
+        position={[pos.x, pos.y, pos.z]}
+        zoom={zoom}
+        near={0.01}
+        far={100000}
+      />
+    );
+  }
+
+  return (
+    <PerspectiveCamera
+      makeDefault
+      position={[pos.x, pos.y, pos.z]}
+      fov={45}
+      near={0.01}
+      far={100000}
+    />
+  );
+}
 
 // Camera presets: name -> { position, target }
 const CAMERA_PRESETS: Record<string, { position: THREE.Vector3 }> = {
@@ -128,22 +169,13 @@ function CameraController({ isOrthographic, boundingBox }: { isOrthographic: boo
     }
   }, [cameraPreset, camera, setCameraPreset, modelSize]);
 
-  // Save camera state on each frame
-  useFrame(() => {
+  // Save camera state when controls change (replaces per-frame polling)
+  const saveCameraState = useCallback(() => {
     if (controlsRef.current && cameraState.initialized) {
       cameraState.position.copy(camera.position);
       cameraState.target.copy(controlsRef.current.target);
     }
-  });
-
-  // Handle orthographic zoom
-  useEffect(() => {
-    if (isOrthographic && (camera as THREE.OrthographicCamera).isOrthographicCamera) {
-      const zoom = modelSize > 0 ? 200 / modelSize : 2;
-      (camera as THREE.OrthographicCamera).zoom = zoom;
-      camera.updateProjectionMatrix();
-    }
-  }, [isOrthographic, camera, modelSize]);
+  }, [camera]);
 
   return (
     <OrbitControls
@@ -157,6 +189,7 @@ function CameraController({ isOrthographic, boundingBox }: { isOrthographic: boo
       target={cameraState.target}
       autoRotate={autoRotate}
       autoRotateSpeed={2}
+      onChange={saveCameraState}
     />
   );
 }
@@ -210,6 +243,8 @@ function SceneContent({
 
   return (
     <>
+      <DynamicCamera isOrthographic={isOrthographic} />
+
       <Lights />
 
       {(stlData || stlUrl) && (
@@ -260,7 +295,7 @@ function SceneContent({
           color="#444"
           textColor="white"
           strokeColor="#666"
-          hoverColor="#e8a23e"
+          hoverColor={getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() || '#e8a23e'}
         />
       </GizmoHelper>
 
@@ -301,26 +336,15 @@ export function STLViewer({ stlData, stlUrl, showGrid = true, showAxes = true, o
   return (
     <div className="absolute inset-0 bg-[var(--bg-surface)] stl-viewer-container">
       <Canvas
-        key={isOrthographic ? 'ortho' : 'persp'}
         shadows
+        frameloop="demand"
         gl={{ preserveDrawingBuffer: true, localClippingEnabled: true }}
-        camera={
-          isOrthographic
-            ? {
-                type: 'orthographic',
-                position: [cameraState.position.x, cameraState.position.y, cameraState.position.z],
-                zoom: 2,
-                near: 0.01,
-                far: 100000,
-              }
-            : {
-                type: 'perspective',
-                position: [cameraState.position.x, cameraState.position.y, cameraState.position.z],
-                fov: 45,
-                near: 0.01,
-                far: 100000,
-              }
-        }
+        camera={{
+          fov: 45,
+          near: 0.01,
+          far: 100000,
+          position: [cameraState.position.x, cameraState.position.y, cameraState.position.z],
+        }}
       >
         <color attach="background" args={['#3B3B3B']} />
         <SceneContent

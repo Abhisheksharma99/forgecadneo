@@ -33,6 +33,7 @@ export default defineConfig({
           'ui-vendor': ['framer-motion', 'lucide-react', 'zustand', 'react-hot-toast'],
           'query-vendor': ['@tanstack/react-query'],
           'opencv-vendor': ['opencv-ts'],
+          'analytics-vendor': ['posthog-js'],
         },
       },
     },

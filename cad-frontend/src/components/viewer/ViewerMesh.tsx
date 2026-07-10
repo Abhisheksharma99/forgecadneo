@@ -88,6 +88,13 @@ export function ViewerMesh({ stlData, stlUrl, onGeometryLoaded }: ViewerMeshProp
     return new THREE.EdgesGeometry(geometry, 30);
   }, [geometry]);
 
+  // Dispose edgesGeometry when it changes (new geometry) or on unmount
+  useEffect(() => {
+    return () => {
+      edgesGeometry?.dispose();
+    };
+  }, [edgesGeometry]);
+
   // Get clipping planes from renderer — only when cross-section is active
   const clippingPlanes = crossSectionEnabled ? (gl.clippingPlanes || []) as THREE.Plane[] : [];
 

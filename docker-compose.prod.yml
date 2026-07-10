@@ -9,6 +9,17 @@
 #   Host Nginx (SSL) -> localhost:3080 -> frontend (Nginx) -> /api/* -> backend (FastAPI)
 
 services:
+  redis:
+    image: redis:7-alpine
+    container_name: forgecadneo-redis
+    command: >
+      redis-server
+      --maxmemory 64mb
+      --maxmemory-policy allkeys-lru
+    restart: unless-stopped
+    networks:
+      - forgecadneo
+
   backend:
     build: ./cad-backend
     container_name: forgecadneo-backend
@@ -18,10 +29,12 @@ services:
       - COOKIE_SECURE=true
       - BACKEND_CORS_ORIGINS=["https://forgecadneo.neocodehub.com"]
       - FRONTEND_URL=https://forgecadneo.neocodehub.com
+      - REDIS_URL=redis://redis:6379/0
     volumes:
-      - exports:/tmp/forgecadneo/exports
       - uploads:/tmp/forgecad_uploads
       - sessions:/data/sessions
+    depends_on:
+      - redis
     deploy:
       resources:
         limits:
@@ -42,6 +55,9 @@ services:
       context: ./cad-frontend
       args:
         VITE_API_BASE_URL: ""
+        # Sourced from the deploy host's environment (keeps the key out of git).
+        VITE_POSTHOG_KEY: ${VITE_POSTHOG_KEY:-}
+        VITE_POSTHOG_HOST: ${VITE_POSTHOG_HOST:-https://eu.i.posthog.com}
     container_name: forgecadneo-frontend
     ports:
       - "3080:80"
@@ -58,7 +74,6 @@ services:
       - forgecadneo
 
 volumes:
-  exports:
   uploads:
   sessions:
 

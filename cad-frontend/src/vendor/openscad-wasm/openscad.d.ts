@@ -1,5 +1,7 @@
 export interface InitOptions {
     noInitialRun: boolean;
+    /** Keep the Emscripten runtime alive after callMain so the FS can be reused. */
+    noExitRuntime?: boolean;
     print?: (text: string) => void;
     printErr?: (text: string) => void;
 }

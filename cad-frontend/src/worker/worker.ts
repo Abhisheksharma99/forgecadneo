@@ -49,7 +49,8 @@ self.onmessage = async (
       data: result,
     };
 
-    self.postMessage(response);
+    const output = (result as OpenSCADWorkerResponseData | null)?.output;
+    self.postMessage(response, { transfer: output instanceof Uint8Array ? [output.buffer] : [] });
   } catch (error) {
     let err: Error | OpenSCADError;
     if (error instanceof OpenSCADError) {

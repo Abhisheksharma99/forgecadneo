@@ -28,10 +28,12 @@ import {
 import { useAuth } from '../contexts/AuthContext';
 import { useRecentSessions, useAPIHealth, useDeleteSession, useUpdateSessionDescription } from '../hooks/useQueries';
 import { useWorkflowStore } from '../store/workflowStore';
+import { useAppModeStore } from '../store/appModeStore';
 import { getSession } from '../api/hybridAPI';
 import { queryKeys } from '../lib/queryClient';
 import { CreditBadge } from './CreditBadge';
 import { Logo } from './Logo';
+import { FlipToggle } from './FlipToggle';
 
 interface SessionCardProps {
   session: {
@@ -153,6 +155,8 @@ export function Dashboard() {
   const queryClient = useQueryClient();
   const { user, logout } = useAuth();
   const workflowStore = useWorkflowStore();
+  // P5.2: mode-aware session clicks and forge-only quick-actions
+  const mode = useAppModeStore((s) => s.mode);
   const { data: sessions, isLoading: sessionsLoading, error: sessionsError, refetch } = useRecentSessions(10);
   const { data: health, isLoading: healthLoading } = useAPIHealth();
   const deleteSession = useDeleteSession();
@@ -175,6 +179,11 @@ export function Dashboard() {
   };
 
   const handleSessionClick = async (sessionId: string) => {
+    // P5.2: In draft mode always route to DraftingWorkspace with session preselected.
+    if (mode === 'draft') {
+      navigate(`/create?session=${sessionId}`);
+      return;
+    }
     setLoadingSessionId(sessionId);
     try {
       const session = await getSession(sessionId);
@@ -284,6 +293,9 @@ export function Dashboard() {
                   {healthLoading ? 'checking' : health?.status === 'healthy' ? 'systems ok' : 'degraded'}
                 </span>
               </div>
+
+              {/* Mode toggle */}
+              <FlipToggle className="hidden md:inline-flex" />
 
               {/* Credits badge */}
               <CreditBadge />
@@ -396,30 +408,32 @@ export function Dashboard() {
             <div className="absolute -top-12 -right-12 w-32 h-32 rounded-full bg-[var(--accent)]/[0.04] pointer-events-none" />
           </motion.button>
 
-          {/* From Drawing */}
-          <motion.button
-            whileHover={{ y: -2, transition: { duration: 0.2 } }}
-            onClick={handleNewProject}
-            className="group relative overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/40 p-6 text-left transition-all duration-300 hover:border-[var(--border-default)] hover:bg-[var(--bg-elevated)]/50"
-          >
-            <div className="flex items-start gap-4">
-              <div className="w-12 h-12 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] flex items-center justify-center flex-shrink-0">
-                <Plus className="w-5 h-5 text-[var(--text-secondary)]" />
+          {/* From Drawing — forge-only (/app route); hidden in draft mode (P5.2) */}
+          {mode === 'forge' && (
+            <motion.button
+              whileHover={{ y: -2, transition: { duration: 0.2 } }}
+              onClick={handleNewProject}
+              className="group relative overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/40 p-6 text-left transition-all duration-300 hover:border-[var(--border-default)] hover:bg-[var(--bg-elevated)]/50"
+            >
+              <div className="flex items-start gap-4">
+                <div className="w-12 h-12 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] flex items-center justify-center flex-shrink-0">
+                  <Plus className="w-5 h-5 text-[var(--text-secondary)]" />
+                </div>
+                <div className="flex-1">
+                  <h3
+                    className="text-base font-semibold text-[var(--text-primary)] mb-1.5"
+                    style={{ fontFamily: 'var(--font-heading)' }}
+                  >
+                    From Drawing
+                  </h3>
+                  <p className="text-sm text-[var(--text-muted)] leading-relaxed">
+                    Upload an engineering drawing. AI extracts geometry and dimensions.
+                  </p>
+                </div>
+                <ChevronRight className="w-4 h-4 text-[var(--text-subtle)] mt-1 group-hover:text-[var(--text-secondary)] group-hover:translate-x-0.5 transition-all" />
               </div>
-              <div className="flex-1">
-                <h3
-                  className="text-base font-semibold text-[var(--text-primary)] mb-1.5"
-                  style={{ fontFamily: 'var(--font-heading)' }}
-                >
-                  From Drawing
-                </h3>
-                <p className="text-sm text-[var(--text-muted)] leading-relaxed">
-                  Upload an engineering drawing. AI extracts geometry and dimensions.
-                </p>
-              </div>
-              <ChevronRight className="w-4 h-4 text-[var(--text-subtle)] mt-1 group-hover:text-[var(--text-secondary)] group-hover:translate-x-0.5 transition-all" />
-            </div>
-          </motion.button>
+            </motion.button>
+          )}
         </motion.div>
 
         {/* Recent Sessions */}
@@ -435,8 +449,16 @@ export function Dashboard() {
                 className="text-xs font-semibold text-[var(--text-muted)] uppercase tracking-wider"
                 style={{ fontFamily: 'var(--font-mono)' }}
               >
-                Recent Sessions
+                {mode === 'draft' ? 'Your 3D Models' : 'Recent Sessions'}
               </h3>
+              {mode === 'draft' && (
+                <span
+                  className="text-[11px] text-[var(--accent)] bg-[var(--accent-subtle)] border border-[var(--border-focus)] rounded-full px-2.5 py-0.5"
+                  style={{ fontFamily: 'var(--font-mono)' }}
+                >
+                  click a model to generate its 2D drawing
+                </span>
+              )}
             </div>
             <div className="flex items-center gap-2 flex-1 max-w-xs ml-auto">
               <div className="relative flex-1">

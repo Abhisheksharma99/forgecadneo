@@ -12,6 +12,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useLocation, Link } from 'react-router-dom';
 import { Shield } from 'lucide-react';
+import { setAnalyticsConsent, capturePageView } from '../lib/analytics';
 
 // ── Cookie helpers ───────────────────────────────────────────
 
@@ -139,6 +140,8 @@ export function CookieConsentBanner() {
   // On mount: check consent, show banner or apply existing cookies
   useEffect(() => {
     const consent = getConsentLevel();
+    // Sync PostHog opt-in/out with the stored consent on every load
+    void setAnalyticsConsent(consent === 'all');
     if (!consent) {
       // Delay banner appearance so it doesn't block initial page load
       const timer = setTimeout(() => setVisible(true), 2000);
@@ -153,13 +156,16 @@ export function CookieConsentBanner() {
   useEffect(() => {
     if (getConsentLevel() === 'all') {
       updatePageView();
+      capturePageView();
     }
   }, [location.pathname]);
 
-  const handleAcceptAll = useCallback(() => {
+  const handleAcceptAll = useCallback(async () => {
     localStorage.setItem(CONSENT_KEY, 'all');
     setCookie('fcn_consent', 'all', 365);
     setMarketingCookies();
+    await setAnalyticsConsent(true); // waits for posthog-js lazy load before capturing
+    capturePageView();
     setVisible(false);
   }, []);
 
@@ -167,6 +173,7 @@ export function CookieConsentBanner() {
     localStorage.setItem(CONSENT_KEY, 'essential');
     setCookie('fcn_consent', 'essential', 365);
     clearMarketingCookies();
+    setAnalyticsConsent(false);
     setVisible(false);
   }, []);
 
@@ -178,8 +185,8 @@ export function CookieConsentBanner() {
         <div className="p-4 md:p-5">
           <div className="flex items-start gap-3">
             {/* Icon */}
-            <div className="w-9 h-9 rounded-xl bg-[#e8a23e]/10 flex items-center justify-center shrink-0 mt-0.5">
-              <Shield className="w-4 h-4 text-[#e8a23e]" />
+            <div className="w-9 h-9 rounded-xl bg-[var(--accent-subtle)] flex items-center justify-center shrink-0 mt-0.5">
+              <Shield className="w-4 h-4 text-[var(--accent)]" />
             </div>
 
             {/* Text + buttons */}
@@ -196,7 +203,7 @@ export function CookieConsentBanner() {
                 relevant content. You can change your preference anytime.{' '}
                 <Link
                   to="/privacy"
-                  className="text-[#e8a23e] hover:underline"
+                  className="text-[var(--accent)] hover:underline"
                 >
                   Privacy Policy
                 </Link>
@@ -205,7 +212,7 @@ export function CookieConsentBanner() {
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   onClick={handleAcceptAll}
-                  className="px-4 py-2 rounded-xl bg-[#e8a23e] text-black text-xs font-semibold hover:brightness-110 transition-all"
+                  className="px-4 py-2 rounded-xl bg-[var(--accent)] text-black text-xs font-semibold hover:brightness-110 transition-all"
                   style={{ fontFamily: 'var(--font-heading)' }}
                 >
                   Accept All

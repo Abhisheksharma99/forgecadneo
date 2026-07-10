@@ -80,9 +80,9 @@ export default function PrivacyPage() {
             4. AI Processing and Your Content
           </h2>
           <p className="mb-3">
-            When you submit engineering drawings or text prompts, they are processed by third-party
-            AI services (including OpenAI, Anthropic, and Google) to generate 3D models. Please
-            note:
+            When you submit engineering drawings or text prompts for 3D model generation (Forge mode),
+            they are processed by third-party AI model providers (including OpenAI, Anthropic, and
+            Google via OpenRouter) solely to generate the requested output. Please note:
           </p>
           <ul className="list-disc list-inside space-y-1.5 text-[var(--text-muted)]">
             <li>Your drawings and prompts are sent to AI providers solely for generation purposes</li>
@@ -90,6 +90,27 @@ export default function PrivacyPage() {
             <li>Third-party AI providers process data according to their own privacy policies and data processing agreements</li>
             <li>Generated outputs (OpenSCAD code, 3D models) are stored in your account and remain your property</li>
           </ul>
+          <h3 className="font-semibold text-[var(--text-primary)] mt-4 mb-2">
+            4.1 Free-Model Routing
+          </h3>
+          <p className="mb-2">
+            When the optional free-model routing feature is enabled, text prompts may be routed to
+            AI providers whose free tiers may retain input data or use it to improve their models,
+            in accordance with those providers' terms. User-uploaded files — including engineering
+            drawings, PDF documents, and 3D model files (STEP/STL) — are only ever sent to
+            providers whose terms include explicit no-training commitments. If you have concerns
+            about free-model routing and your data, disable this feature in your account settings
+            or contact us.
+          </p>
+          <h3 className="font-semibold text-[var(--text-primary)] mt-4 mb-2">
+            4.2 2D Drawing Generation (Draft Mode)
+          </h3>
+          <p>
+            Generating dimensioned 2D engineering drawings from 3D models (Draft mode) is a fully
+            deterministic geometric operation performed by the OpenCASCADE engine on our servers.
+            No AI inference is involved, and no data is transmitted to any third-party AI provider
+            for this feature.
+          </p>
         </section>
 
         <section>

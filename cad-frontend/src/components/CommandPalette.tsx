@@ -27,10 +27,13 @@ import {
   ArrowLeft,
   ArrowRight,
   Crosshair,
+  ToggleLeft,
   type LucideIcon,
 } from 'lucide-react';
 import { useCommandPaletteStore } from '../store/commandPaletteStore';
 import { useViewerState } from './viewer/useViewerState';
+import { useAppModeStore } from '../store/appModeStore';
+import { triggerFlip } from './FlipCurtain';
 
 interface CommandAction {
   id: string;
@@ -75,10 +78,25 @@ export function CommandPalette() {
 
   const viewerState = useViewerState;
   const isOnCreate = location.pathname === '/create';
+  const currentMode = useAppModeStore((s) => s.mode);
+  const isBusy = useAppModeStore((s) => s.busyCount > 0);
 
   // Build action list
   const allActions: CommandAction[] = useMemo(() => {
+    const flipLabel = currentMode === 'forge' ? 'Flip to Draft mode (2D)' : 'Flip to Forge mode (3D)';
+    const flipTarget = currentMode === 'forge' ? 'draft' : 'forge';
     const actions: CommandAction[] = [
+      // Mode
+      {
+        id: 'mode-flip',
+        label: flipLabel,
+        group: 'Mode',
+        icon: ToggleLeft,
+        shortcut: '⌘⇧M',
+        action: () => { if (!isBusy) triggerFlip(flipTarget); },
+        available: () => !isBusy,
+      },
+
       // Navigation
       { id: 'nav-dashboard', label: 'Go to Dashboard', group: 'Navigation', icon: Home, action: () => navigate('/dashboard') },
       { id: 'nav-create', label: 'Create New Model', group: 'Navigation', icon: PlusCircle, action: () => navigate('/create') },
@@ -120,7 +138,7 @@ export function CommandPalette() {
     ];
 
     return actions.filter((a) => !a.available || a.available());
-  }, [navigate, isOnCreate]);
+  }, [navigate, isOnCreate, currentMode, isBusy]);
 
   // Filter by query
   const filtered = useMemo(() => {

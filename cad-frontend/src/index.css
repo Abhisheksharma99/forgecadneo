@@ -32,6 +32,9 @@
     --accent-muted: rgba(232, 162, 62, 0.15);
     --accent-subtle: rgba(232, 162, 62, 0.08);
     --accent-glow: rgba(232, 162, 62, 0.25);
+    /* Gradient stops for text-gradient utilities (mode-aware) */
+    --accent-gradient-mid: #f0c674;
+    --accent-gradient-end: #fbbf24;
 
     /* Secondary — Indigo */
     --secondary: #818cf8;
@@ -58,6 +61,21 @@
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
+  }
+
+  /* ── Draft mode palette (Blueprint blue) ─────────────────────── */
+  [data-mode="draft"] {
+    --accent: #4da3ff;
+    --accent-hover: #6db8ff;
+    --accent-muted: rgba(77, 163, 255, 0.15);
+    --accent-subtle: rgba(77, 163, 255, 0.08);
+    --accent-glow: rgba(77, 163, 255, 0.25);
+    --accent-gradient-mid: #85c1ff;
+    --accent-gradient-end: #b3d9ff;
+    --border-focus: rgba(77, 163, 255, 0.5);
+    --secondary: #2dd4bf;
+    --secondary-muted: rgba(45, 212, 191, 0.15);
+    --bg-root: #05070a;
   }
 
   * {
@@ -165,8 +183,8 @@
 }
 
 @keyframes pulse-glow {
-  0%, 100% { box-shadow: 0 0 20px rgba(232, 162, 62, 0.1); }
-  50% { box-shadow: 0 0 40px rgba(232, 162, 62, 0.2); }
+  0%, 100% { box-shadow: 0 0 20px color-mix(in srgb, var(--accent) 10%, transparent); }
+  50% { box-shadow: 0 0 40px color-mix(in srgb, var(--accent) 20%, transparent); }
 }
 
 .animate-fade-in {
@@ -211,11 +229,11 @@
 
 /* ═══ Ambient Glow Effects ═══ */
 .glow-amber {
-  box-shadow: 0 0 60px -12px rgba(232, 162, 62, 0.15);
+  box-shadow: 0 0 60px -12px color-mix(in srgb, var(--accent) 15%, transparent);
 }
 
 .glow-amber-sm {
-  box-shadow: 0 0 30px -8px rgba(232, 162, 62, 0.12);
+  box-shadow: 0 0 30px -8px color-mix(in srgb, var(--accent) 12%, transparent);
 }
 
 .border-glow {
@@ -227,7 +245,7 @@
   position: absolute;
   inset: -1px;
   border-radius: inherit;
-  background: linear-gradient(135deg, rgba(232, 162, 62, 0.15), transparent 60%);
+  background: linear-gradient(135deg, var(--accent-muted), transparent 60%);
   z-index: -1;
   opacity: 0;
   transition: opacity 0.3s ease;
@@ -239,7 +257,7 @@
 
 /* ═══ Text Gradient Utility ═══ */
 .text-gradient-amber {
-  background: linear-gradient(135deg, #e8a23e, #f0c674);
+  background: linear-gradient(135deg, var(--accent), var(--accent-gradient-mid));
   -webkit-background-clip: text;
   -webkit-text-fill-color: transparent;
   background-clip: text;
@@ -380,7 +398,7 @@
 
 /* ═══ Smooth gradient text ═══ */
 .text-gradient-warm {
-  background: linear-gradient(135deg, #e8a23e 0%, #f0c674 50%, #fbbf24 100%);
+  background: linear-gradient(135deg, var(--accent) 0%, var(--accent-gradient-mid) 50%, var(--accent-gradient-end) 100%);
   -webkit-background-clip: text;
   -webkit-text-fill-color: transparent;
   background-clip: text;

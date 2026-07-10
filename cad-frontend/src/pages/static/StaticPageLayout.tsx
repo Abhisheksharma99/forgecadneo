@@ -6,6 +6,7 @@ import { useNavigate, Link } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import { ArrowLeft } from 'lucide-react';
 import { Logo } from '../../components/Logo';
+import { FlipToggle } from '../../components/FlipToggle';
 
 interface StaticPageLayoutProps {
   children: React.ReactNode;
@@ -37,6 +38,7 @@ export default function StaticPageLayout({ children, title, subtitle }: StaticPa
             </Link>
           </div>
           <div className="flex items-center gap-2">
+            <FlipToggle />
             <button
               onClick={() => navigate('/login')}
               className="px-4 py-2 text-sm text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors rounded-lg hover:bg-white/[0.03]"
@@ -117,6 +119,9 @@ export default function StaticPageLayout({ children, title, subtitle }: StaticPa
               </Link>
               <Link to="/contact" className="hover:text-[var(--text-secondary)] transition-colors">
                 Contact
+              </Link>
+              <Link to="/status" className="hover:text-[var(--text-secondary)] transition-colors">
+                Status
               </Link>
             </div>
           </div>

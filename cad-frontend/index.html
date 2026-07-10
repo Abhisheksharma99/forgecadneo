@@ -12,6 +12,17 @@
     <link rel="preload" as="style" href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" />
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" media="print" onload="this.media='all'" />
     <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" /></noscript>
+    <script>
+      try {
+        var _s = localStorage.getItem('forgecad-app-mode');
+        if (_s) {
+          var _m = JSON.parse(_s);
+          if (_m && (_m.state?.mode === 'draft' || _m.state?.mode === 'forge')) {
+            document.documentElement.dataset.mode = _m.state.mode;
+          }
+        }
+      } catch (_) {}
+    </script>
   </head>
   <body>
     <div id="root"></div>

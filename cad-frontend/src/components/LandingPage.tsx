@@ -7,30 +7,26 @@ import { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { motion, useScroll, useTransform, useInView, AnimatePresence } from 'framer-motion';
 import {
-  Zap,
-  Brain,
   Ruler,
   Scan,
-  Box,
-  Download,
   ArrowRight,
   Shield,
   Cpu,
   Award,
   Play,
-  Wand2,
   ChevronDown,
   Quote,
   Star,
-  Layers,
-  GitBranch,
-  Terminal,
   Code2,
   FileCode,
-  Sparkles,
   Check,
 } from 'lucide-react';
 import { Logo } from './Logo';
+import { FlipToggle } from './FlipToggle';
+import { landingContent } from '../content/landingContent';
+import type { TypewriterLine } from '../content/landingContent';
+import { useAppModeStore } from '../store/appModeStore';
+import { DraftHeroMockup } from './landing/DraftHeroMockup';
 
 /* ═══════════════════════════════════════
    UTILITY COMPONENTS
@@ -75,18 +71,7 @@ const AnimatedCounter: React.FC<{
 };
 
 // Typewriter code effect for hero
-const TypewriterCode: React.FC = () => {
-  const lines = [
-    { text: '// AI-generated OpenSCAD', color: 'text-[var(--text-subtle)]' },
-    { text: 'module bracket(w=40, h=25, t=3) {', color: 'text-[var(--text-secondary)]' },
-    { text: '  difference() {', color: 'text-[var(--text-secondary)]' },
-    { text: '    cube([w, h, t]);', color: 'text-[var(--accent)]' },
-    { text: '    translate([w/2, h/2, -1])', color: 'text-[var(--accent)]' },
-    { text: '      cylinder(h=t+2, d=8, $fn=32);', color: 'text-[var(--accent)]' },
-    { text: '  }', color: 'text-[var(--text-secondary)]' },
-    { text: '}', color: 'text-[var(--text-secondary)]' },
-    { text: 'bracket();', color: 'text-[var(--success)]' },
-  ];
+const TypewriterCode: React.FC<{ lines: TypewriterLine[] }> = ({ lines }) => {
 
   const [visibleLines, setVisibleLines] = useState(0);
 
@@ -283,110 +268,9 @@ export const LandingPage: React.FC = () => {
     return () => window.removeEventListener('scroll', handleScroll);
   }, []);
 
-  const features = [
-    {
-      icon: Brain,
-      title: 'Multi-Model AI',
-      description:
-        'Six frontier models — Gemini, Claude, GPT — compete to extract dimensions and generate parametric code.',
-      tag: '6 Models',
-    },
-    {
-      icon: Zap,
-      title: 'Real-Time Generation',
-      description:
-        'Text or image to parametric 3D in under 30 seconds. Iterate through natural language refinement.',
-      tag: '<30s',
-    },
-    {
-      icon: Ruler,
-      title: 'Manufacturing-Ready',
-      description:
-        'OpenSCAD parametric output with adjustable dimensions. Export STEP for CNC, STL for printing.',
-      tag: 'STEP/STL',
-    },
-  ];
-
-  const comparisons = [
-    { metric: 'Time to First Model', old: '2-4 hours', neo: '< 30 seconds' },
-    { metric: 'CAD Expertise Required', old: 'Expert level', neo: 'None' },
-    { metric: 'Iteration Speed', old: 'Manual rebuild', neo: 'Chat refinement' },
-    { metric: 'Parametric Output', old: 'Static geometry', neo: 'Adjustable code' },
-  ];
-
-  const testimonials = [
-    {
-      quote:
-        'ForgeCadNeo replaced our entire initial prototyping phase. What took our team 2 hours per part now takes under a minute.',
-      author: 'Mechanical Engineer',
-      role: 'Automotive R&D',
-      rating: 5,
-    },
-    {
-      quote:
-        'The drawing-to-model pipeline is incredibly accurate. It correctly extracted dimensions from our legacy blueprints on the first try.',
-      author: 'Design Lead',
-      role: 'Manufacturing Startup',
-      rating: 5,
-    },
-    {
-      quote:
-        'Being able to refine models through chat feels like the future. I described a modification and it just worked.',
-      author: 'Product Designer',
-      role: 'Consumer Electronics',
-      rating: 5,
-    },
-  ];
-
-  const techCapabilities = [
-    '2D to 3D Conversion',
-    'Dimension Extraction',
-    'GD&T Recognition',
-    'Multi-View Detection',
-    'STEP AP242 Export',
-    'STL Generation',
-    'Legacy Drawing Digitization',
-    'Parametric Code',
-    'OpenSCAD WebAssembly',
-    'GPT-4 Vision',
-    'Claude Sonnet',
-    'Gemini Pro',
-    'Feature Tree Builder',
-    'Chat Refinement',
-  ];
-
-  const faqs = [
-    {
-      question: 'What types of engineering drawings can I upload?',
-      answer:
-        'ForgeCadNeo supports multi-view engineering drawings in PNG, JPG, PDF, and SVG formats. The AI can handle standard orthographic projections (front, top, side views) with dimension annotations. For best results, use clear, well-annotated technical drawings.',
-    },
-    {
-      question: 'How accurate is the AI-generated 3D model?',
-      answer:
-        'Our multi-model pipeline achieves 95%+ dimensional accuracy on standard engineering drawings. Six frontier AI models analyze your input in parallel, and the best result is selected. You can further refine any model through chat-based iteration.',
-    },
-    {
-      question: 'Can I edit the generated OpenSCAD code directly?',
-      answer:
-        'Absolutely. Every model comes with full parametric OpenSCAD source code. You can edit it in our built-in code editor, adjust parameters with sliders, or download the .scad file for use in your local OpenSCAD installation.',
-    },
-    {
-      question: 'What export formats are supported?',
-      answer:
-        'You can export your models as STL (for 3D printing), STEP (for CNC machining and professional CAD software), or SCAD (OpenSCAD source code for further parametric editing). All exports maintain full dimensional accuracy.',
-    },
-    {
-      question: 'Is there a limit on the number of models I can generate?',
-      answer:
-        'Free accounts include a generous credit allocation to get started. Each generation uses credits based on complexity. Organizations can upgrade for higher limits and priority processing.',
-    },
-    {
-      question: 'How does the text-to-3D prompt feature work?',
-      answer:
-        'Simply describe your part in natural language — for example, "a flanged bearing bracket with 4 mounting holes, 80mm wide." The AI interprets your description, generates parametric OpenSCAD code, and compiles it to a 3D model in your browser. You can then refine it through follow-up chat messages.',
-    },
-  ];
+  const mode = useAppModeStore((s) => s.mode);
+  const content = landingContent[mode];
+  const { features, comparisons, testimonials, techCapabilities, faqs } = content;
 
   const fadeUp = {
     initial: { opacity: 0, y: 24 },
@@ -444,6 +328,7 @@ export const LandingPage: React.FC = () => {
             ))}
           </div>
           <div className="flex items-center gap-2">
+            <FlipToggle />
             <button
               onClick={() => navigate('/login')}
               className="px-4 py-2 text-sm text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors rounded-lg hover:bg-white/[0.03]"
@@ -487,7 +372,7 @@ export const LandingPage: React.FC = () => {
                 className="text-xs font-medium text-[var(--text-secondary)]"
                 style={{ fontFamily: 'var(--font-mono)' }}
               >
-                Trusted by mechanical engineers worldwide
+                {content.heroBadge}
               </span>
             </motion.div>
 
@@ -501,7 +386,7 @@ export const LandingPage: React.FC = () => {
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ delay: 0.3, duration: 0.7 }}
               >
-                2D drawings
+                {content.heroHeadline.span1}
               </motion.span>{' '}
               <motion.span
                 initial={{ opacity: 0, y: 20 }}
@@ -509,7 +394,7 @@ export const LandingPage: React.FC = () => {
                 transition={{ delay: 0.4, duration: 0.7 }}
                 className="text-[var(--text-muted)]"
               >
-                to
+                {content.heroHeadline.span2}
               </motion.span>
               <br />
               <motion.span
@@ -518,7 +403,7 @@ export const LandingPage: React.FC = () => {
                 transition={{ delay: 0.5, duration: 0.7 }}
                 className="text-gradient-amber"
               >
-                3D STEP files
+                {content.heroHeadline.span3}
               </motion.span>{' '}
               <motion.span
                 initial={{ opacity: 0, y: 20 }}
@@ -526,7 +411,7 @@ export const LandingPage: React.FC = () => {
                 transition={{ delay: 0.6, duration: 0.7 }}
                 className="text-[var(--text-muted)]"
               >
-                in minutes
+                {content.heroHeadline.span4}
               </motion.span>
             </h1>
 
@@ -537,13 +422,11 @@ export const LandingPage: React.FC = () => {
               transition={{ delay: 0.7 }}
               className="text-lg sm:text-xl text-[var(--text-secondary)] leading-relaxed max-w-2xl mx-auto mb-6"
             >
-              Upload your legacy engineering drawings — orthographic projections, blueprints,
-              or scanned PDFs. Our AI reads dimensions, tolerances, and GD&T annotations to
-              generate{' '}
+              {content.heroSubtitle.pre}{' '}
               <span className="text-[var(--text-primary)] font-medium">
-                manufacturing-grade 3D STEP files
+                {content.heroSubtitle.emphasis}
               </span>{' '}
-              with precise geometry.
+              {content.heroSubtitle.post}
             </motion.p>
 
             {/* Sub-features row */}
@@ -553,11 +436,7 @@ export const LandingPage: React.FC = () => {
               transition={{ delay: 0.8 }}
               className="flex flex-wrap items-center justify-center gap-x-6 gap-y-2 mb-10"
             >
-              {[
-                { icon: Scan, text: 'Upload 2D drawing or describe in text' },
-                { icon: Brain, text: '6 AI models extract dimensions & geometry' },
-                { icon: Download, text: 'Export STEP for CNC, STL for 3D printing' },
-              ].map((item, i) => (
+              {content.heroSubFeatures.map((item, i) => (
                 <motion.div
                   key={item.text}
                   initial={{ opacity: 0 }}
@@ -585,7 +464,7 @@ export const LandingPage: React.FC = () => {
                 className="group flex items-center gap-2.5 px-8 py-4 bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--bg-root)] text-[15px] font-semibold rounded-xl transition-all shadow-lg shadow-[var(--accent-glow)] hover:shadow-xl hover:shadow-[var(--accent-glow)]"
                 style={{ fontFamily: 'var(--font-heading)' }}
               >
-                Upload Your First Drawing
+                {content.heroCTAPrimary}
                 <ArrowRight className="w-4 h-4 group-hover:translate-x-0.5 transition-transform" />
               </motion.button>
               <motion.button
@@ -597,114 +476,118 @@ export const LandingPage: React.FC = () => {
                 className="group flex items-center gap-2.5 px-8 py-4 text-[15px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-[var(--border-default)] hover:border-[var(--border-strong)] rounded-xl transition-all hover:bg-white/[0.02]"
               >
                 <Play className="w-4 h-4" />
-                See How It Works
+                {content.heroCTASecondary}
               </motion.button>
             </motion.div>
 
-            {/* Hero Visual: Code generation mockup */}
+            {/* Hero Visual: mode-aware mockup */}
             <motion.div
               initial={{ opacity: 0, y: 40, scale: 0.95 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
               transition={{ delay: 1.0, duration: 0.8, ease: [0.22, 1, 0.36, 1] }}
               className="relative max-w-4xl mx-auto mb-16"
             >
-              <div className="relative rounded-2xl border border-[var(--border-default)] bg-[var(--bg-surface)]/80 backdrop-blur-xl overflow-hidden shadow-2xl shadow-black/40">
-                {/* Window chrome */}
-                <div className="flex items-center gap-2 px-5 py-3.5 border-b border-[var(--border-subtle)] bg-[var(--bg-elevated)]/60">
-                  <div className="flex items-center gap-1.5">
-                    <div className="w-2.5 h-2.5 rounded-full bg-[#ff5f57]" />
-                    <div className="w-2.5 h-2.5 rounded-full bg-[#febc2e]" />
-                    <div className="w-2.5 h-2.5 rounded-full bg-[#28c840]" />
-                  </div>
-                  <div className="flex-1 flex justify-center">
-                    <div className="flex items-center gap-2 px-4 py-1 rounded-md bg-[var(--bg-root)]/60 border border-[var(--border-subtle)]">
-                      <FileCode className="w-3 h-3 text-[var(--text-subtle)]" />
-                      <span
-                        className="text-[10px] text-[var(--text-muted)]"
-                        style={{ fontFamily: 'var(--font-mono)' }}
-                      >
-                        ForgeCadNeo — AI Generation
-                      </span>
+              {mode === 'forge' ? (
+                <div className="relative rounded-2xl border border-[var(--border-default)] bg-[var(--bg-surface)]/80 backdrop-blur-xl overflow-hidden shadow-2xl shadow-black/40">
+                  {/* Window chrome */}
+                  <div className="flex items-center gap-2 px-5 py-3.5 border-b border-[var(--border-subtle)] bg-[var(--bg-elevated)]/60">
+                    <div className="flex items-center gap-1.5">
+                      <div className="w-2.5 h-2.5 rounded-full bg-[#ff5f57]" />
+                      <div className="w-2.5 h-2.5 rounded-full bg-[#febc2e]" />
+                      <div className="w-2.5 h-2.5 rounded-full bg-[#28c840]" />
                     </div>
-                  </div>
-                  <div className="w-14" />
-                </div>
-
-                {/* Content: split view — 2D Input → 3D Output */}
-                <div className="grid grid-cols-1 md:grid-cols-2 divide-x divide-[var(--border-subtle)]">
-                  {/* Left: 2D Drawing Upload */}
-                  <div className="p-6">
-                    <div className="flex items-center gap-2 mb-4">
-                      <Scan className="w-3.5 h-3.5 text-[var(--accent)]" />
-                      <span
-                        className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]"
-                        style={{ fontFamily: 'var(--font-mono)' }}
-                      >
-                        2D Drawing Input
-                      </span>
-                    </div>
-                    {/* Simulated engineering drawing */}
-                    <div className="rounded-xl bg-[var(--bg-root)] border border-[var(--border-subtle)] p-4 mb-4">
-                      <div className="border border-dashed border-[var(--text-subtle)]/30 rounded-lg p-3 relative">
-                        {/* Simplified orthographic projection lines */}
-                        <svg viewBox="0 0 200 120" className="w-full h-auto" style={{ maxHeight: '100px' }}>
-                          {/* Front view - rectangle with center hole */}
-                          <rect x="10" y="10" width="80" height="50" fill="none" stroke="var(--text-subtle)" strokeWidth="1.5" />
-                          <circle cx="50" cy="35" r="12" fill="none" stroke="var(--text-subtle)" strokeWidth="1.5" />
-                          {/* Dimension lines */}
-                          <line x1="10" y1="70" x2="90" y2="70" stroke="var(--accent)" strokeWidth="0.8" />
-                          <text x="50" y="78" textAnchor="middle" fill="var(--accent)" fontSize="8" fontFamily="var(--font-mono)">80mm</text>
-                          {/* Side view */}
-                          <rect x="110" y="10" width="15" height="50" fill="none" stroke="var(--text-subtle)" strokeWidth="1.5" />
-                          <line x1="110" y1="70" x2="125" y2="70" stroke="var(--accent)" strokeWidth="0.8" />
-                          <text x="117" y="78" textAnchor="middle" fill="var(--accent)" fontSize="7" fontFamily="var(--font-mono)">3mm</text>
-                          {/* GD&T callout */}
-                          <rect x="140" y="15" width="55" height="18" rx="3" fill="var(--accent)" fillOpacity="0.1" stroke="var(--accent)" strokeWidth="0.5" />
-                          <text x="167" y="27" textAnchor="middle" fill="var(--accent)" fontSize="7" fontFamily="var(--font-mono)">R10 &#xB1;0.1</text>
-                          {/* Diameter callout */}
-                          <text x="50" y="100" textAnchor="middle" fill="var(--text-subtle)" fontSize="7" fontFamily="var(--font-mono)">&#x2300;25 THRU</text>
-                        </svg>
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-3 flex-wrap">
-                      <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[var(--success)]/10 border border-[var(--success)]/20">
-                        <Check className="w-3 h-3 text-[var(--success)]" />
+                    <div className="flex-1 flex justify-center">
+                      <div className="flex items-center gap-2 px-4 py-1 rounded-md bg-[var(--bg-root)]/60 border border-[var(--border-subtle)]">
+                        <FileCode className="w-3 h-3 text-[var(--text-subtle)]" />
                         <span
-                          className="text-[10px] font-medium text-[var(--success)]"
+                          className="text-[10px] text-[var(--text-muted)]"
                           style={{ fontFamily: 'var(--font-mono)' }}
                         >
-                          Dimensions extracted
-                        </span>
-                      </div>
-                      <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[var(--accent)]/10 border border-[var(--accent)]/20">
-                        <Ruler className="w-3 h-3 text-[var(--accent)]" />
-                        <span
-                          className="text-[10px] font-medium text-[var(--accent)]"
-                          style={{ fontFamily: 'var(--font-mono)' }}
-                        >
-                          GD&T detected
+                          ForgeCadNeo — AI Generation
                         </span>
                       </div>
                     </div>
+                    <div className="w-14" />
                   </div>
 
-                  {/* Right: Generated code */}
-                  <div className="p-6 bg-[var(--bg-root)]/40">
-                    <div className="flex items-center gap-2 mb-4">
-                      <Code2 className="w-3.5 h-3.5 text-[var(--accent)]" />
-                      <span
-                        className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]"
-                        style={{ fontFamily: 'var(--font-mono)' }}
-                      >
-                        Generated OpenSCAD
-                      </span>
+                  {/* Content: split view — 2D Input → 3D Output */}
+                  <div className="grid grid-cols-1 md:grid-cols-2 divide-x divide-[var(--border-subtle)]">
+                    {/* Left: 2D Drawing Upload */}
+                    <div className="p-6">
+                      <div className="flex items-center gap-2 mb-4">
+                        <Scan className="w-3.5 h-3.5 text-[var(--accent)]" />
+                        <span
+                          className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]"
+                          style={{ fontFamily: 'var(--font-mono)' }}
+                        >
+                          2D Drawing Input
+                        </span>
+                      </div>
+                      {/* Simulated engineering drawing */}
+                      <div className="rounded-xl bg-[var(--bg-root)] border border-[var(--border-subtle)] p-4 mb-4">
+                        <div className="border border-dashed border-[var(--text-subtle)]/30 rounded-lg p-3 relative">
+                          {/* Simplified orthographic projection lines */}
+                          <svg viewBox="0 0 200 120" className="w-full h-auto" style={{ maxHeight: '100px' }}>
+                            {/* Front view - rectangle with center hole */}
+                            <rect x="10" y="10" width="80" height="50" fill="none" stroke="var(--text-subtle)" strokeWidth="1.5" />
+                            <circle cx="50" cy="35" r="12" fill="none" stroke="var(--text-subtle)" strokeWidth="1.5" />
+                            {/* Dimension lines */}
+                            <line x1="10" y1="70" x2="90" y2="70" stroke="var(--accent)" strokeWidth="0.8" />
+                            <text x="50" y="78" textAnchor="middle" fill="var(--accent)" fontSize="8" fontFamily="var(--font-mono)">80mm</text>
+                            {/* Side view */}
+                            <rect x="110" y="10" width="15" height="50" fill="none" stroke="var(--text-subtle)" strokeWidth="1.5" />
+                            <line x1="110" y1="70" x2="125" y2="70" stroke="var(--accent)" strokeWidth="0.8" />
+                            <text x="117" y="78" textAnchor="middle" fill="var(--accent)" fontSize="7" fontFamily="var(--font-mono)">3mm</text>
+                            {/* GD&T callout */}
+                            <rect x="140" y="15" width="55" height="18" rx="3" fill="var(--accent)" fillOpacity="0.1" stroke="var(--accent)" strokeWidth="0.5" />
+                            <text x="167" y="27" textAnchor="middle" fill="var(--accent)" fontSize="7" fontFamily="var(--font-mono)">R10 &#xB1;0.1</text>
+                            {/* Diameter callout */}
+                            <text x="50" y="100" textAnchor="middle" fill="var(--text-subtle)" fontSize="7" fontFamily="var(--font-mono)">&#x2300;25 THRU</text>
+                          </svg>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-3 flex-wrap">
+                        <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[var(--success)]/10 border border-[var(--success)]/20">
+                          <Check className="w-3 h-3 text-[var(--success)]" />
+                          <span
+                            className="text-[10px] font-medium text-[var(--success)]"
+                            style={{ fontFamily: 'var(--font-mono)' }}
+                          >
+                            Dimensions extracted
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[var(--accent)]/10 border border-[var(--accent)]/20">
+                          <Ruler className="w-3 h-3 text-[var(--accent)]" />
+                          <span
+                            className="text-[10px] font-medium text-[var(--accent)]"
+                            style={{ fontFamily: 'var(--font-mono)' }}
+                          >
+                            GD&T detected
+                          </span>
+                        </div>
+                      </div>
                     </div>
-                    <div className="rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] p-4">
-                      <TypewriterCode />
+
+                    {/* Right: Generated code */}
+                    <div className="p-6 bg-[var(--bg-root)]/40">
+                      <div className="flex items-center gap-2 mb-4">
+                        <Code2 className="w-3.5 h-3.5 text-[var(--accent)]" />
+                        <span
+                          className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]"
+                          style={{ fontFamily: 'var(--font-mono)' }}
+                        >
+                          Generated OpenSCAD
+                        </span>
+                      </div>
+                      <div className="rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] p-4">
+                        <TypewriterCode lines={content.typewriterLines} />
+                      </div>
                     </div>
                   </div>
                 </div>
-              </div>
+              ) : (
+                <DraftHeroMockup typewriterLines={content.typewriterLines} />
+              )}
 
               {/* Decorative glow beneath */}
               <div
@@ -724,12 +607,7 @@ export const LandingPage: React.FC = () => {
               transition={{ delay: 1.2 }}
               className="grid grid-cols-2 sm:grid-cols-4 gap-3 max-w-3xl mx-auto"
             >
-              {[
-                { label: 'Faster Than Manual', value: 90, suffix: '%' },
-                { label: 'Dimensional Accuracy', value: 95, suffix: '%' },
-                { label: 'Avg Conversion Time', value: 30, suffix: 's' },
-                { label: 'Drawings Converted', value: 10, suffix: 'k+' },
-              ].map((stat, i) => (
+              {content.heroStats.map((stat, i) => (
                 <motion.div
                   key={stat.label}
                   initial={{ opacity: 0, scale: 0.9 }}
@@ -763,9 +641,9 @@ export const LandingPage: React.FC = () => {
         <div className="absolute inset-0 bg-gradient-to-b from-transparent via-[var(--accent-subtle)]/30 to-transparent pointer-events-none" />
         <div className="max-w-7xl mx-auto px-6 relative">
           <SectionHeader
-            tag="Capabilities"
-            title="Built for engineers"
-            description="No CAD expertise required. Frontier AI models handle the complex geometry extraction."
+            tag={content.featuresSectionHeader.tag}
+            title={content.featuresSectionHeader.title}
+            description={content.featuresSectionHeader.description}
           />
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
@@ -818,9 +696,9 @@ export const LandingPage: React.FC = () => {
       <section className="relative py-16 md:py-32">
         <div className="max-w-7xl mx-auto px-6">
           <SectionHeader
-            tag="Two Paths"
-            title="Two paths to 3D"
-            description="Upload a 2D engineering drawing for precise conversion, or describe a part from scratch. Both produce manufacturing-ready STEP files."
+            tag={content.twoPathsSectionHeader.tag}
+            title={content.twoPathsSectionHeader.title}
+            description={content.twoPathsSectionHeader.description}
           />
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-5 max-w-5xl mx-auto">
@@ -835,33 +713,26 @@ export const LandingPage: React.FC = () => {
               <div className="relative">
                 <div className="flex items-center gap-3 mb-6">
                   <div className="w-12 h-12 rounded-xl bg-[var(--accent-muted)] flex items-center justify-center group-hover:bg-[var(--accent-subtle)] transition-colors">
-                    <Ruler className="w-5.5 h-5.5 text-[var(--accent)]" />
+                    <content.twoPathsPrimaryCard.icon className="w-5.5 h-5.5 text-[var(--accent)]" />
                   </div>
                   <span
                     className="text-xs font-bold text-[var(--bg-root)] px-2.5 py-1 rounded-full bg-[var(--accent)]"
                     style={{ fontFamily: 'var(--font-mono)' }}
                   >
-                    Primary
+                    {content.twoPathsPrimaryCard.badge}
                   </span>
                 </div>
                 <h3
                   className="text-xl font-semibold text-[var(--text-primary)] mb-3"
                   style={{ fontFamily: 'var(--font-heading)' }}
                 >
-                  2D Drawing to 3D Model
+                  {content.twoPathsPrimaryCard.title}
                 </h3>
                 <p className="text-sm text-[var(--text-secondary)] leading-relaxed mb-6">
-                  Upload legacy engineering drawings — orthographic projections, blueprints,
-                  scanned PDFs. AI extracts dimensions, tolerances, and GD&T to build
-                  manufacturing-grade 3D geometry.
+                  {content.twoPathsPrimaryCard.description}
                 </p>
                 <ul className="space-y-2 text-sm text-[var(--text-muted)]">
-                  {[
-                    'Multi-view detection & alignment',
-                    'Dimension & GD&T extraction',
-                    'Parametric feature tree',
-                    'STEP / STL / SCAD export',
-                  ].map((item) => (
+                  {content.twoPathsPrimaryCard.bulletPoints.map((item) => (
                     <li key={item} className="flex items-center gap-2">
                       <div className="w-1 h-1 rounded-full bg-[var(--accent)]" />
                       {item}
@@ -882,32 +753,26 @@ export const LandingPage: React.FC = () => {
               <div className="relative">
                 <div className="flex items-center gap-3 mb-6">
                   <div className="w-12 h-12 rounded-xl bg-[var(--accent-muted)] flex items-center justify-center group-hover:bg-[var(--accent-subtle)] transition-colors">
-                    <Wand2 className="w-5.5 h-5.5 text-[var(--accent)]" />
+                    <content.twoPathsSecondaryCard.icon className="w-5.5 h-5.5 text-[var(--accent)]" />
                   </div>
                   <span
                     className="text-xs font-bold text-[var(--accent)] px-2.5 py-1 rounded-full bg-[var(--accent-subtle)]"
                     style={{ fontFamily: 'var(--font-mono)' }}
                   >
-                    ~30s
+                    {content.twoPathsSecondaryCard.badge}
                   </span>
                 </div>
                 <h3
                   className="text-xl font-semibold text-[var(--text-primary)] mb-3"
                   style={{ fontFamily: 'var(--font-heading)' }}
                 >
-                  Text to Part
+                  {content.twoPathsSecondaryCard.title}
                 </h3>
                 <p className="text-sm text-[var(--text-secondary)] leading-relaxed mb-6">
-                  No drawing? Describe your part in plain English. AI generates
-                  parametric OpenSCAD code, then refine through conversational chat.
+                  {content.twoPathsSecondaryCard.description}
                 </p>
                 <ul className="space-y-2 text-sm text-[var(--text-muted)]">
-                  {[
-                    'Natural language input',
-                    'Chat refinement',
-                    'Parameter sliders',
-                    'STEP / STL / SCAD export',
-                  ].map((item) => (
+                  {content.twoPathsSecondaryCard.bulletPoints.map((item) => (
                     <li key={item} className="flex items-center gap-2">
                       <div className="w-1 h-1 rounded-full bg-[var(--accent)]" />
                       {item}
@@ -924,8 +789,7 @@ export const LandingPage: React.FC = () => {
             transition={{ delay: 0.3, duration: 0.5 }}
             className="text-center text-sm text-[var(--text-muted)] mt-10 max-w-2xl mx-auto italic"
           >
-            Built by engineers, not prompt-chained. Domain-specific AI pipelines — not generic
-            chatbot wrappers.
+            {content.twoPathsDifferentiator}
           </motion.p>
         </div>
       </section>
@@ -934,42 +798,13 @@ export const LandingPage: React.FC = () => {
       <section id="how-it-works" className="relative py-16 md:py-32">
         <div className="max-w-7xl mx-auto px-6">
           <SectionHeader
-            tag="Process"
-            title="Four steps to a 3D model"
-            description="From drawing to manufactured part in seconds."
+            tag={content.howItWorksSectionHeader.tag}
+            title={content.howItWorksSectionHeader.title}
+            description={content.howItWorksSectionHeader.description}
           />
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-8">
-            {[
-              {
-                num: '01',
-                icon: Scan,
-                title: 'Upload',
-                description:
-                  'Drop in an engineering drawing or describe your part in natural language.',
-              },
-              {
-                num: '02',
-                icon: Brain,
-                title: 'AI Generation',
-                description:
-                  'Frontier models analyze input and generate parametric OpenSCAD code.',
-              },
-              {
-                num: '03',
-                icon: Box,
-                title: '3D Preview',
-                description:
-                  'Compiled in-browser via WebAssembly. Adjust parameters with sliders in real time.',
-              },
-              {
-                num: '04',
-                icon: Download,
-                title: 'Export',
-                description:
-                  'Download STL for printing, STEP for CNC machining, or SCAD for further editing.',
-              },
-            ].map((step, i) => {
+            {content.howItWorksSteps.map((step, i) => {
               const ref = useRef(null);
               const isInView = useInView(ref, { once: true, margin: '-40px' });
               return (
@@ -1014,9 +849,9 @@ export const LandingPage: React.FC = () => {
       <section className="relative py-16 md:py-32">
         <div className="max-w-7xl mx-auto px-6">
           <SectionHeader
-            tag="Comparison"
-            title="vs. Traditional CAD"
-            description="What used to take hours now takes seconds."
+            tag={content.comparisonSectionHeader.tag}
+            title={content.comparisonSectionHeader.title}
+            description={content.comparisonSectionHeader.description}
           />
 
           {/* Desktop table */}
@@ -1107,9 +942,9 @@ export const LandingPage: React.FC = () => {
         <div className="absolute inset-0 bg-gradient-to-b from-transparent via-[var(--accent-subtle)]/20 to-transparent pointer-events-none" />
         <div className="max-w-7xl mx-auto px-6 relative">
           <SectionHeader
-            tag="Testimonials"
-            title="Trusted by engineers"
-            description="Hear from teams already using ForgeCadNeo in production."
+            tag={content.testimonialsSectionHeader.tag}
+            title={content.testimonialsSectionHeader.title}
+            description={content.testimonialsSectionHeader.description}
           />
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-5 max-w-5xl mx-auto">
@@ -1168,20 +1003,13 @@ export const LandingPage: React.FC = () => {
       <section className="relative py-16 md:py-32">
         <div className="max-w-7xl mx-auto px-6">
           <SectionHeader
-            tag="Under the Hood"
-            title="Production-grade infrastructure"
-            description="Built on proven technology, not stitched-together demos."
+            tag={content.techSectionHeader.tag}
+            title={content.techSectionHeader.title}
+            description={content.techSectionHeader.description}
           />
 
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-4 max-w-5xl mx-auto">
-            {[
-              { icon: Brain, label: 'GPT-4o', sub: 'Vision & Code' },
-              { icon: Sparkles, label: 'Claude 3.5', sub: 'Sonnet' },
-              { icon: Zap, label: 'Gemini Pro', sub: 'Multimodal' },
-              { icon: Terminal, label: 'OpenSCAD', sub: 'WebAssembly' },
-              { icon: Layers, label: 'Three.js', sub: '3D Renderer' },
-              { icon: GitBranch, label: 'Parametric', sub: 'Code Gen' },
-            ].map((tech, i) => {
+            {content.techStack.map((tech, i) => {
               const ref = useRef(null);
               const isInView = useInView(ref, { once: true, margin: '-30px' });
               return (
@@ -1222,9 +1050,9 @@ export const LandingPage: React.FC = () => {
       <section id="faq" className="relative py-16 md:py-32">
         <div className="max-w-7xl mx-auto px-6">
           <SectionHeader
-            tag="FAQ"
-            title="Frequently asked questions"
-            description="Everything you need to know about ForgeCadNeo."
+            tag={content.faqSectionHeader.tag}
+            title={content.faqSectionHeader.title}
+            description={content.faqSectionHeader.description}
           />
 
           <div className="max-w-3xl mx-auto space-y-3">
@@ -1258,10 +1086,10 @@ export const LandingPage: React.FC = () => {
               className="text-4xl sm:text-5xl font-bold tracking-tight mb-5"
               style={{ fontFamily: 'var(--font-heading)' }}
             >
-              Ready to build?
+              {content.ctaTitle}
             </h2>
             <p className="text-base text-[var(--text-secondary)] mb-12 max-w-md mx-auto">
-              No installation needed. Describe your part and watch it materialize in seconds.
+              {content.ctaSubtitle}
             </p>
             <div className="flex flex-col sm:flex-row items-center justify-center gap-4">
               <motion.button
@@ -1271,7 +1099,7 @@ export const LandingPage: React.FC = () => {
                 className="group flex items-center gap-2.5 px-8 py-4 bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--bg-root)] text-[15px] font-semibold rounded-xl transition-all shadow-lg shadow-[var(--accent-glow)] hover:shadow-xl"
                 style={{ fontFamily: 'var(--font-heading)' }}
               >
-                Create Free Account
+                {content.ctaPrimaryLabel}
                 <ArrowRight className="w-4 h-4 group-hover:translate-x-0.5 transition-transform" />
               </motion.button>
               <motion.button
@@ -1280,7 +1108,7 @@ export const LandingPage: React.FC = () => {
                 onClick={() => navigate('/login')}
                 className="px-8 py-4 text-[15px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-[var(--border-default)] hover:border-[var(--border-strong)] rounded-xl transition-all hover:bg-white/[0.02]"
               >
-                Sign In
+                {content.ctaSecondaryLabel}
               </motion.button>
             </div>
           </motion.div>
@@ -1305,8 +1133,7 @@ export const LandingPage: React.FC = () => {
                 </span>
               </div>
               <p className="text-sm text-[var(--text-muted)] leading-relaxed">
-                AI-powered engineering drawing to 3D model conversion. Built for engineers who
-                ship.
+                {content.footerTagline}
               </p>
             </div>
 

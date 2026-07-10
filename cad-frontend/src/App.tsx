@@ -2,7 +2,7 @@
  * ForgeCadNeo - Multi-Tenant AI-Assisted CAD Reconstruction
  * Now with authentication and protected routes!
  */
-import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
+import { BrowserRouter, Routes, Route, Navigate, useSearchParams } from 'react-router-dom';
 import toast, { Toaster } from 'react-hot-toast';
 import { AuthProvider } from './contexts/AuthContext';
 import ProtectedRoute from './components/ProtectedRoute';
@@ -18,12 +18,15 @@ import { CommandPalette } from './components/CommandPalette';
 import { KeyboardShortcutsHelp } from './components/KeyboardShortcutsHelp';
 import { CookieConsentBanner } from './components/CookieConsentBanner';
 import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts';
+import { FlipCurtain, registerFlipCallback } from './components/FlipCurtain';
+import { useAppModeStore, type AppMode } from './store/appModeStore';
 
 // Lazy-load heavy pages (opencv-ts, three.js, openscad stay out of initial bundle)
 const LandingPage = lazy(() => import('./components/LandingPage').then(m => ({ default: m.LandingPage })));
 const Dashboard = lazy(() => import('./components/Dashboard').then(m => ({ default: m.Dashboard })));
 const ModernWorkflow = lazy(() => import('./components/modern/ModernWorkflow').then(m => ({ default: m.ModernWorkflow })));
 const PromptWorkspace = lazy(() => import('./components/modern/PromptWorkspace').then(m => ({ default: m.PromptWorkspace })));
+const DraftingWorkspace = lazy(() => import('./pages/DraftingWorkspace').then(m => ({ default: m.DraftingWorkspace })));
 const ProfilePage = lazy(() => import('./pages/profile/ProfilePage'));
 const AdminLayout = lazy(() => import('./pages/admin/AdminLayout'));
 const AdminDashboard = lazy(() => import('./pages/admin/AdminDashboard'));
@@ -53,6 +56,7 @@ const ChangelogPage = lazy(() => import('./pages/static/ChangelogPage'));
 const BlogPage = lazy(() => import('./pages/static/BlogPage'));
 const CareersPage = lazy(() => import('./pages/static/CareersPage'));
 const RefundPolicyPage = lazy(() => import('./pages/static/RefundPolicyPage'));
+const StatusPage = lazy(() => import('./pages/static/StatusPage'));
 const CADViewerPage = lazy(() => import('./pages/viewer/CADViewerPage'));
 
 function LazyFallback() {
@@ -63,9 +67,62 @@ function LazyFallback() {
   );
 }
 
+/**
+ * P5.2 — /create renders PromptWorkspace in forge mode, DraftingWorkspace in draft mode.
+ * key={mode} on each child forces a full remount when the mode flips.
+ */
+function CreateRoute() {
+  const mode = useAppModeStore((s) => s.mode);
+  return (
+    <Suspense fallback={<LazyFallback />}>
+      {mode === 'draft' ? (
+        <DraftingWorkspace key="draft" />
+      ) : (
+        <PromptWorkspace key="forge" />
+      )}
+    </Suspense>
+  );
+}
+
+/**
+ * P5.2 — /app is forge-only. In draft mode redirect to /create.
+ * Auth check via the ProtectedRoute wrapper in AppShell.
+ */
+function AppRouteContent() {
+  const mode = useAppModeStore((s) => s.mode);
+  if (mode === 'draft') return <Navigate to="/create" replace />;
+  return (
+    <Suspense fallback={<LazyFallback />}><ModernWorkflow /></Suspense>
+  );
+}
+
+function ModeParamHandler() {
+  const [searchParams] = useSearchParams();
+  const setMode = useAppModeStore((s) => s.setMode);
+
+  useEffect(() => {
+    const modeParam = searchParams.get('mode');
+    if (modeParam === 'forge' || modeParam === 'draft') {
+      setMode(modeParam as AppMode);
+      const url = new URL(window.location.href);
+      url.searchParams.delete('mode');
+      window.history.replaceState({}, '', url.toString());
+    }
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  return null;
+}
+
 function AppShell() {
   const [showCreditsModal, setShowCreditsModal] = useState(false);
   const { showShortcutsHelp, setShowShortcutsHelp } = useKeyboardShortcuts();
+  const [flipTarget, setFlipTarget] = useState<AppMode | null>(null);
+
+  useEffect(() => {
+    registerFlipCallback((targetMode: AppMode) => {
+      setFlipTarget(targetMode);
+    });
+  }, []);
 
   useEffect(() => {
     const handler = () => setShowCreditsModal(true);
@@ -84,30 +141,31 @@ function AppShell() {
 
   return (
     <>
+      <ModeParamHandler />
       <Toaster
           position="top-right"
           toastOptions={{
             duration: 4000,
             style: {
-              background: '#1a1a1d',
-              color: '#fafaf9',
+              background: 'var(--bg-card)',
+              color: 'var(--text-primary)',
               borderRadius: '12px',
               padding: '14px 18px',
-              border: '1px solid rgba(255,255,255,0.08)',
+              border: '1px solid var(--border-default)',
               fontSize: '13px',
               fontFamily: "'Plus Jakarta Sans', system-ui, sans-serif",
               boxShadow: '0 12px 40px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(255,255,255,0.03)',
             },
             success: {
               iconTheme: {
-                primary: '#34d399',
-                secondary: '#1a1a1d',
+                primary: 'var(--success)',
+                secondary: 'var(--bg-card)',
               },
             },
             error: {
               iconTheme: {
-                primary: '#f87171',
-                secondary: '#1a1a1d',
+                primary: 'var(--error)',
+                secondary: 'var(--bg-card)',
               },
             },
           }}
@@ -117,6 +175,10 @@ function AppShell() {
       <CommandPalette />
       <KeyboardShortcutsHelp isOpen={showShortcutsHelp} onClose={() => setShowShortcutsHelp(false)} />
       <CookieConsentBanner />
+      <FlipCurtain
+        targetMode={flipTarget}
+        onAnimationDone={() => setFlipTarget(null)}
+      />
 
       <Routes>
           {/* Public Routes - Redirect to dashboard if already logged in */}
@@ -164,19 +226,21 @@ function AppShell() {
               </ProtectedRoute>
             }
           />
+          {/* P5.2: /app is forge-only; draft mode redirects to /create */}
           <Route
             path="/app"
             element={
               <ProtectedRoute>
-                <Suspense fallback={<LazyFallback />}><ModernWorkflow /></Suspense>
+                <AppRouteContent />
               </ProtectedRoute>
             }
           />
+          {/* P5.2: /create renders PromptWorkspace (forge) or DraftingWorkspace (draft) */}
           <Route
             path="/create"
             element={
               <ProtectedRoute>
-                <Suspense fallback={<LazyFallback />}><PromptWorkspace /></Suspense>
+                <CreateRoute />
               </ProtectedRoute>
             }
           />
@@ -225,6 +289,7 @@ function AppShell() {
         <Route path="/blog" element={<Suspense fallback={<LazyFallback />}><BlogPage /></Suspense>} />
         <Route path="/careers" element={<Suspense fallback={<LazyFallback />}><CareersPage /></Suspense>} />
         <Route path="/refund-policy" element={<Suspense fallback={<LazyFallback />}><RefundPolicyPage /></Suspense>} />
+        <Route path="/status" element={<Suspense fallback={<LazyFallback />}><StatusPage /></Suspense>} />
 
         {/* 404 - Redirect to home */}
         <Route path="*" element={<Navigate to="/" replace />} />

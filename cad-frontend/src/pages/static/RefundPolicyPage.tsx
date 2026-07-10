@@ -18,12 +18,14 @@ export default function RefundPolicyPage() {
             1. Overview
           </h2>
           <p>
-            ForgeCadNeo is an AI-powered 3D model generation platform operated by Abhishek Sharma
-            (individual proprietor). The Service operates on a subscription-based model with a
-            credit system. Subscribers receive a monthly allocation of credits that are consumed
-            when generating 3D CAD models through our AI pipeline. This policy outlines the terms
-            governing cancellations, refunds, and billing-related matters for all paid
-            subscriptions.
+            ForgeCadNeo is an AI-powered CAD platform operated by Abhishek Sharma (individual
+            proprietor) that converts text prompts and engineering drawings into 3D models, and
+            converts 3D models into dimensioned 2D engineering drawings. The Service operates on
+            a subscription-based model with a credit system. Subscribers receive a monthly
+            allocation of credits that are consumed when generating 3D CAD models through the AI
+            pipeline. 2D engineering drawing generation does not consume credits. This policy
+            outlines the terms governing cancellations, refunds, and billing-related matters for
+            all paid subscriptions.
           </p>
         </section>
 
@@ -229,6 +231,8 @@ export default function RefundPolicyPage() {
           <p className="mb-3">
             Credits are the unit of consumption within ForgeCadNeo. Each AI-powered 3D model
             generation consumes one or more credits depending on the complexity of the request.
+            2D engineering drawing generation (Draft mode) does not consume credits and is
+            available at no cost on all plans.
           </p>
           <ul className="list-disc list-inside space-y-1.5 text-[var(--text-muted)]">
             <li>

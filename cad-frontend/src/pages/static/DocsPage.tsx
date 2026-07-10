@@ -9,6 +9,7 @@ import {
   Box,
   Download,
   ArrowRight,
+  Ruler,
 } from 'lucide-react';
 import StaticPageLayout from './StaticPageLayout';
 
@@ -101,6 +102,41 @@ const sections = [
       {
         heading: 'Cross-Section View',
         text: 'Enable the cross-section plane to slice through the model and inspect internal geometry. Adjust the plane position and orientation with the controls.',
+      },
+    ],
+  },
+  {
+    id: 'drawing-generation',
+    icon: Ruler,
+    title: 'Drawing Generation (Draft mode)',
+    content: [
+      {
+        heading: 'Switching to Draft Mode',
+        text: 'Toggle between Forge (text/drawing → 3D) and Draft (3D → 2D drawings) using the mode toggle in the navigation bar, or press Cmd/Ctrl+Shift+M from anywhere in the app.',
+      },
+      {
+        heading: 'Accepted Inputs',
+        text: 'Upload a STEP (.step, .stp) or STL (.stl) file up to 50 MB, or select any past generation directly from your session history. The engine processes the geometry directly — no AI inference is involved.',
+      },
+      {
+        heading: 'What Gets Generated',
+        text: 'The engine uses OpenCASCADE HLR (Hidden Line Removal) to produce four standard engineering views: front, top, right, and isometric. Hidden lines are rendered as dashed. Dimensions are extracted automatically from the geometry, including diameter callouts (Ø) for circular features, and a title block is populated with the part name, date, and sheet size.',
+      },
+      {
+        heading: 'Exports',
+        text: 'Download as SVG (vector, suitable for further editing in Inkscape or Illustrator) or DXF (CAD-native, compatible with AutoCAD and FreeCAD). To export as PDF, use your browser\'s File → Print → Save as PDF — SVG view renders at full vector fidelity.',
+      },
+      {
+        heading: 'Accuracy & Determinism',
+        text: 'Drawing generation is fully deterministic: the same input model always produces the same views and the same dimension values. Dimensions are derived directly from geometry, not from AI estimation, so they are exact.',
+      },
+      {
+        heading: 'Rate Limits & Credits',
+        text: 'Drawing generation does not consume credits and is free on all plans. The endpoint is rate-limited to 10 requests per minute per account.',
+      },
+      {
+        heading: 'API Access',
+        text: 'Send a multipart POST to /api/drawings/generate. Form fields: file (the STEP or STL binary), views (comma-separated list, e.g. "front,top,right,isometric"), sheet (e.g. "A4" or "A3"), format ("svg" or "dxf"), include_hidden ("true" or "false"), include_dimensions ("true" or "false"), part_name (string).',
       },
     ],
   },

@@ -6,6 +6,8 @@ import { useEffect, useState, useCallback } from 'react';
 import { useLocation } from 'react-router-dom';
 import { useCommandPaletteStore } from '../store/commandPaletteStore';
 import { useViewerState } from '../components/viewer/useViewerState';
+import { useAppModeStore } from '../store/appModeStore';
+import { triggerFlip } from '../components/FlipCurtain';
 
 function isInputElement(target: EventTarget | null): boolean {
   if (!target) return false;
@@ -24,6 +26,16 @@ export function useKeyboardShortcuts() {
     if ((e.metaKey || e.ctrlKey) && e.key === 'k') {
       e.preventDefault();
       useCommandPaletteStore.getState().toggle();
+      return;
+    }
+
+    // Cmd/Ctrl+Shift+M — flip mode (works outside inputs)
+    if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key === 'M') {
+      e.preventDefault();
+      const { mode, busyCount } = useAppModeStore.getState();
+      if (busyCount === 0) {
+        triggerFlip(mode === 'forge' ? 'draft' : 'forge');
+      }
       return;
     }
 

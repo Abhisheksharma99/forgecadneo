@@ -34,7 +34,7 @@ export default function AboutPage() {
   return (
     <StaticPageLayout
       title="About ForgeCadNeo"
-      subtitle="We are building the future of AI-assisted CAD — where engineering drawings and natural language become manufacturing-ready 3D models in seconds."
+      subtitle="We are building the future of AI-assisted CAD — turning text and drawings into 3D models, and turning 3D models into dimensioned engineering drawings."
     >
       {/* Mission */}
       <div className="mt-12 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/60 p-8 mb-12">
@@ -46,18 +46,25 @@ export default function AboutPage() {
         </h2>
         <p className="text-sm text-[var(--text-secondary)] leading-relaxed mb-4">
           Traditional CAD software requires years of training and hours of manual work to turn an
-          engineering drawing into a 3D model. ForgeCadNeo eliminates that bottleneck entirely.
+          engineering drawing into a 3D model — and a separate, equally manual process to produce
+          a dimensioned drawing from a model. ForgeCadNeo eliminates both bottlenecks.
         </p>
         <p className="text-sm text-[var(--text-secondary)] leading-relaxed mb-4">
-          Our platform uses six frontier AI models — including GPT-4, Claude, and Gemini —
-          running in parallel to analyze engineering drawings, extract dimensions, and generate
-          parametric OpenSCAD code. The result is compiled to 3D geometry directly in your browser
-          using WebAssembly, with no installation required.
+          In Forge mode, our platform uses frontier AI models — including GPT-4o, Claude, and
+          Gemini — running in parallel to analyze engineering drawings and text prompts, extract
+          dimensions, and generate parametric OpenSCAD code. The result is compiled to 3D geometry
+          directly in your browser using WebAssembly, with no installation required.
+        </p>
+        <p className="text-sm text-[var(--text-secondary)] leading-relaxed mb-4">
+          In Draft mode, upload any STEP or STL file and the platform instantly produces a
+          four-view dimensioned engineering drawing — front, top, right, and isometric — using a
+          deterministic OpenCASCADE HLR pipeline. No AI inference, no credits: exact dimensions
+          from exact geometry, exported as SVG or DXF.
         </p>
         <p className="text-sm text-[var(--text-secondary)] leading-relaxed">
           Whether you are a mechanical engineer prototyping a new bracket, a product designer
-          iterating on enclosure geometry, or a student learning CAD concepts — ForgeCadNeo
-          gets you from idea to exportable 3D model in under 30 seconds.
+          iterating on enclosure geometry, or a manufacturer who needs a shop-floor drawing in
+          seconds — ForgeCadNeo handles both directions of the CAD workflow.
         </p>
       </div>
 

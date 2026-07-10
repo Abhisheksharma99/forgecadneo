@@ -26,11 +26,21 @@ def _get_rate_limit_key(request: Request) -> str:
     return get_remote_address(request)
 
 
+# Choose storage backend: Redis for shared multi-worker limits, memory as fallback
+if settings.REDIS_URL:
+    _storage_uri = settings.REDIS_URL
+else:
+    logger.warning(
+        "REDIS_URL not set — rate-limit counters are per-process. "
+        "With multiple uvicorn workers each worker enforces limits independently."
+    )
+    _storage_uri = "memory://"
+
 # Create limiter instance
 limiter = Limiter(
     key_func=_get_rate_limit_key,
     default_limits=[settings.RATE_LIMIT_GLOBAL],
-    storage_uri="memory://",
+    storage_uri=_storage_uri,
 )
 
 

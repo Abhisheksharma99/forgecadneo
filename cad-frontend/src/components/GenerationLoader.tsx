@@ -33,7 +33,8 @@ export type LoaderVariant =
   | 'extracting-sketches'
   | 'building-feature-tree'
   | 'interpreting'
-  | 'generating-3d';
+  | 'generating-3d'
+  | '3d-to-2d';
 
 // ─── Phase Presets per Variant ───────────────────────────────────────
 
@@ -473,6 +474,73 @@ const GENERATING_3D_PHASES: Phase[] = [
   },
 ];
 
+const THREE_D_TO_2D_PHASES: Phase[] = [
+  {
+    id: 'projecting',
+    title: 'Projecting Views',
+    subtitle: 'Casting 3D geometry onto 2D planes...',
+    icon: Layers,
+    duration: 20,
+    color: '#60a5fa',
+    logMessages: [
+      'Loading 3D mesh into projection engine...',
+      'Setting up front view camera (−Y axis)...',
+      'Setting up top view camera (−Z axis)...',
+      'Setting up right view camera (−X axis)...',
+      'Setting up isometric view (corner diagonal)...',
+      'Silhouette extraction complete',
+    ],
+  },
+  {
+    id: 'hidden-lines',
+    title: 'Removing Hidden Lines',
+    subtitle: 'Computing visible vs. occluded geometry...',
+    icon: ScanLine,
+    duration: 25,
+    color: '#e8a23e',
+    logMessages: [
+      'Building occlusion tree from mesh faces...',
+      'Testing edge visibility: front view...',
+      'Marking dashed lines for hidden edges...',
+      'Testing edge visibility: top view...',
+      'Testing edge visibility: right view...',
+      'Hidden-line removal complete',
+    ],
+  },
+  {
+    id: 'dimensions',
+    title: 'Placing Dimensions',
+    subtitle: 'Annotating key dimensions on drawing views...',
+    icon: Ruler,
+    duration: 20,
+    color: '#34d399',
+    logMessages: [
+      'Computing bounding box per view...',
+      'Placing linear dimension: width (front view)...',
+      'Placing linear dimension: height (front view)...',
+      'Placing diameter callout: ⌀ hole...',
+      'Placing depth dimension (side view)...',
+      'ISO 8015 tolerance style applied',
+    ],
+  },
+  {
+    id: 'sheet',
+    title: 'Composing Sheet',
+    subtitle: 'Laying out views on drawing sheet with title block...',
+    icon: Box,
+    duration: 15,
+    color: '#c084fc',
+    logMessages: [
+      'Selecting sheet size...',
+      'Auto-scaling views to fit sheet...',
+      'Placing first-angle projection symbol...',
+      'Rendering title block...',
+      'Generating SVG output...',
+      'Drawing sheet ready',
+    ],
+  },
+];
+
 const PHASE_PRESETS: Record<LoaderVariant, Phase[]> = {
   'hybrid': HYBRID_PHASES,
   'prompt-to-3d': PROMPT_TO_3D_PHASES,
@@ -481,6 +549,7 @@ const PHASE_PRESETS: Record<LoaderVariant, Phase[]> = {
   'building-feature-tree': BUILDING_FEATURE_TREE_PHASES,
   'interpreting': INTERPRETING_PHASES,
   'generating-3d': GENERATING_3D_PHASES,
+  '3d-to-2d': THREE_D_TO_2D_PHASES,
 };
 
 const TIPS = [

@@ -394,9 +394,11 @@ export function DrawingUploader({ onDrawingProcessed, onError }: DrawingUploader
     });
   }, []);
 
-  // Live preview: generate preview whenever originalImage, rotation, or activeEnhancement changes
+  // Live preview: generate preview whenever originalImage, rotation, or activeEnhancement changes.
+  // PDFs have no client-side preview — skip OpenCV processing entirely for them.
   useEffect(() => {
     if (!originalImage) return;
+    if (currentFile?.type === 'application/pdf') return;
 
     let cancelled = false;
     setIsProcessing(true);
@@ -411,7 +413,7 @@ export function DrawingUploader({ onDrawingProcessed, onError }: DrawingUploader
     });
 
     return () => { cancelled = true; };
-  }, [originalImage, rotation, activeEnhancement, applyEnhancement]);
+  }, [originalImage, rotation, activeEnhancement, applyEnhancement, currentFile]);
 
   // "Use This Image" handler
   const handleUseThisImage = async () => {
@@ -763,108 +765,135 @@ export function DrawingUploader({ onDrawingProcessed, onError }: DrawingUploader
 
       {originalImage && (
         <>
-          {/* Toolbar: Rotation + Enhancement in one row */}
-          <div className="flex items-center gap-3 p-3 bg-[var(--bg-elevated)]/50 rounded-xl border border-[var(--border-default)]">
-            {/* Rotation Controls */}
-            <div className="flex items-center gap-2">
-              <button
-                onClick={rotateLeft}
-                disabled={isProcessing}
-                className="p-2.5 bg-[var(--bg-surface)] hover:bg-[var(--bg-card)] border border-[var(--border-default)] rounded-lg transition-all disabled:opacity-50 text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                title="Rotate Left 90°"
-              >
-                <RotateCcw className="w-4 h-4" />
-              </button>
-              <div className="px-3 py-1.5 bg-[var(--accent-muted)] text-[var(--accent)] rounded-lg font-bold text-sm min-w-[52px] text-center" style={{ fontFamily: 'var(--font-mono)' }}>
-                {rotation}°
-              </div>
-              <button
-                onClick={rotateRight}
-                disabled={isProcessing}
-                className="p-2.5 bg-[var(--bg-surface)] hover:bg-[var(--bg-card)] border border-[var(--border-default)] rounded-lg transition-all disabled:opacity-50 text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                title="Rotate Right 90°"
-              >
-                <RotateCw className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="w-px h-8 bg-[var(--border-default)]" />
-
-            {/* Enhancement Mode - Visual Button Group */}
-            <div className="flex items-center gap-1.5 flex-1 flex-wrap">
-              {ENHANCEMENT_OPTIONS.map((opt) => (
-                <button
-                  key={opt.id}
-                  onClick={() => setActiveEnhancement(opt.id)}
-                  disabled={isProcessing}
-                  className={`px-3 py-2 rounded-lg text-xs font-medium transition-all flex items-center gap-1.5 disabled:opacity-50 ${
-                    activeEnhancement === opt.id
-                      ? 'bg-[var(--accent)] text-[var(--bg-root)] shadow-md'
-                      : 'bg-[var(--bg-surface)] hover:bg-[var(--bg-card)] border border-[var(--border-default)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                  }`}
-                  title={opt.description}
-                >
-                  {opt.icon}
-                  <span className="hidden sm:inline">{opt.label}</span>
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {/* Live Preview */}
-          <div className="bg-[var(--bg-elevated)]/50 rounded-2xl p-5 border border-[var(--border-default)]">
-            <div className="flex justify-between items-center mb-3">
-              <div className="flex items-center gap-2">
-                <Eye className="w-5 h-5 text-[var(--accent)]" />
-                <h4 className="text-base font-semibold text-[var(--text-primary)]" style={{ fontFamily: 'var(--font-heading)' }}>Preview</h4>
-                <span className="text-xs px-2 py-0.5 bg-[var(--accent-muted)] text-[var(--accent)] rounded-full font-medium">
-                  {activeEnhancement === 'original' ? 'Original' : activeEnhancement.charAt(0).toUpperCase() + activeEnhancement.slice(1)}
-                </span>
-              </div>
-            </div>
-
-            <div className="border-2 border-[var(--border-strong)] rounded-xl overflow-hidden bg-[var(--bg-surface)] relative shadow-lg">
-              {previewImage ? (
-                <img
-                  src={previewImage}
-                  alt="Preview"
-                  className="block w-full max-h-[500px] object-contain"
-                />
-              ) : (
-                <div className="flex items-center justify-center h-64 text-[var(--text-muted)]">
-                  Generating preview...
+          {currentFile?.type === 'application/pdf' ? (
+            // PDF selected — no client-side preview (browser cannot render PDF in <img>)
+            <>
+              <div className="flex items-center gap-4 rounded-2xl p-4 border border-[var(--accent)] bg-[var(--accent-muted)]/20">
+                <div className="w-10 h-10 bg-[var(--accent-muted)] rounded-xl flex items-center justify-center flex-shrink-0">
+                  <Eye className="w-5 h-5 text-[var(--accent)]" />
                 </div>
-              )}
-              {isProcessing && (
-                <div className="absolute inset-0 bg-[var(--bg-root)]/70 backdrop-blur-sm flex items-center justify-center">
-                  <div className="bg-[var(--bg-elevated)] px-6 py-4 rounded-xl shadow-lg border border-[var(--border-default)] flex items-center space-x-3">
-                    <Loader2 className="w-5 h-5 text-[var(--accent)] animate-spin" />
-                    <span className="text-sm font-semibold text-[var(--text-primary)]" style={{ fontFamily: 'var(--font-heading)' }}>Processing...</span>
+                <div>
+                  <p className="text-sm font-semibold text-[var(--text-primary)]" style={{ fontFamily: 'var(--font-heading)' }}>
+                    PDF selected — processed server-side (no preview)
+                  </p>
+                  <p className="text-xs text-[var(--text-muted)] mt-0.5">{currentFile.name}</p>
+                </div>
+              </div>
+              <button
+                onClick={() => originalImage && currentFile && onDrawingProcessed(originalImage, currentFile)}
+                className="w-full px-6 py-3.5 bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--bg-root)] font-bold rounded-xl shadow-lg shadow-[var(--accent)]/20 hover:shadow-xl hover:shadow-[var(--accent)]/30 transition-all duration-200 flex items-center justify-center gap-2 text-base"
+                style={{ fontFamily: 'var(--font-heading)' }}
+              >
+                <Wand2 className="w-5 h-5" />
+                Use This PDF
+              </button>
+            </>
+          ) : (
+            <>
+              {/* Toolbar: Rotation + Enhancement in one row */}
+              <div className="flex items-center gap-3 p-3 bg-[var(--bg-elevated)]/50 rounded-xl border border-[var(--border-default)]">
+                {/* Rotation Controls */}
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={rotateLeft}
+                    disabled={isProcessing}
+                    className="p-2.5 bg-[var(--bg-surface)] hover:bg-[var(--bg-card)] border border-[var(--border-default)] rounded-lg transition-all disabled:opacity-50 text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                    title="Rotate Left 90°"
+                  >
+                    <RotateCcw className="w-4 h-4" />
+                  </button>
+                  <div className="px-3 py-1.5 bg-[var(--accent-muted)] text-[var(--accent)] rounded-lg font-bold text-sm min-w-[52px] text-center" style={{ fontFamily: 'var(--font-mono)' }}>
+                    {rotation}°
+                  </div>
+                  <button
+                    onClick={rotateRight}
+                    disabled={isProcessing}
+                    className="p-2.5 bg-[var(--bg-surface)] hover:bg-[var(--bg-card)] border border-[var(--border-default)] rounded-lg transition-all disabled:opacity-50 text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                    title="Rotate Right 90°"
+                  >
+                    <RotateCw className="w-4 h-4" />
+                  </button>
+                </div>
+
+                <div className="w-px h-8 bg-[var(--border-default)]" />
+
+                {/* Enhancement Mode - Visual Button Group */}
+                <div className="flex items-center gap-1.5 flex-1 flex-wrap">
+                  {ENHANCEMENT_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.id}
+                      onClick={() => setActiveEnhancement(opt.id)}
+                      disabled={isProcessing}
+                      className={`px-3 py-2 rounded-lg text-xs font-medium transition-all flex items-center gap-1.5 disabled:opacity-50 ${
+                        activeEnhancement === opt.id
+                          ? 'bg-[var(--accent)] text-[var(--bg-root)] shadow-md'
+                          : 'bg-[var(--bg-surface)] hover:bg-[var(--bg-card)] border border-[var(--border-default)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                      }`}
+                      title={opt.description}
+                    >
+                      {opt.icon}
+                      <span className="hidden sm:inline">{opt.label}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Live Preview */}
+              <div className="bg-[var(--bg-elevated)]/50 rounded-2xl p-5 border border-[var(--border-default)]">
+                <div className="flex justify-between items-center mb-3">
+                  <div className="flex items-center gap-2">
+                    <Eye className="w-5 h-5 text-[var(--accent)]" />
+                    <h4 className="text-base font-semibold text-[var(--text-primary)]" style={{ fontFamily: 'var(--font-heading)' }}>Preview</h4>
+                    <span className="text-xs px-2 py-0.5 bg-[var(--accent-muted)] text-[var(--accent)] rounded-full font-medium">
+                      {activeEnhancement === 'original' ? 'Original' : activeEnhancement.charAt(0).toUpperCase() + activeEnhancement.slice(1)}
+                    </span>
                   </div>
                 </div>
-              )}
-            </div>
-          </div>
 
-          {/* "Use This Image" Button */}
-          <button
-            onClick={handleUseThisImage}
-            disabled={isProcessing || !previewImage}
-            className="w-full px-6 py-3.5 bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--bg-root)] font-bold rounded-xl shadow-lg shadow-[var(--accent)]/20 hover:shadow-xl hover:shadow-[var(--accent)]/30 transition-all duration-200 disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2 text-base"
-            style={{ fontFamily: 'var(--font-heading)' }}
-          >
-            {isProcessing ? (
-              <>
-                <Loader2 className="w-5 h-5 animate-spin" />
-                Processing...
-              </>
-            ) : (
-              <>
-                <Wand2 className="w-5 h-5" />
-                Use This Image
-              </>
-            )}
-          </button>
+                <div className="border-2 border-[var(--border-strong)] rounded-xl overflow-hidden bg-[var(--bg-surface)] relative shadow-lg">
+                  {previewImage ? (
+                    <img
+                      src={previewImage}
+                      alt="Preview"
+                      className="block w-full max-h-[500px] object-contain"
+                    />
+                  ) : (
+                    <div className="flex items-center justify-center h-64 text-[var(--text-muted)]">
+                      Generating preview...
+                    </div>
+                  )}
+                  {isProcessing && (
+                    <div className="absolute inset-0 bg-[var(--bg-root)]/70 backdrop-blur-sm flex items-center justify-center">
+                      <div className="bg-[var(--bg-elevated)] px-6 py-4 rounded-xl shadow-lg border border-[var(--border-default)] flex items-center space-x-3">
+                        <Loader2 className="w-5 h-5 text-[var(--accent)] animate-spin" />
+                        <span className="text-sm font-semibold text-[var(--text-primary)]" style={{ fontFamily: 'var(--font-heading)' }}>Processing...</span>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* "Use This Image" Button */}
+              <button
+                onClick={handleUseThisImage}
+                disabled={isProcessing || !previewImage}
+                className="w-full px-6 py-3.5 bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--bg-root)] font-bold rounded-xl shadow-lg shadow-[var(--accent)]/20 hover:shadow-xl hover:shadow-[var(--accent)]/30 transition-all duration-200 disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2 text-base"
+                style={{ fontFamily: 'var(--font-heading)' }}
+              >
+                {isProcessing ? (
+                  <>
+                    <Loader2 className="w-5 h-5 animate-spin" />
+                    Processing...
+                  </>
+                ) : (
+                  <>
+                    <Wand2 className="w-5 h-5" />
+                    Use This Image
+                  </>
+                )}
+              </button>
+            </>
+          )}
 
           {/* Advanced: Perspective Correction (collapsed by default) */}
           <div className="border border-[var(--border-default)] rounded-xl overflow-hidden">

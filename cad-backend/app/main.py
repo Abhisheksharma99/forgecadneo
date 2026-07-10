@@ -41,6 +41,7 @@ from app.api.viewer import router as viewer_router
 from app.api.outreach import router as outreach_router
 from app.api.retention import router as retention_router
 from app.api.unsubscribe import router as unsubscribe_router
+from app.api.drawings import router as drawings_router
 from app.middleware.geofence import GeofenceMiddleware
 
 
@@ -98,10 +99,39 @@ async def lifespan(app: FastAPI):
     scheduler_task = asyncio.create_task(_retention_scheduler())
     logger.info("Retention email scheduler started (hourly)")
 
+    # Start upload directory cleanup (runs every 6h, removes files older than 48h)
+    async def _upload_cleanup():
+        """Background task: delete stale uploaded files from UPLOAD_DIR."""
+        upload_dir = settings.UPLOAD_DIR
+        await asyncio.sleep(300)  # Wait 5 min after startup before first run
+        while True:
+            try:
+                now = __import__("time").time()
+                cutoff = now - 48 * 3600
+                if os.path.isdir(upload_dir):
+                    removed = 0
+                    for fname in os.listdir(upload_dir):
+                        fpath = os.path.join(upload_dir, fname)
+                        try:
+                            if os.path.isfile(fpath) and os.path.getmtime(fpath) < cutoff:
+                                os.unlink(fpath)
+                                removed += 1
+                        except OSError:
+                            pass
+                    if removed:
+                        logger.info("Upload cleanup: removed %d files older than 48h from %s", removed, upload_dir)
+            except Exception as e:
+                logger.error("Upload cleanup error: %s", e)
+            await asyncio.sleep(6 * 3600)
+
+    upload_cleanup_task = asyncio.create_task(_upload_cleanup())
+    logger.info("Upload cleanup task started (every 6h, 48h TTL, dir=%s)", settings.UPLOAD_DIR)
+
     yield
 
     # Shutdown
     scheduler_task.cancel()
+    upload_cleanup_task.cancel()
     engine.dispose()
     logger.info("Database connections closed")
 
@@ -161,6 +191,7 @@ app.include_router(viewer_router)  # Free CAD viewer (public, lead gen)
 app.include_router(outreach_router)  # Admin outreach campaigns
 app.include_router(retention_router)  # Automated retention email system
 app.include_router(unsubscribe_router)  # Public unsubscribe (no auth)
+app.include_router(drawings_router)  # 3D→2D deterministic drawing generation
 
 
 @app.get("/")

@@ -34,12 +34,23 @@ openai>=1.0.0                   # Optional: direct OpenAI fallback
 
 # Rate Limiting
 slowapi>=0.1.9
+redis>=4.0.0                    # slowapi/limits Redis storage backend (PERF.6)
 
 # Geofencing
 geoip2>=4.0.0
 
 # PDF Processing
-pymupdf>=1.24.0                 # PDF to image conversion for engineering drawings
+pypdfium2>=5.0                  # PDF to image conversion — BSD/Apache (replaces AGPL pymupdf)
+pdfplumber>=0.11                # PDF vector/text extraction for CAD dimension context
+
+# Mesh-derived exports (3MF / DXF from frontend-compiled STL)
+trimesh>=4.0                    # STL -> 3MF container, planar projection for DXF
+fast-simplification>=0.1        # mesh decimation before HLR drawing projection
+ezdxf>=1.1                      # DXF read/write
+svgwrite>=1.4                   # SVG drawing output
+shapely>=2.0                    # 2D geometry for projection outlines
+networkx>=3.0                   # required by trimesh 3MF/graph ops
+scipy>=1.10                     # required by trimesh planar projection
 
 # Utilities
 python-dotenv>=1.0.0

@@ -200,6 +200,7 @@ class AdminSessionSummary(BaseModel):
     name: Optional[str] = None
     description: Optional[str] = None
     workflow_mode: Optional[str] = None
+    model_used: Optional[str] = None
     has_drawing: bool = False
     code_length: int = 0
     chat_message_count: int = 0
@@ -223,6 +224,7 @@ class AdminSessionDetail(BaseModel):
     drawing_path: Optional[str] = None
     workflow_mode: Optional[str] = None
     workflow_step: Optional[str] = None
+    model_used: Optional[str] = None
     created_at: Optional[datetime] = None
     updated_at: Optional[datetime] = None
 

@@ -928,6 +928,27 @@ def admin_list_sessions(
     total = q.count()
     rows = q.offset((page - 1) * page_size).limit(page_size).all()
 
+    # Batch-resolve the AI model for every session on this page in one query.
+    # The model lives on the generation event, not the session; keep the
+    # earliest 'generate' event per session (the one that produced it).
+    from app.models.generation_event import GenerationEvent
+    session_ids = [str(session.id) for session, _u, _e in rows]
+    model_by_session: dict[str, str] = {}
+    if session_ids:
+        events = (
+            db.query(GenerationEvent)
+            .filter(
+                GenerationEvent.session_id.in_(session_ids),
+                GenerationEvent.event_type == "generate",
+            )
+            .order_by(GenerationEvent.created_at.asc())
+            .all()
+        )
+        for ev in events:
+            model = ev.model_served or ev.model_requested
+            if model:
+                model_by_session.setdefault(ev.session_id, model)
+
     result = []
     for session, username, email in rows:
         result.append(AdminSessionSummary(
@@ -938,6 +959,7 @@ def admin_list_sessions(
             name=getattr(session, 'name', None),
             description=session.description,
             workflow_mode=getattr(session, 'workflow_mode', None),
+            model_used=model_by_session.get(str(session.id)),
             has_drawing=bool(session.drawing_path),
             code_length=len(session.scad_code or ""),
             chat_message_count=len(session.chat_history or []),
@@ -963,6 +985,23 @@ def admin_get_session_detail(
         raise HTTPException(status_code=404, detail="Session not found")
 
     session, username, email = row
+
+    # Which AI model produced this session — recorded on the generation event,
+    # not the session itself. Use the first 'generate' event for this session.
+    from app.models.generation_event import GenerationEvent
+    gen_event = (
+        db.query(GenerationEvent)
+        .filter(
+            GenerationEvent.session_id == str(session.id),
+            GenerationEvent.event_type == "generate",
+        )
+        .order_by(GenerationEvent.created_at.asc())
+        .first()
+    )
+    model_used = None
+    if gen_event:
+        model_used = gen_event.model_served or gen_event.model_requested
+
     return AdminSessionDetail(
         id=session.id,
         user_id=session.user_id,
@@ -976,6 +1015,7 @@ def admin_get_session_detail(
         drawing_path=session.drawing_path,
         workflow_mode=getattr(session, 'workflow_mode', None),
         workflow_step=getattr(session, 'workflow_step', None),
+        model_used=model_used,
         created_at=session.created_at,
         updated_at=getattr(session, 'updated_at', None),
     )

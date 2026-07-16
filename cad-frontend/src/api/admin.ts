@@ -142,6 +142,7 @@ export interface AdminSessionSummary {
   name: string | null;
   description: string | null;
   workflow_mode: string | null;
+  model_used: string | null;
   has_drawing: boolean;
   code_length: number;
   chat_message_count: number;

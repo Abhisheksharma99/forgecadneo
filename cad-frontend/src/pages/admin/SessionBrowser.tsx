@@ -2,7 +2,7 @@
  * Session browser — admin page for browsing all users' CAD sessions.
  * Two modes: list view and full detail view with iteration timeline.
  */
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import {
   Code, MessageSquare, Image, RefreshCw, Search,
   ChevronLeft, ChevronRight, Eye, Box, Loader2,
@@ -11,6 +11,10 @@ import {
 import { adminAPI, type AdminSessionSummary, type AdminSessionDetail } from '../../api/admin';
 import { useOpenSCAD } from '../../hooks/useOpenSCAD';
 import { STLViewer } from '../../components/STLViewer';
+import { parseAssembly } from '../../lib/assemblyParser';
+import { useAssemblyCompiler } from '../../hooks/useAssemblyCompiler';
+import { AssemblyViewer } from '../../components/assembly';
+import { useAssemblyStore } from '../../components/assembly/useAssemblyStore';
 import { API_BASE } from '../../api/client';
 
 const WORKFLOW_MODES = ['All', 'hybrid', 'correct-flow'] as const;
@@ -31,9 +35,9 @@ function sanitizeForPreview(code: string): string {
 }
 
 /* ------------------------------------------------------------------ */
-/*  ModelPreview — compiles scad and renders live 3D                   */
+/*  SinglePartPreview — compiles one scad model and renders live 3D    */
 /* ------------------------------------------------------------------ */
-function ModelPreview({ scadCode }: { scadCode: string }) {
+function SinglePartPreview({ scadCode }: { scadCode: string }) {
   const { compileScad, output: stlBlob, isCompiling, error } = useOpenSCAD();
   const [stlData, setStlData] = useState<ArrayBuffer | null>(null);
   const compiledRef = useRef<string>('');
@@ -83,6 +87,60 @@ function ModelPreview({ scadCode }: { scadCode: string }) {
       <span className="text-xs">No model to preview</span>
     </div>
   );
+}
+
+/* ------------------------------------------------------------------ */
+/*  AssemblyPreview — compiles each part and renders the assembly view */
+/* ------------------------------------------------------------------ */
+function AssemblyPreview({ parsed }: { parsed: ReturnType<typeof parseAssembly> }) {
+  const { compileAssembly } = useAssemblyCompiler();
+  const [status, setStatus] = useState<'compiling' | 'ready' | 'failed'>('compiling');
+
+  useEffect(() => {
+    let cancelled = false;
+    setStatus('compiling');
+    useAssemblyStore.getState().reset();
+    compileAssembly(parsed)
+      .then((parts) => {
+        if (cancelled) return;
+        setStatus(parts.length > 0 ? 'ready' : 'failed');
+      })
+      .catch(() => { if (!cancelled) setStatus('failed'); });
+    return () => {
+      cancelled = true;
+      useAssemblyStore.getState().reset();
+    };
+  }, [parsed, compileAssembly]);
+
+  if (status === 'compiling') {
+    return (
+      <div className="flex flex-col items-center justify-center h-full text-[var(--text-muted)]">
+        <Loader2 className="w-6 h-6 animate-spin mb-2" />
+        <span className="text-xs">Compiling assembly parts...</span>
+      </div>
+    );
+  }
+  if (status === 'failed') {
+    return (
+      <div className="flex flex-col items-center justify-center h-full px-4 text-center">
+        <Box className="w-6 h-6 text-[var(--error)] mb-2" />
+        <span className="text-xs text-[var(--error)] font-medium">Assembly compile failed</span>
+        <span className="text-[11px] text-[var(--text-muted)] mt-1">No parts could be compiled</span>
+      </div>
+    );
+  }
+  return <AssemblyViewer />;
+}
+
+/* ------------------------------------------------------------------ */
+/*  ModelPreview — routes to single-part or assembly viewer            */
+/* ------------------------------------------------------------------ */
+function ModelPreview({ scadCode }: { scadCode: string }) {
+  const parsed = useMemo(() => parseAssembly(sanitizeForPreview(scadCode)), [scadCode]);
+  if (parsed.isAssembly && parsed.parts.length >= 2) {
+    return <AssemblyPreview parsed={parsed} />;
+  }
+  return <SinglePartPreview scadCode={scadCode} />;
 }
 
 /* ------------------------------------------------------------------ */
@@ -161,6 +219,27 @@ export default function SessionBrowser() {
     if (!s) return '\u2014';
     return s.length > len ? s.slice(0, len) + '...' : s;
   };
+  // Model ids are often "provider/slug" (or "provider/slug:free") \u2014 show the
+  // readable tail so the column stays narrow.
+  const shortModel = (m: string | null | undefined) => {
+    if (!m) return null;
+    const tail = m.includes('/') ? m.slice(m.lastIndexOf('/') + 1) : m;
+    return tail.replace(/:free$/, '');
+  };
+
+  const ModelBadge = ({ model }: { model: string | null | undefined }) => {
+    const label = shortModel(model);
+    if (!label) return <span className="text-[var(--text-subtle)]">{'\u2014'}</span>;
+    return (
+      <span
+        title={model || undefined}
+        className="inline-block max-w-[160px] truncate px-2 py-0.5 text-[10px] font-semibold rounded bg-[var(--accent)]/10 text-[var(--accent)] align-middle"
+        style={{ fontFamily: 'var(--font-mono)' }}
+      >
+        {label}
+      </span>
+    );
+  };
 
   /* ================================================================ */
   /*  DETAIL VIEW                                                      */
@@ -215,9 +294,10 @@ export default function SessionBrowser() {
         ) : (
           <>
             {/* Metadata bar */}
-            <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
               {[
                 { label: 'User', value: detail.username || detail.user_email || 'Anonymous' },
+                { label: 'Model', value: detail.model_used || '\u2014' },
                 { label: 'Mode', value: detail.workflow_mode || '\u2014' },
                 { label: 'Iterations', value: String(iterations.length) },
                 { label: 'Created', value: formatDate(detail.created_at) },
@@ -277,7 +357,7 @@ export default function SessionBrowser() {
                     </span>
                   )}
                 </div>
-                <div style={{ height: '360px' }}>
+                <div className="relative overflow-hidden" style={{ height: '360px' }}>
                   {previewCode ? (
                     <ModelPreview key={previewCode.slice(0, 80)} scadCode={previewCode} />
                   ) : (
@@ -511,7 +591,7 @@ export default function SessionBrowser() {
           <table className="w-full text-sm">
             <thead>
               <tr className="bg-[var(--bg-elevated)] border-b border-[var(--border-subtle)]">
-                {['Created', 'User', 'Description', 'Mode', 'Code', 'Chats', 'Drawing', ''].map((col) => (
+                {['Created', 'User', 'Description', 'Mode', 'Model', 'Code', 'Chats', 'Drawing', ''].map((col) => (
                   <th key={col || 'action'} className="text-left px-4 py-3 text-[11px] font-semibold text-[var(--text-muted)] uppercase tracking-wider" style={{ fontFamily: 'var(--font-mono)' }}>
                     {col}
                   </th>
@@ -520,9 +600,9 @@ export default function SessionBrowser() {
             </thead>
             <tbody className="divide-y divide-[var(--border-subtle)]">
               {loading ? (
-                <tr><td colSpan={8} className="px-4 py-8 text-center text-[var(--text-muted)]">Loading...</td></tr>
+                <tr><td colSpan={9} className="px-4 py-8 text-center text-[var(--text-muted)]">Loading...</td></tr>
               ) : sessions.length === 0 ? (
-                <tr><td colSpan={8} className="px-4 py-8 text-center text-[var(--text-muted)]">No sessions found</td></tr>
+                <tr><td colSpan={9} className="px-4 py-8 text-center text-[var(--text-muted)]">No sessions found</td></tr>
               ) : (
                 sessions.map((s) => (
                   <tr
@@ -545,6 +625,9 @@ export default function SessionBrowser() {
                           {s.workflow_mode}
                         </span>
                       ) : '\u2014'}
+                    </td>
+                    <td className="px-4 py-3">
+                      <ModelBadge model={s.model_used} />
                     </td>
                     <td className="px-4 py-3 text-xs text-[var(--text-muted)]">
                       <span className="inline-flex items-center gap-1"><Code className="w-3 h-3" />{s.code_length.toLocaleString()}</span>
@@ -586,10 +669,11 @@ export default function SessionBrowser() {
                 <span className="text-[11px] text-[var(--text-subtle)]" style={{ fontFamily: 'var(--font-mono)' }}>{formatDate(s.created_at)}</span>
               </div>
               <div className="text-xs text-[var(--text-muted)] truncate">{truncate(s.description || s.name, 60)}</div>
-              <div className="flex items-center gap-3 text-[11px] text-[var(--text-subtle)]">
+              <div className="flex items-center gap-2 flex-wrap text-[11px] text-[var(--text-subtle)]">
                 {s.workflow_mode && (
                   <span className="inline-block px-2 py-0.5 text-[10px] font-semibold rounded bg-[var(--bg-elevated)] text-[var(--text-muted)] uppercase" style={{ fontFamily: 'var(--font-mono)' }}>{s.workflow_mode}</span>
                 )}
+                {s.model_used && <ModelBadge model={s.model_used} />}
                 <span className="inline-flex items-center gap-1"><Code className="w-3 h-3" />{s.code_length.toLocaleString()}</span>
                 <span className="inline-flex items-center gap-1"><MessageSquare className="w-3 h-3" />{s.chat_message_count}</span>
                 {s.has_drawing && <span className="inline-flex items-center gap-1 text-[var(--accent)]"><Image className="w-3 h-3" /></span>}

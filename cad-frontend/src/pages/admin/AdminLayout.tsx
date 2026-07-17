@@ -3,7 +3,7 @@
  * Desktop: fixed sidebar. Mobile: hamburger toggle with slide-over overlay.
  */
 import { useMemo, useState } from 'react';
-import { NavLink, Outlet, useNavigate } from 'react-router-dom';
+import { NavLink, Outlet, useNavigate, useLocation } from 'react-router-dom';
 import { LayoutDashboard, Users, Coins, ScrollText, ArrowLeft, Menu, X, Building2, Key, Code, AlertTriangle, CreditCard } from 'lucide-react';
 import { Logo } from '../../components/Logo';
 import { useAuth } from '../../contexts/AuthContext';
@@ -22,6 +22,7 @@ const allNavItems = [
 
 export default function AdminLayout() {
   const navigate = useNavigate();
+  const location = useLocation();
   const { user } = useAuth();
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
@@ -30,6 +31,16 @@ export default function AdminLayout() {
     () => allNavItems.filter((item) => !item.superAdminOnly || isSuperAdmin),
     [isSuperAdmin],
   );
+
+  // Current section label for the mobile header — pick the most specific match.
+  const activeLabel = useMemo(() => {
+    const match = [...navItems]
+      .sort((a, b) => b.to.length - a.to.length)
+      .find((item) =>
+        item.end ? location.pathname === item.to : location.pathname.startsWith(item.to),
+      );
+    return match?.label ?? 'Admin';
+  }, [navItems, location.pathname]);
 
   const sidebarContent = (
     <>
@@ -110,23 +121,29 @@ export default function AdminLayout() {
       {/* Main content */}
       <main className="flex-1 overflow-auto">
         {/* Mobile header with hamburger */}
-        <div className="md:hidden sticky top-0 z-50 flex items-center gap-3 px-4 py-3 border-b border-[var(--border-subtle)] bg-[var(--bg-root)]/90 backdrop-blur-sm">
+        <div className="md:hidden sticky top-0 z-50 flex items-center gap-2 px-3 py-2.5 border-b border-[var(--border-subtle)] bg-[var(--bg-root)]/90 backdrop-blur-sm">
           <button
             onClick={() => setSidebarOpen(true)}
-            className="p-1.5 text-[var(--text-muted)] hover:text-[var(--text-secondary)] rounded-lg transition-colors"
+            aria-label="Open navigation menu"
+            className="p-2.5 -ml-1 text-[var(--text-secondary)] hover:text-[var(--text-primary)] active:bg-white/[0.05] rounded-lg transition-colors"
           >
             <Menu className="w-5 h-5" />
           </button>
-          <div className="flex items-center gap-2">
-            <div className="w-6 h-6 rounded-md bg-[var(--accent-muted)] flex items-center justify-center">
+          <div className="flex items-center gap-2 min-w-0">
+            <div className="w-6 h-6 shrink-0 rounded-md bg-[var(--accent-muted)] flex items-center justify-center">
               <Logo size={12} className="text-[var(--accent)]" />
             </div>
-            <span
-              className="text-sm font-semibold text-[var(--text-primary)]"
-              style={{ fontFamily: 'var(--font-heading)' }}
-            >
-              Admin
-            </span>
+            <div className="flex items-baseline gap-1.5 min-w-0">
+              <span
+                className="text-sm font-semibold text-[var(--text-primary)] truncate"
+                style={{ fontFamily: 'var(--font-heading)' }}
+              >
+                {activeLabel}
+              </span>
+              <span className="text-[10px] text-[var(--text-subtle)] uppercase tracking-wider shrink-0" style={{ fontFamily: 'var(--font-mono)' }}>
+                Admin
+              </span>
+            </div>
           </div>
         </div>
 

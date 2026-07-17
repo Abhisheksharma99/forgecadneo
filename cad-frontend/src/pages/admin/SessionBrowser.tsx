@@ -2,7 +2,7 @@
  * Session browser — admin page for browsing all users' CAD sessions.
  * Two modes: list view and full detail view with iteration timeline.
  */
-import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
+import { useState, useEffect, useCallback, useRef, useMemo, type ReactNode } from 'react';
 import {
   Code, MessageSquare, Image, RefreshCw, Search,
   ChevronLeft, ChevronRight, Eye, Box, Loader2,
@@ -141,6 +141,41 @@ function ModelPreview({ scadCode }: { scadCode: string }) {
     return <AssemblyPreview parsed={parsed} />;
   }
   return <SinglePartPreview scadCode={scadCode} />;
+}
+
+/* ------------------------------------------------------------------ */
+/*  PreviewGate — tap-to-interact overlay so the WebGL canvas doesn't  */
+/*  trap page scrolling on touch devices                               */
+/* ------------------------------------------------------------------ */
+function PreviewGate({ children }: { children: ReactNode }) {
+  const [interactive, setInteractive] = useState(false);
+  return (
+    <div className="relative h-full w-full">
+      {children}
+      {/* Below lg: block canvas touch until the user opts in, so a finger drag
+          over the preview scrolls the page instead of orbiting the model. */}
+      {!interactive ? (
+        <button
+          type="button"
+          onClick={() => setInteractive(true)}
+          className="lg:hidden absolute inset-0 z-20 flex items-end justify-center pb-3"
+          aria-label="Enable 3D interaction"
+        >
+          <span className="px-3 py-1.5 rounded-full bg-black/70 text-white text-[11px] font-medium backdrop-blur-sm border border-white/10">
+            Tap to rotate & zoom
+          </span>
+        </button>
+      ) : (
+        <button
+          type="button"
+          onClick={() => setInteractive(false)}
+          className="lg:hidden absolute top-2 right-2 z-20 px-2.5 py-1 rounded-full bg-black/70 text-white text-[11px] font-medium backdrop-blur-sm border border-white/10"
+        >
+          Done
+        </button>
+      )}
+    </div>
+  );
 }
 
 /* ------------------------------------------------------------------ */
@@ -357,9 +392,11 @@ export default function SessionBrowser() {
                     </span>
                   )}
                 </div>
-                <div className="relative overflow-hidden" style={{ height: '360px' }}>
+                <div className="relative overflow-hidden h-[300px] md:h-[360px]">
                   {previewCode ? (
-                    <ModelPreview key={previewCode.slice(0, 80)} scadCode={previewCode} />
+                    <PreviewGate>
+                      <ModelPreview key={previewCode.slice(0, 80)} scadCode={previewCode} />
+                    </PreviewGate>
                   ) : (
                     <div className="flex flex-col items-center justify-center h-full text-[var(--text-muted)]">
                       <Box className="w-8 h-8 mb-2 opacity-30" />

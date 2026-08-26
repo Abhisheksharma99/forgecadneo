@@ -57,15 +57,31 @@ def log_event(
         logger.warning("model_stats: failed to log %s event: %s", event_type, e)
 
 
-def served_model_estimate(requested: Optional[str], has_image: bool) -> Optional[str]:
+def served_model_estimate(
+    requested: Optional[str], has_image: bool, allow_paid: bool = True
+) -> Optional[str]:
     """Which model actually serves a request — mirrors model_router's
     passthrough guards (an image request on a text-only model, or customer
     files on a free endpoint, is served by the default model instead).
-    Keep in sync with route_chat's passthrough branch."""
+    Non-paying users route through the free chain, so estimate its head.
+    Keep in sync with route_chat's passthrough branch and _route_free_only."""
     try:
         if not requested:
             return None
         from app.ai.multi_model_client import AVAILABLE_MODELS, get_default_model
+
+        if not allow_paid:
+            from app.ai.model_router import _CHAINS, _resolve_slug_to_key
+
+            cfg = AVAILABLE_MODELS.get(requested)
+            if cfg and cfg.cost_tier == "free":
+                return requested
+            chain = _CHAINS.get("vision" if has_image else "code_gen", [])
+            for slug in chain:
+                key = _resolve_slug_to_key(slug)
+                if key and AVAILABLE_MODELS[key].cost_tier == "free":
+                    return key
+            return requested
 
         cfg = AVAILABLE_MODELS.get(requested)
         if cfg and has_image and (not cfg.supports_vision or cfg.cost_tier == "free"):

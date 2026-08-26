@@ -22,6 +22,8 @@ from app.ai.multi_model_client import (
 )
 from app.ai.model_router import route_chat
 
+from fastapi import HTTPException
+
 
 def call_with_retry(func, max_retries=3, base_delay=2):
     """Call a function with exponential backoff retry for rate limits."""
@@ -30,6 +32,10 @@ def call_with_retry(func, max_retries=3, base_delay=2):
     for attempt in range(max_retries + 1):
         try:
             return func()
+        except HTTPException:
+            # Entitlement/availability errors (402 paywall, 503 free chain
+            # exhausted) already encode their own retry semantics — re-raise.
+            raise
         except Exception as e:
             last_error = e
             error_str = str(e).lower()
@@ -344,8 +350,9 @@ class SCADGenerator:
     All calls go through OpenRouter for model flexibility.
     """
 
-    def __init__(self, model: str = None):
+    def __init__(self, model: str = None, allow_paid: bool = True):
         self.model_key = model or get_default_model()
+        self.allow_paid = allow_paid
 
     def generate_from_image(
         self,
@@ -374,6 +381,7 @@ class SCADGenerator:
                     needs_vision=True,
                     has_customer_files=True,  # uploaded image — privacy rule applies
                     requested_model=self.model_key,
+                    allow_paid=self.allow_paid,
                     messages=messages,
                     max_tokens=16000,
                 ),
@@ -392,6 +400,8 @@ class SCADGenerator:
                 "parameters": parameters,
             }
 
+        except HTTPException:
+            raise
         except Exception as e:
             print(f"[SCADGenerator] Error: {e}")
             traceback.print_exc()
@@ -434,6 +444,7 @@ class SCADGenerator:
                     needs_vision=_has_image,
                     has_customer_files=_has_image,  # uploaded image — privacy rule
                     requested_model=self.model_key,
+                    allow_paid=self.allow_paid,
                     messages=messages,
                     max_tokens=16000,
                 ),
@@ -456,6 +467,8 @@ class SCADGenerator:
                 "message": "I've updated the model.",
             }
 
+        except HTTPException:
+            raise
         except Exception as e:
             print(f"[SCADGenerator.refine_code] ERROR: {e}")
             traceback.print_exc()
@@ -494,6 +507,7 @@ class SCADGenerator:
                 needs_vision=False,
                 has_customer_files=False,
                 requested_model=self.model_key,
+                allow_paid=self.allow_paid,
                 messages=messages,
                 max_tokens=16000,
             )
@@ -503,6 +517,8 @@ class SCADGenerator:
 
             return {"code": code, "success": True, "error": None, "parameters": parameters}
 
+        except HTTPException:
+            raise
         except Exception as e:
             try:
                 from app.services.error_service import log_generation_error
@@ -823,7 +839,8 @@ def generate_scad_from_text(
     description: str,
     model: str = None,
     dimensions: Optional[Dict] = None,
+    allow_paid: bool = True,
 ) -> Dict[str, Any]:
     """Generate OpenSCAD code from text description."""
-    generator = SCADGenerator(model=model)
+    generator = SCADGenerator(model=model, allow_paid=allow_paid)
     return generator.generate_from_description(description, dimensions)

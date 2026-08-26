@@ -16,13 +16,20 @@ import os
 import json
 import base64
 import httpx
+from contextvars import ContextVar
 from typing import Dict, Any, List, Optional
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
 
-# OpenRouter configuration
-OPENROUTER_API_URL = "https://openrouter.ai/api/v1/chat/completions"
+# OpenRouter configuration.
+# OPENROUTER_BASE_URL lets dev point at an OpenAI-compatible gateway instead
+# (e.g. a self-hosted OmniRoute at http://localhost:20128/v1) to avoid spending
+# OpenRouter credits during local testing. Default is the real OpenRouter API.
+OPENROUTER_BASE_URL = os.getenv(
+    "OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1"
+).rstrip("/")
+OPENROUTER_API_URL = f"{OPENROUTER_BASE_URL}/chat/completions"
 OPENROUTER_TITLE_MODEL = "openai/gpt-5.4-mini"
 
 
@@ -48,6 +55,86 @@ class ModelConfig:
 # Available models - matches NeoCad's model list via OpenRouter
 AVAILABLE_MODELS: Dict[str, ModelConfig] = {
     # Frontier models (thinking-capable, highest quality)
+    "claude-opus-5": ModelConfig(
+        id="anthropic/claude-opus-5",
+        name="Claude Opus 5",
+        supports_thinking=True,
+        max_tokens=16000,
+        cost_tier="premium",
+    ),
+    "claude-fable-5": ModelConfig(
+        id="anthropic/claude-fable-5",
+        name="Claude Fable 5",
+        supports_thinking=True,
+        max_tokens=16000,
+        cost_tier="premium",
+    ),
+    "claude-sonnet-5": ModelConfig(
+        id="anthropic/claude-sonnet-5",
+        name="Claude Sonnet 5",
+        supports_thinking=True,
+        max_tokens=16000,
+        cost_tier="premium",
+    ),
+    "gpt-5.6-sol": ModelConfig(
+        id="openai/gpt-5.6-sol",
+        name="GPT-5.6 Sol",
+        supports_thinking=True,
+        max_tokens=16000,
+        cost_tier="premium",
+    ),
+    "grok-4.6": ModelConfig(
+        id="x-ai/grok-4.6",
+        name="Grok 4.6",
+        supports_thinking=True,
+        max_tokens=16000,
+        cost_tier="premium",
+    ),
+    "gemini-3.7-flash": ModelConfig(
+        id="google/gemini-3.7-flash",
+        name="Gemini 3.7 Flash",
+        supports_thinking=True,
+        max_tokens=8192,
+        cost_tier="premium",
+    ),
+    # Top open-weight coders (Aug 2026: strong SWE-bench results at low cost)
+    "kimi-k3": ModelConfig(
+        id="moonshotai/kimi-k3",
+        name="Kimi K3",
+        supports_thinking=True,
+        max_tokens=16000,
+        cost_tier="premium",
+    ),
+    "kimi-k2.7-code": ModelConfig(
+        id="moonshotai/kimi-k2.7-code",
+        name="Kimi K2.7 Code",
+        supports_thinking=True,
+        max_tokens=16000,
+        cost_tier="premium",
+    ),
+    "minimax-m3": ModelConfig(
+        id="minimax/minimax-m3",
+        name="MiniMax M3",
+        supports_thinking=True,
+        max_tokens=16000,
+        cost_tier="premium",
+    ),
+    "deepseek-v4-pro": ModelConfig(
+        id="deepseek/deepseek-v4-pro",
+        name="DeepSeek V4 Pro",
+        supports_vision=False,
+        supports_thinking=True,
+        max_tokens=16000,
+        cost_tier="premium",
+    ),
+    "glm-5.3": ModelConfig(
+        id="z-ai/glm-5.3",
+        name="GLM 5.3",
+        supports_vision=False,
+        supports_thinking=True,
+        max_tokens=16000,
+        cost_tier="premium",
+    ),
     "claude-opus-4.7": ModelConfig(
         id="anthropic/claude-opus-4.7",
         name="Claude Opus 4.7",
@@ -111,18 +198,51 @@ AVAILABLE_MODELS: Dict[str, ModelConfig] = {
         cost_tier="premium",
     ),
     # --- Free models (OpenRouter :free variants, cost_tier='free') ---
+    # Capability flags verified against the live OpenRouter catalog (Aug 2026).
     # Code generation — free chain
-    "qwen3-coder-free": ModelConfig(
-        id="qwen/qwen3-coder:free",
-        name="Qwen3 Coder (Free)",
+    "glm-5.2-free": ModelConfig(
+        id="z-ai/glm-5.2:free",
+        name="GLM 5.2 (Free)",
         supports_vision=False,
-        supports_tools=True,   # Qwen3 supports function calling
+        supports_tools=True,
         max_tokens=8192,
         cost_tier="free",
     ),
-    "gpt-oss-120b-free": ModelConfig(
-        id="openai/gpt-oss-120b:free",
-        name="GPT OSS 120B (Free)",
+    "nemotron-ultra-550b-free": ModelConfig(
+        id="nvidia/nemotron-3-ultra-550b-a55b:free",
+        name="Nemotron Ultra 550B (Free)",
+        supports_vision=False,
+        supports_tools=True,
+        max_tokens=8192,
+        cost_tier="free",
+    ),
+    "north-mini-code-free": ModelConfig(
+        id="cohere/north-mini-code:free",
+        name="North Mini Code (Free)",
+        supports_vision=False,
+        supports_tools=True,
+        max_tokens=8192,
+        cost_tier="free",
+    ),
+    "nemotron-3.5-lightning-free": ModelConfig(
+        id="nvidia/nemotron-3.5-lightning:free",
+        name="Nemotron 3.5 Lightning (Free)",
+        supports_vision=False,
+        supports_tools=True,
+        max_tokens=8192,
+        cost_tier="free",
+    ),
+    "laguna-s-free": ModelConfig(
+        id="poolside/laguna-s-2.1:free",
+        name="Laguna S 2.1 (Free)",
+        supports_vision=False,
+        supports_tools=True,
+        max_tokens=8192,
+        cost_tier="free",
+    ),
+    "nemotron-nano-30b-free": ModelConfig(
+        id="nvidia/nemotron-3-nano-30b-a3b:free",
+        name="Nemotron Nano 30B (Free)",
         supports_vision=False,
         supports_tools=True,
         max_tokens=8192,
@@ -137,11 +257,19 @@ AVAILABLE_MODELS: Dict[str, ModelConfig] = {
         cost_tier="free",
     ),
     # Vision — free chain
+    "dots-3-note-free": ModelConfig(
+        id="dots-studio/dots-3-note-preview:free",
+        name="Dots3 Note (Free)",
+        supports_vision=True,
+        supports_tools=True,
+        max_tokens=8192,
+        cost_tier="free",
+    ),
     "nemotron-omni-30b-free": ModelConfig(
         id="nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
         name="Nemotron Omni 30B (Free)",
         supports_vision=True,
-        supports_tools=False,
+        supports_tools=True,
         max_tokens=8192,
         cost_tier="free",
     ),
@@ -149,7 +277,7 @@ AVAILABLE_MODELS: Dict[str, ModelConfig] = {
         id="nvidia/nemotron-nano-12b-v2-vl:free",
         name="Nemotron Nano 12B VL (Free)",
         supports_vision=True,
-        supports_tools=False,
+        supports_tools=True,
         max_tokens=8192,
         cost_tier="free",
     ),
@@ -157,7 +285,23 @@ AVAILABLE_MODELS: Dict[str, ModelConfig] = {
         id="google/gemma-4-31b-it:free",
         name="Gemma 4 31B (Free)",
         supports_vision=True,
-        supports_tools=False,  # per §0.8 spec
+        supports_tools=True,
+        max_tokens=8192,
+        cost_tier="free",
+    ),
+    "gemma-4-26b-free": ModelConfig(
+        id="google/gemma-4-26b-a4b-it:free",
+        name="Gemma 4 26B (Free)",
+        supports_vision=True,
+        supports_tools=True,
+        max_tokens=8192,
+        cost_tier="free",
+    ),
+    "inkling-free": ModelConfig(
+        id="thinkingmachines/inkling:free",
+        name="Inkling (Free)",
+        supports_vision=True,
+        supports_tools=True,
         max_tokens=8192,
         cost_tier="free",
     ),
@@ -184,7 +328,21 @@ AVAILABLE_MODELS: Dict[str, ModelConfig] = {
 DEFAULT_MODEL = "claude-sonnet-4.6"
 
 
+# BYOK: per-request user key override. Set via set_byok_key() in the endpoint's
+# async context BEFORE dispatching to the agent thread — anyio.to_thread copies
+# the contextvar context into the worker, so all openrouter_chat calls for that
+# request bill the user's key instead of the app's.
+_byok_key: ContextVar[Optional[str]] = ContextVar("byok_openrouter_key", default=None)
+
+
+def set_byok_key(key: Optional[str]) -> None:
+    _byok_key.set(key)
+
+
 def get_openrouter_key() -> str:
+    byok = _byok_key.get()
+    if byok:
+        return byok
     key = os.getenv("OPENROUTER_API_KEY", "")
     if not key:
         raise ValueError(
@@ -280,6 +438,18 @@ def get_default_model() -> str:
     return DEFAULT_MODEL
 
 
+# Default model for non-paying users — must be cost_tier='free'
+FREE_DEFAULT_MODEL = "glm-5.2-free"
+
+
+def get_free_default_model() -> str:
+    default = os.getenv("DEFAULT_FREE_AI_MODEL", FREE_DEFAULT_MODEL)
+    cfg = AVAILABLE_MODELS.get(default)
+    if cfg is not None and cfg.cost_tier == "free":
+        return default
+    return FREE_DEFAULT_MODEL
+
+
 def get_model_config(model_key: str) -> ModelConfig:
     if model_key in AVAILABLE_MODELS:
         return AVAILABLE_MODELS[model_key]
@@ -290,13 +460,8 @@ def get_model_config(model_key: str) -> ModelConfig:
     raise ValueError(f"Unknown model: {model_key}. Available: {list(AVAILABLE_MODELS.keys())}")
 
 
-def _convert_pdf_to_png(pdf_path: str) -> str:
-    """Convert first page of a PDF to a PNG image using pypdfium2 (BSD/Apache).
-
-    Renders at 2x resolution (≈144 DPI) for engineering drawing clarity.
-    Caps the longest dimension at 4000px to avoid oversized images.
-    Returns the path to the generated PNG.
-    """
+def _open_pdf_checked(pdf_path: str):
+    """Open a PDF with pypdfium2, raising a user-friendly ValueError on failure."""
     try:
         import pypdfium2 as pdfium
     except ImportError:
@@ -304,7 +469,52 @@ def _convert_pdf_to_png(pdf_path: str) -> str:
             "PDF support requires pypdfium2. Install it with: pip install pypdfium2"
         )
 
-    doc = pdfium.PdfDocument(pdf_path)
+    try:
+        doc = pdfium.PdfDocument(pdf_path)
+    except pdfium.PdfiumError as e:
+        if "password" in str(e).lower():
+            raise ValueError(
+                "This PDF is password-protected and cannot be read. "
+                "Please remove the password protection and re-upload, "
+                "or upload a PNG/JPG image of the drawing instead."
+            )
+        raise ValueError(
+            "This PDF could not be read — the file appears to be corrupted "
+            "or is not a valid PDF. Please re-export it from your CAD tool "
+            "and try again, or upload a PNG/JPG image of the drawing instead."
+        )
+
+    if len(doc) == 0:
+        doc.close()
+        raise ValueError(
+            "This PDF has no pages. Please upload a PDF containing the drawing, "
+            "or a PNG/JPG image instead."
+        )
+    return doc
+
+
+def validate_pdf(pdf_path: str) -> None:
+    """Raise ValueError with a user-friendly message if the PDF can't be opened.
+
+    Intended for upload-time validation so invalid files fail fast (HTTP 400)
+    instead of erroring mid-generation.
+    """
+    try:
+        import pypdfium2  # noqa: F401
+    except ImportError:
+        return  # Can't validate without pypdfium2; conversion will report later
+    doc = _open_pdf_checked(pdf_path)
+    doc.close()
+
+
+def _convert_pdf_to_png(pdf_path: str) -> str:
+    """Convert first page of a PDF to a PNG image using pypdfium2 (BSD/Apache).
+
+    Renders at 2x resolution (≈144 DPI) for engineering drawing clarity.
+    Caps the longest dimension at 4000px to avoid oversized images.
+    Returns the path to the generated PNG.
+    """
+    doc = _open_pdf_checked(pdf_path)
     page = doc[0]
     # Page dimensions are in PDF points (1 pt = 1/72 inch)
     page_w = page.get_width()

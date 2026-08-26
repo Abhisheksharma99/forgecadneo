@@ -104,14 +104,14 @@ def test_429_fallthrough_no_sleep():
     def mock_chat(model_key: str, **kwargs) -> dict:
         nonlocal call_count
         call_count += 1
-        if model_key == "qwen3-coder-free":
+        if model_key == "glm-5.2-free":
             raise _error(429)
         return ok_resp
 
     minimal_chain = {
         "code_gen": [
-            "qwen/qwen3-coder:free",
-            "openai/gpt-oss-120b:free",
+            "z-ai/glm-5.2:free",
+            "nvidia/nemotron-3-ultra-550b-a55b:free",
         ]
     }
 
@@ -130,7 +130,7 @@ def test_429_fallthrough_no_sleep():
             messages=[{"role": "user", "content": "test"}],
         )
 
-    assert served == "gpt-oss-120b-free"
+    assert served == "nemotron-ultra-550b-free"
     assert resp == ok_resp
     # No sleep for free-slug skip
     mock_time.sleep.assert_not_called()
@@ -197,11 +197,11 @@ def test_capability_skip_tools():
         called_with.append(model_key)
         return ok_resp
 
-    # nemotron-super-120b-free has supports_tools=False; gpt-oss-120b-free has supports_tools=True
+    # nemotron-super-120b-free has supports_tools=False; nemotron-ultra-550b-free has supports_tools=True
     minimal_chain = {
         "code_gen": [
             "nvidia/nemotron-3-super-120b-a12b:free",  # supports_tools=False
-            "openai/gpt-oss-120b:free",                 # supports_tools=True
+            "nvidia/nemotron-3-ultra-550b-a55b:free",                 # supports_tools=True
         ]
     }
 
@@ -221,7 +221,7 @@ def test_capability_skip_tools():
 
     # nemotron-super must NOT have been called
     assert "nemotron-super-120b-free" not in called_with
-    assert served == "gpt-oss-120b-free"
+    assert served == "nemotron-ultra-550b-free"
 
 
 # ---------------------------------------------------------------------------
@@ -237,7 +237,7 @@ def test_unknown_slug_skip_with_warning(caplog):
     minimal_chain = {
         "code_gen": [
             "totally/made-up-model:free",       # unknown slug
-            "openai/gpt-oss-120b:free",          # valid
+            "nvidia/nemotron-3-ultra-550b-a55b:free",          # valid
         ]
     }
 
@@ -256,7 +256,7 @@ def test_unknown_slug_skip_with_warning(caplog):
                 messages=[{"role": "user", "content": "test"}],
             )
 
-    assert served == "gpt-oss-120b-free"
+    assert served == "nemotron-ultra-550b-free"
     assert any("unknown slug" in r.message for r in caplog.records), (
         "Expected a warning about unknown slug"
     )
@@ -284,7 +284,7 @@ def test_terminal_retry_wrapper():
 
     minimal_chain = {
         "code_gen": [
-            "qwen/qwen3-coder:free",         # will fail → skip
+            "z-ai/glm-5.2:free",         # will fail → skip
             "deepseek/deepseek-v4-flash",    # cheap terminal, should retry
         ]
     }
@@ -415,7 +415,7 @@ def test_passthrough_unknown_model_unchanged():
 
 # ---------------------------------------------------------------------------
 # Passthrough free-model fallback (2026-07-10): owner-reported 429 —
-# "openai/gpt-oss-120b:free is temporarily rate-limited upstream" killed the
+# "nvidia/nemotron-3-ultra-550b-a55b:free is temporarily rate-limited upstream" killed the
 # generation. An explicitly requested FREE model that fails transiently must
 # be served by the default model instead of failing.
 # ---------------------------------------------------------------------------
@@ -428,8 +428,8 @@ def test_passthrough_free_429_falls_back_to_default():
 
     def _chat(model_key, **kw):
         calls.append(model_key)
-        if model_key == "gpt-oss-120b-free":
-            raise _error(429, "gpt-oss-120b:free is temporarily rate-limited upstream")
+        if model_key == "nemotron-ultra-550b-free":
+            raise _error(429, "nemotron-3-ultra-550b-a55b:free is temporarily rate-limited upstream")
         return fake_resp
 
     with patch.object(model_router, "ENABLE_FREE_MODELS", False), \
@@ -441,13 +441,13 @@ def test_passthrough_free_429_falls_back_to_default():
             needs_tools=True,
             needs_vision=False,
             has_customer_files=False,
-            requested_model="gpt-oss-120b-free",
+            requested_model="nemotron-ultra-550b-free",
             messages=[],
         )
 
     assert served == "claude-sonnet-4.6"
     assert resp == fake_resp
-    assert calls == ["gpt-oss-120b-free", "claude-sonnet-4.6"]
+    assert calls == ["nemotron-ultra-550b-free", "claude-sonnet-4.6"]
 
 
 def test_passthrough_free_error_body_falls_back():
@@ -460,7 +460,7 @@ def test_passthrough_free_error_body_falls_back():
 
     def _chat(model_key, **kw):
         calls.append(model_key)
-        return error_body if model_key == "gpt-oss-120b-free" else fake_resp
+        return error_body if model_key == "nemotron-ultra-550b-free" else fake_resp
 
     with patch.object(model_router, "ENABLE_FREE_MODELS", False), \
          patch("app.ai.model_router.get_default_model", return_value="claude-sonnet-4.6"), \
@@ -471,13 +471,13 @@ def test_passthrough_free_error_body_falls_back():
             needs_tools=True,
             needs_vision=False,
             has_customer_files=False,
-            requested_model="gpt-oss-120b-free",
+            requested_model="nemotron-ultra-550b-free",
             messages=[],
         )
 
     assert served == "claude-sonnet-4.6"
     assert resp == fake_resp
-    assert calls == ["gpt-oss-120b-free", "claude-sonnet-4.6"]
+    assert calls == ["nemotron-ultra-550b-free", "claude-sonnet-4.6"]
 
 
 def test_passthrough_premium_429_propagates():
@@ -515,6 +515,347 @@ def test_passthrough_free_non_transient_propagates():
                 needs_tools=True,
                 needs_vision=False,
                 has_customer_files=False,
-                requested_model="gpt-oss-120b-free",
+                requested_model="nemotron-ultra-550b-free",
                 messages=[],
             )
+
+
+# ===========================================================================
+# Paywall — allow_paid=False routes exclusively through free models
+# ===========================================================================
+
+def _capture_chat(calls, ok_resp=None, fail_keys=()):
+    """Factory: openrouter_chat mock that records model keys and optionally fails."""
+    ok_resp = ok_resp or _ok_response()
+
+    def _chat(model_key, **kwargs):
+        calls.append(model_key)
+        if model_key in fail_keys:
+            raise _error(429, f"{model_key} rate-limited")
+        return ok_resp
+    return _chat
+
+
+def test_free_only_never_calls_paid():
+    """allow_paid=False: only cost_tier=='free' models attempted; the paid chain
+    terminal (deepseek-v4-flash) is never called; behaviour identical whether
+    ENABLE_FREE_MODELS is on or off."""
+    from app.ai import model_router
+    from app.ai.multi_model_client import AVAILABLE_MODELS
+
+    for flag in (False, True):
+        calls = []
+        with patch.object(model_router, "ENABLE_FREE_MODELS", flag), \
+             patch.object(model_router, "openrouter_chat", side_effect=_capture_chat(calls)):
+
+            resp, served = model_router.route_chat(
+                task_type="code_gen",
+                needs_tools=True,
+                needs_vision=False,
+                has_customer_files=False,
+                requested_model="claude-sonnet-4.6",
+                allow_paid=False,
+                messages=[],
+            )
+
+        assert AVAILABLE_MODELS[served].cost_tier == "free"
+        for key in calls:
+            assert AVAILABLE_MODELS[key].cost_tier == "free", f"paid model {key} called"
+
+
+def test_free_only_force_premium_ignored():
+    """allow_paid=False: force_premium (assembly escalation) must not escalate
+    to a paid model."""
+    from app.ai import model_router
+    from app.ai.multi_model_client import AVAILABLE_MODELS
+
+    calls = []
+    with patch.object(model_router, "ENABLE_FREE_MODELS", True), \
+         patch.object(model_router, "openrouter_chat", side_effect=_capture_chat(calls)):
+
+        _resp, served = model_router.route_chat(
+            task_type="code_gen",
+            needs_tools=False,
+            needs_vision=False,
+            has_customer_files=False,
+            requested_model="claude-sonnet-4.6",
+            force_premium=True,
+            allow_paid=False,
+            messages=[],
+        )
+
+    assert AVAILABLE_MODELS[served].cost_tier == "free"
+
+
+def test_free_only_privacy_rule_relaxed():
+    """allow_paid=False: has_customer_files must NOT skip free models (free-tier
+    uploads go to free endpoints per product decision)."""
+    from app.ai import model_router
+    from app.ai.multi_model_client import AVAILABLE_MODELS
+
+    calls = []
+    with patch.object(model_router, "openrouter_chat", side_effect=_capture_chat(calls)):
+        _resp, served = model_router.route_chat(
+            task_type="vision",
+            needs_tools=False,
+            needs_vision=True,
+            has_customer_files=True,
+            requested_model="claude-sonnet-4.6",
+            allow_paid=False,
+            messages=[],
+        )
+
+    assert AVAILABLE_MODELS[served].cost_tier == "free"
+    assert AVAILABLE_MODELS[served].supports_vision
+
+
+def test_free_only_requested_free_model_first():
+    """allow_paid=False + explicitly requested free model → tried first."""
+    from app.ai import model_router
+
+    calls = []
+    with patch.object(model_router, "openrouter_chat", side_effect=_capture_chat(calls)):
+        _resp, served = model_router.route_chat(
+            task_type="code_gen",
+            needs_tools=False,
+            needs_vision=False,
+            has_customer_files=False,
+            requested_model="laguna-s-free",
+            allow_paid=False,
+            messages=[],
+        )
+
+    assert served == "laguna-s-free"
+    assert calls[0] == "laguna-s-free"
+
+
+def test_free_only_last_model_gets_backoff():
+    """allow_paid=False: all free models fail transiently → the LAST free model
+    is retried with backoff before giving up."""
+    from app.ai import model_router
+    from app.ai.multi_model_client import AVAILABLE_MODELS
+
+    free_keys = [
+        k for k in AVAILABLE_MODELS
+        if AVAILABLE_MODELS[k].cost_tier == "free"
+    ]
+    calls = []
+
+    with patch.object(model_router, "openrouter_chat",
+                      side_effect=_capture_chat(calls, fail_keys=set(free_keys))), \
+         patch("app.ai.model_router.time.sleep") as mock_sleep:
+
+        with pytest.raises(model_router.FreeModelsBusyError) as exc_info:
+            model_router.route_chat(
+                task_type="code_gen",
+                needs_tools=True,
+                needs_vision=False,
+                has_customer_files=False,
+                requested_model="claude-sonnet-4.6",
+                allow_paid=False,
+                messages=[],
+            )
+
+    assert exc_info.value.status_code == 503
+    # Last surviving model retried 2 extra times with short sleeps between
+    assert mock_sleep.call_count == 2
+    last_key = calls[-1]
+    assert calls.count(last_key) == 3  # 1 initial + 2 retries
+    # No paid model ever attempted
+    for key in calls:
+        assert AVAILABLE_MODELS[key].cost_tier == "free"
+
+
+def test_free_only_no_capable_model_503():
+    """allow_paid=False with a requirement no free model can meet → 503, no calls."""
+    from app.ai import model_router
+
+    calls = []
+    with patch.object(model_router, "openrouter_chat", side_effect=_capture_chat(calls)), \
+         patch.object(model_router, "_CHAINS", {"code_gen": ["deepseek/deepseek-v4-flash"]}):
+
+        with pytest.raises(model_router.FreeModelsBusyError) as exc_info:
+            model_router.route_chat(
+                task_type="code_gen",
+                needs_tools=True,
+                needs_vision=False,
+                has_customer_files=False,
+                requested_model="claude-sonnet-4.6",
+                allow_paid=False,
+                messages=[],
+            )
+
+    assert exc_info.value.status_code == 503
+    assert calls == []
+
+
+# ===========================================================================
+# Entitlement helper — user_can_use_paid_models
+# ===========================================================================
+
+def _fake_user(tier="free", is_admin=False):
+    u = MagicMock()
+    u.subscription_tier = tier
+    u.is_admin = is_admin
+    u.id = "u1"
+    u.openrouter_key_encrypted = None  # MagicMock attrs are truthy by default
+    u.openrouter_key_last4 = None
+    return u
+
+
+def test_entitlement_tiers():
+    from app.dependencies import credits as dep
+
+    db = MagicMock()
+    with patch.object(dep, "_get_org_and_membership", return_value=(None, None)):
+        assert dep.user_can_use_paid_models(db, _fake_user("free")) is False
+        assert dep.user_can_use_paid_models(db, _fake_user("pro")) is True
+        assert dep.user_can_use_paid_models(db, _fake_user("enterprise")) is True
+        assert dep.user_can_use_paid_models(db, _fake_user("free", is_admin=True)) is True
+
+
+def test_entitlement_org_credits():
+    from app.dependencies import credits as dep
+
+    db = MagicMock()
+    org = MagicMock()
+    org.total_credits, org.used_credits = 100, 40
+    with patch.object(dep, "_get_org_and_membership", return_value=(org, MagicMock())):
+        assert dep.user_can_use_paid_models(db, _fake_user("free")) is True
+
+    org.used_credits = 100  # exhausted pool
+    with patch.object(dep, "_get_org_and_membership", return_value=(org, MagicMock())):
+        assert dep.user_can_use_paid_models(db, _fake_user("free")) is False
+
+
+def test_assert_model_allowed_402():
+    from fastapi import HTTPException
+    from app.dependencies import credits as dep
+
+    db = MagicMock()
+    with patch.object(dep, "_get_org_and_membership", return_value=(None, None)):
+        # Free user + paid model → 402
+        with pytest.raises(HTTPException) as exc_info:
+            dep.assert_model_allowed(db, _fake_user("free"), "claude-sonnet-5")
+        assert exc_info.value.status_code == 402
+
+        # Free user + free model → ok, allow_paid False
+        assert dep.assert_model_allowed(db, _fake_user("free"), "glm-5.2-free") is False
+        # Free user + no model → ok
+        assert dep.assert_model_allowed(db, _fake_user("free"), None) is False
+        # Free user + unknown model → no 402 here (downstream validates)
+        assert dep.assert_model_allowed(db, _fake_user("free"), "no-such-model") is False
+        # Pro user + paid model → ok
+        assert dep.assert_model_allowed(db, _fake_user("pro"), "claude-opus-5") is True
+
+
+# ===========================================================================
+# Catalog sanity
+# ===========================================================================
+
+def test_catalog_sanity():
+    from app.ai.model_router import _DEFAULT_CHAINS, _resolve_slug_to_key
+    from app.ai.multi_model_client import (
+        AVAILABLE_MODELS,
+        get_free_default_model,
+    )
+
+    # Dead slugs removed
+    assert "qwen3-coder-free" not in AVAILABLE_MODELS
+    assert "gpt-oss-120b-free" not in AVAILABLE_MODELS
+
+    for task, chain in _DEFAULT_CHAINS.items():
+        keys = [_resolve_slug_to_key(s) for s in chain]
+        assert all(keys), f"unresolvable slug in {task} chain"
+        free = [k for k in keys if AVAILABLE_MODELS[k].cost_tier == "free"]
+        assert free, f"no free models in {task} chain"
+        assert any(AVAILABLE_MODELS[k].supports_tools for k in free), \
+            f"no tools-capable free model in {task} chain"
+
+    # Free default resolves to an actual free model
+    fd = get_free_default_model()
+    assert AVAILABLE_MODELS[fd].cost_tier == "free"
+
+
+def test_chat_refine_dependency_is_check_only():
+    """P0 regression: require_credit_chat_refine must NOT deduct/write — a 402
+    from the model gate after it must not cost the user anything."""
+    from app.dependencies import credits as dep
+
+    db = MagicMock()
+    user = _fake_user("free")
+    request = MagicMock()
+    request.path_params = {"session_id": "s1"}
+    request.query_params = {}
+
+    with patch.object(dep, "should_skip_credit_for_refinement", return_value=True):
+        result = dep.require_credit_chat_refine.__wrapped__(request, user, db) \
+            if hasattr(dep.require_credit_chat_refine, "__wrapped__") \
+            else dep.require_credit_chat_refine(request, user, db)
+
+    assert result is user
+    db.add.assert_not_called()
+    db.commit.assert_not_called()
+
+
+def test_deduct_credit_for_chat_refine_free_allowance():
+    """Post-success deduction records a 0-amount free_refinement tx while the
+    allowance lasts."""
+    from app.dependencies import credits as dep
+
+    db = MagicMock()
+    user = _fake_user("free")
+
+    with patch.object(dep, "should_skip_credit_for_refinement", return_value=True):
+        dep.deduct_credit_for_chat_refine(db, user, session_id="s1")
+
+    db.add.assert_called_once()
+    db.commit.assert_called_once()
+
+
+# ===========================================================================
+# BYOK — user's own OpenRouter key unlocks models and skips credits
+# ===========================================================================
+
+def _byok_user(tier="free"):
+    from app.core.crypto import encrypt_secret
+    u = _fake_user(tier)
+    u.openrouter_key_encrypted = encrypt_secret("sk-or-v1-user-own-key")
+    u.openrouter_key_last4 = "-key"
+    return u
+
+
+def test_byok_unlocks_paid_models_and_sets_context_key():
+    from app.dependencies import credits as dep
+    from app.ai import multi_model_client as mmc
+
+    db = MagicMock()
+    user = _byok_user("free")
+    with patch.object(dep, "_get_org_and_membership", return_value=(None, None)):
+        assert dep.user_can_use_paid_models(db, user) is True
+        # Explicit paid model → no 402, and the contextvar carries the user key
+        assert dep.assert_model_allowed(db, user, "claude-opus-5") is True
+    assert mmc.get_openrouter_key() == "sk-or-v1-user-own-key"
+    mmc.set_byok_key(None)  # reset context for other tests
+
+
+def test_byok_skips_credit_deduction():
+    from app.dependencies import credits as dep
+
+    db = MagicMock()
+    user = _byok_user("free")
+    dep.deduct_credit_for_user(db, user, session_id="s1")
+    dep.deduct_credit_for_chat_refine(db, user, session_id="s1")
+    db.add.assert_not_called()
+    db.commit.assert_not_called()
+
+
+def test_byok_undecryptable_key_counts_as_absent():
+    from app.dependencies import credits as dep
+
+    db = MagicMock()
+    user = _fake_user("free")
+    user.openrouter_key_encrypted = "not-valid-fernet"
+    with patch.object(dep, "_get_org_and_membership", return_value=(None, None)):
+        assert dep.user_has_byok(user) is False
+        assert dep.user_can_use_paid_models(db, user) is False

@@ -84,6 +84,37 @@ def _safe_deduct_credit(db: Session, user: User, request, session_id: str, actio
         except Exception:
             pass
 
+def _safe_deduct_chat_refine(db: Session, user: User, request, session_id: str):
+    """Post-success chat-refine deduction with the same never-raise/reconnect
+    semantics as _safe_deduct_credit (uses the free-refinement allowance first)."""
+    from app.dependencies.credits import deduct_credit_for_chat_refine
+    try:
+        try:
+            db.execute(__import__('sqlalchemy').text("SELECT 1"))
+        except Exception:
+            db.rollback()
+        deduct_credit_for_chat_refine(db, user, request, session_id=session_id)
+    except Exception as e:
+        print(f"[hybrid] WARNING: Chat-refine credit deduction failed (session saved): {e}")
+        try:
+            db.rollback()
+        except Exception:
+            pass
+        try:
+            from app.services.error_service import log_error
+            log_error(
+                error_type="credit_deduction_failed",
+                message=f"Chat-refine credit deduction failed after success: {e}",
+                source="hybrid_api._safe_deduct_chat_refine",
+                severity="warning",
+                user_id=user.id,
+                session_id=session_id,
+                request=request,
+            )
+        except Exception:
+            pass
+
+
 # Persistent file storage directory (mapped to Docker volume in production)
 # Falls back to a temp directory for local development
 _default_sessions_dir = "/data/sessions" if os.path.isdir("/data") else os.path.join(tempfile.gettempdir(), "forgecad_sessions")
@@ -140,12 +171,24 @@ async def generate_from_drawing(
             content = await file.read()
             f.write(content)
 
+        # Fail fast on unreadable PDFs (corrupt, password-protected, etc.)
+        if drawing_path.suffix.lower() == ".pdf":
+            from app.ai.multi_model_client import validate_pdf
+            try:
+                validate_pdf(str(drawing_path))
+            except ValueError as pdf_err:
+                raise HTTPException(400, str(pdf_err))
+
         # LAYER 1+2: AI generates OpenSCAD code from drawing using TOOL-BASED AGENT
         from app.ai.tool_based_agent import process_with_tools
         from app.ai.multi_model_client import get_default_model, get_available_models
 
         # Use specified model or default
         selected_model = model or get_default_model()
+
+        # Paywall gate: 402 if a non-paying user explicitly requested a paid model
+        from app.dependencies.credits import assert_model_allowed
+        allow_paid = assert_model_allowed(db, current_user, model)
 
         # Validate model is available (has OpenRouter key)
         available_models = get_available_models()
@@ -207,6 +250,7 @@ async def generate_from_drawing(
                     conversation_history=None,
                     model=selected_model,
                     sketch_info=sketch_info,
+                    allow_paid=allow_paid,
                 )
             )
         except ValueError as e:
@@ -222,7 +266,7 @@ async def generate_from_drawing(
             session_id=session_id,
             task_type="image_to_3d",
             model_requested=selected_model,
-            model_served=served_model_estimate(selected_model, has_image=True),
+            model_served=served_model_estimate(selected_model, has_image=True, allow_paid=allow_paid),
             success=bool(result.get("success")),
             detail=f"drawing: {file.filename}",
         )
@@ -405,9 +449,15 @@ async def generate_from_text(
 
     try:
         from app.ai.scad_generator import generate_scad_from_text
+        from app.dependencies.credits import assert_model_allowed
+
+        allow_paid = assert_model_allowed(db, current_user, None)
 
         result = await anyio.to_thread.run_sync(
-            functools.partial(generate_scad_from_text, description, dimensions=dimensions)
+            functools.partial(
+                generate_scad_from_text, description, dimensions=dimensions,
+                allow_paid=allow_paid,
+            )
         )
 
         if not result["success"]:
@@ -495,6 +545,14 @@ async def create_from_prompt(
                 with open(image_path, "wb") as f:
                     f.write(content)
                 print(f"[create-from-prompt] Saved uploaded file to: {image_path}")
+
+                # Fail fast on unreadable PDFs (corrupt, password-protected, etc.)
+                if file_ext.lower() == ".pdf":
+                    from app.ai.multi_model_client import validate_pdf
+                    try:
+                        validate_pdf(image_path)
+                    except ValueError as pdf_err:
+                        raise HTTPException(400, str(pdf_err))
         else:
             body = await request.json()
             prompt = body.get("prompt", "")
@@ -504,8 +562,10 @@ async def create_from_prompt(
 
         from app.ai.tool_based_agent import process_with_tools
         from app.ai.multi_model_client import get_default_model
+        from app.dependencies.credits import assert_model_allowed
 
         selected_model = model or get_default_model()
+        allow_paid = assert_model_allowed(db, current_user, model)
 
         print(f"[create-from-prompt] Prompt: {prompt[:100]}...")
         print(f"[create-from-prompt] Model: {selected_model}")
@@ -526,6 +586,7 @@ async def create_from_prompt(
                 error_message=None,
                 conversation_history=None,
                 model=selected_model,
+                allow_paid=allow_paid,
             )
         )
 
@@ -536,7 +597,7 @@ async def create_from_prompt(
             session_id=session_id,
             task_type="image_to_3d" if image_path else "text_to_3d",
             model_requested=selected_model,
-            model_served=served_model_estimate(selected_model, has_image=image_path is not None),
+            model_served=served_model_estimate(selected_model, has_image=image_path is not None, allow_paid=allow_paid),
             success=bool(result.get("success")),
             detail=prompt,
         )
@@ -612,7 +673,8 @@ async def create_from_prompt(
 async def refine_model(
     session_id: str,
     request: Request,
-    current_user: User = Depends(require_credit_chat_refine)
+    current_user: User = Depends(require_credit_chat_refine),
+    db: Session = Depends(get_db),
 ):
     """
     Refine an existing model via natural language.
@@ -647,8 +709,10 @@ async def refine_model(
     try:
         from app.ai.tool_based_agent import process_with_tools
         from app.ai.multi_model_client import get_default_model
+        from app.dependencies.credits import assert_model_allowed
 
         selected_model = model or get_default_model()
+        allow_paid = assert_model_allowed(db, current_user, model)
 
         # Build enhanced message with targeted region context
         enhanced_message = message
@@ -700,6 +764,7 @@ async def refine_model(
                 error_message=None,
                 conversation_history=chat_history[:-1],
                 model=selected_model,
+                allow_paid=allow_paid,
             )
         )
 
@@ -709,7 +774,7 @@ async def refine_model(
             user_id=str(current_user.id),
             session_id=session_id,
             model_requested=selected_model,
-            model_served=served_model_estimate(selected_model, has_image=bool(drawing_exists)),
+            model_served=served_model_estimate(selected_model, has_image=bool(drawing_exists), allow_paid=allow_paid),
             success=bool(result.get("success")),
             detail=message,
         )
@@ -741,6 +806,9 @@ async def refine_model(
         )
 
         history = store.get_history(session_id, limit=1)
+
+        # Deduct AFTER success (free-refinement allowance first)
+        _safe_deduct_chat_refine(db, current_user, request, session_id=session_id)
 
         return {
             "success": True,
@@ -810,7 +878,8 @@ async def chat_refine(
     image_data: Optional[str] = Body(None, description="Base64 encoded image to attach"),
     reference_crop_ids: Optional[List[str]] = Body(None, description="List of crop IDs to reference"),
     target_region: Optional[Dict] = Body(None, description="Selected region for targeted refinement"),
-    current_user: User = Depends(require_credit_chat_refine)
+    current_user: User = Depends(require_credit_chat_refine),
+    db: Session = Depends(get_db),
 ):
     """
     Chat-based model refinement - NeoCad's killer feature with TOOL-BASED ARCHITECTURE.
@@ -958,6 +1027,11 @@ async def chat_refine(
         if additional_image_paths or reference_crop_ids:
             enhanced_message += "\n\nNote: Reference image(s) from the original drawing are attached for context."
 
+        # Paywall gate: chat uses the default model; restrict to free chain for
+        # non-paying users
+        from app.dependencies.credits import assert_model_allowed
+        allow_paid = assert_model_allowed(db, current_user, None)
+
         # Process with tool-based agent (NeoCad style!)
         # NeoCad sends FULL conversation history - no truncation
         result = await anyio.to_thread.run_sync(
@@ -969,6 +1043,7 @@ async def chat_refine(
                 error_message=error_message,
                 conversation_history=chat_history[:-1],
                 additional_images=additional_image_paths if additional_image_paths else None,
+                allow_paid=allow_paid,
             )
         )
 
@@ -1005,6 +1080,9 @@ async def chat_refine(
         )
 
         history = store.get_history(session_id, limit=1)
+
+        # Deduct AFTER success (free-refinement allowance first)
+        _safe_deduct_chat_refine(db, current_user, request, session_id=session_id)
 
         return {
             "success": True,
@@ -1676,6 +1754,7 @@ async def get_session_details(session_id: str, current_user: User = Depends(get_
         "parameters": session.get("parameters", []),
         "chat_history": session.get("chat_history", []),
         "drawing_path": session.get("drawing_path"),
+        "has_drawing": bool(session.get("drawing_path") and os.path.exists(session.get("drawing_path", ""))),
         "description": session.get("description"),
         "reference_crops": session.get("reference_crops", []),
         "has_stl": session.get("stl_path") is not None and os.path.exists(session.get("stl_path", "")),
@@ -1829,6 +1908,35 @@ async def upload_crops(
     }
 
 
+@router.get("/session/{session_id}/drawing")
+async def get_session_drawing(session_id: str, current_user: User = Depends(get_current_user)):
+    """Serve the session's uploaded drawing (PDFs are served as their converted PNG)."""
+    store = get_session_store()
+    session = store.get_session(session_id)
+
+    if not session:
+        raise HTTPException(404, "Session not found")
+
+    if session.get("user_id") and session["user_id"] != str(current_user.id):
+        raise HTTPException(403, "Access denied")
+
+    drawing_path = session.get("drawing_path")
+    if not drawing_path or not os.path.exists(drawing_path):
+        raise HTTPException(404, "Drawing not found")
+
+    if drawing_path.lower().endswith(".pdf"):
+        png_path = drawing_path.rsplit(".", 1)[0] + ".png"
+        if not os.path.exists(png_path):
+            from app.ai.multi_model_client import _convert_pdf_to_png
+            try:
+                png_path = _convert_pdf_to_png(drawing_path)
+            except ValueError as e:
+                raise HTTPException(422, str(e))
+        return FileResponse(png_path, media_type="image/png")
+
+    return FileResponse(drawing_path)
+
+
 @router.get("/session/{session_id}/crop/{crop_id}")
 async def get_crop_image(session_id: str, crop_id: str, current_user: User = Depends(get_current_user)):
     """Serve a crop image by ID"""
@@ -1900,9 +2008,15 @@ async def get_models(
     best_for badges ('text_to_3d'/'image_to_3d' where the model currently has
     the top acceptance-weighted score with enough samples).
     """
-    from app.ai.multi_model_client import get_available_models, get_default_model
+    from app.ai.multi_model_client import (
+        get_available_models,
+        get_default_model,
+        get_free_default_model,
+    )
     from app.services.model_stats_service import best_for
+    from app.dependencies.credits import user_can_use_paid_models
 
+    allow_paid = user_can_use_paid_models(db, current_user)
     models = get_available_models()
     winners = best_for(db)  # {'text_to_3d': key, 'image_to_3d': key}
     for m in models:
@@ -1910,12 +2024,14 @@ async def get_models(
             ["text_to_3d", "image_to_3d"] if m["supports_vision"] else ["text_to_3d"]
         )
         m["best_for"] = [task for task, key in winners.items() if key == m["id"]]
+        m["locked"] = m["cost_tier"] != "free" and not allow_paid
 
     response.headers["Cache-Control"] = "private, max-age=60"
     return {
         "success": True,
         "models": models,
-        "default": get_default_model()
+        "default": get_default_model() if allow_paid else get_free_default_model(),
+        "can_use_paid": allow_paid,
     }
 
 

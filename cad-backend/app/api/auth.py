@@ -670,10 +670,38 @@ async def resend_verification(request: Request, body: ResendVerificationRequest,
 
 # ─── Password Reset Flow ──────────────────────────────────────────────
 
+async def _send_reset_email_monitored(email: str, username: str, reset_token: str, code: str, frontend_url: Optional[str]) -> None:
+    """Send the reset email and surface failures in the admin error log.
+
+    Email delivery failures (bad API key, exhausted Brevo quota, network) are
+    otherwise invisible: the endpoint already returned success to the user.
+    """
+    ok = await send_password_reset_email(email, username, reset_token, code, frontend_url)
+    if not ok:
+        try:
+            from app.services.error_service import log_error
+            log_error(
+                error_type="email_send_failed",
+                message=f"Password reset email failed to send to {email} (check Brevo key/quota)",
+                source="auth.forgot_password",
+                severity="critical",
+            )
+        except Exception:
+            logger.exception("Failed to record reset-email failure")
+
+
 @router.post("/forgot-password")
 @limiter.limit("5/minute")
 async def forgot_password(request: Request, body: PasswordReset, background_tasks: BackgroundTasks, db: Session = Depends(get_db)):
     """Request a password reset email. Always returns success to prevent email enumeration."""
+    if not settings.BREVO_API_KEY:
+        # No email service configured — a generic "email sent" would be a lie.
+        # This reveals nothing about account existence.
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Email service is temporarily unavailable. Please try again later or contact support.",
+        )
+
     user = db.query(User).filter(User.email == body.email).first()
     if user and user.is_active:
         # Generate 6-digit code and JWT token
@@ -687,7 +715,7 @@ async def forgot_password(request: Request, body: PasswordReset, background_task
         origin = request.headers.get("origin") or request.headers.get("referer")
         frontend_url = origin.rstrip("/") if origin else None
 
-        background_tasks.add_task(send_password_reset_email, user.email, user.username, reset_token, code, frontend_url)
+        background_tasks.add_task(_send_reset_email_monitored, user.email, user.username, reset_token, code, frontend_url)
 
     return {"message": "If an account with that email exists, a password reset email has been sent."}
 
@@ -761,3 +789,94 @@ def reset_password_code(request: Request, body: PasswordResetCodeConfirm, db: Se
     log_activity(db, user.id, "reset_password", "user", user.id, {"method": "code"})
 
     return {"message": "Password reset successfully. You can now log in with your new password."}
+
+
+# ============================================================================
+# BYOK — bring your own OpenRouter key
+# ============================================================================
+
+class ByokRequest(BaseModel):
+    api_key: str
+
+
+def _validate_openrouter_key(api_key: str) -> None:
+    """Probe the configured OpenRouter-compatible gateway with the key.
+    Raises HTTPException on a definitively invalid key or unreachable gateway."""
+    import httpx
+    from app.ai.multi_model_client import OPENROUTER_BASE_URL
+
+    try:
+        resp = httpx.get(
+            f"{OPENROUTER_BASE_URL}/key",
+            headers={"Authorization": f"Bearer {api_key}"},
+            timeout=10,
+        )
+    except Exception:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Could not reach OpenRouter to verify the key. Please try again.",
+        )
+    if resp.status_code in (401, 403):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="OpenRouter rejected this API key. Check it at https://openrouter.ai/keys",
+        )
+    # Any other status (200, or a gateway without /key) — accept; chat calls
+    # will surface problems with a clear error.
+
+
+@router.get("/byok")
+async def get_byok_status(current_user: User = Depends(get_current_user)):
+    """Whether the user has a BYOK OpenRouter key on file (never returns the key)."""
+    from app.dependencies.credits import user_has_byok
+
+    return {
+        "active": user_has_byok(current_user),
+        "last4": current_user.openrouter_key_last4,
+    }
+
+
+@router.put("/byok")
+@limiter.limit("10/minute")
+async def set_byok_key(
+    request: Request,
+    body: ByokRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Store the user's own OpenRouter API key (encrypted at rest).
+
+    While active: all their generations bill their OpenRouter account, every
+    model is unlocked, and app credits are not consumed.
+    """
+    from app.core.crypto import encrypt_secret
+
+    api_key = body.api_key.strip()
+    if not api_key.startswith("sk-or-") or len(api_key) < 20:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="That doesn't look like an OpenRouter API key (should start with sk-or-).",
+        )
+
+    _validate_openrouter_key(api_key)
+
+    current_user.openrouter_key_encrypted = encrypt_secret(api_key)
+    current_user.openrouter_key_last4 = api_key[-4:]
+    db.commit()
+
+    log_activity(db, current_user.id, "byok_key_set", "user", current_user.id, {"last4": api_key[-4:]})
+    return {"active": True, "last4": api_key[-4:]}
+
+
+@router.delete("/byok")
+async def remove_byok_key(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Remove the stored BYOK key; billing reverts to app credits/tier."""
+    current_user.openrouter_key_encrypted = None
+    current_user.openrouter_key_last4 = None
+    db.commit()
+
+    log_activity(db, current_user.id, "byok_key_removed", "user", current_user.id, {})
+    return {"active": False, "last4": None}

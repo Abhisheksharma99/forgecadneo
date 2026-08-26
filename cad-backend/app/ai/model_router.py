@@ -27,6 +27,8 @@ import os
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
+from fastapi import HTTPException
+
 from app.ai.multi_model_client import (
     AVAILABLE_MODELS,
     get_default_model,
@@ -36,24 +38,67 @@ from app.ai.multi_model_client import (
 
 logger = logging.getLogger(__name__)
 
+
+class FreeModelsBusyError(HTTPException):
+    """All free models failed for a non-paying user. Subclasses HTTPException so
+    it propagates through endpoints' existing `except HTTPException: raise`
+    blocks instead of being wrapped as a 500."""
+
+    def __init__(self, detail: str = (
+        "Free AI models are busy right now. Please retry in a moment, "
+        "or upgrade to Pro for guaranteed access to premium models."
+    )):
+        super().__init__(status_code=503, detail=detail)
+
 # ---------------------------------------------------------------------------
 # Default chains (slugs are OpenRouter model IDs, must match config.id in
 # AVAILABLE_MODELS so capability flags are read from the registry).
 # ---------------------------------------------------------------------------
 _DEFAULT_CHAINS: Dict[str, List[str]] = {
     "code_gen": [
-        "qwen/qwen3-coder:free",              # supports_tools=True
-        "openai/gpt-oss-120b:free",           # supports_tools=True
+        "z-ai/glm-5.2:free",                       # supports_tools=True
+        "nvidia/nemotron-3-ultra-550b-a55b:free",  # supports_tools=True
+        "cohere/north-mini-code:free",             # supports_tools=True
+        "nvidia/nemotron-3.5-lightning:free",      # supports_tools=True
+        "poolside/laguna-s-2.1:free",              # supports_tools=True
+        "nvidia/nemotron-3-nano-30b-a3b:free",     # supports_tools=True
         "nvidia/nemotron-3-super-120b-a12b:free",  # supports_tools=False (conservative)
-        "deepseek/deepseek-v4-flash",          # cheap paid terminal, supports_tools=True
+        "deepseek/deepseek-v4-flash",              # cheap paid terminal, supports_tools=True
     ],
     "vision": [
-        "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
-        "nvidia/nemotron-nano-12b-v2-vl:free",
+        "dots-studio/dots-3-note-preview:free",    # 280B doc/chart specialist — best free fit for drawings
         "google/gemma-4-31b-it:free",
-        "qwen/qwen3-vl-30b-a3b-instruct",     # cheap paid terminal
+        "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+        "google/gemma-4-26b-a4b-it:free",
+        "nvidia/nemotron-nano-12b-v2-vl:free",
+        "thinkingmachines/inkling:free",
+        "qwen/qwen3-vl-30b-a3b-instruct",          # cheap paid terminal
     ],
 }
+
+
+def _validate_chains(chains: Dict[str, List[str]], source: str) -> bool:
+    """True if every chain has ≥1 slug resolvable against AVAILABLE_MODELS.
+
+    Free OpenRouter slugs rotate without notice (two died silently in Aug 2026);
+    catching a fully-dead chain at import beats a runtime 503 for free users.
+    Unknown individual slugs are logged but tolerated — the walk skips them.
+    """
+    ok = True
+    for task_type, slugs in chains.items():
+        resolved = [s for s in slugs if _resolve_slug_to_key(s) is not None]
+        for slug in slugs:
+            if _resolve_slug_to_key(slug) is None:
+                logger.error(
+                    "model_router: %s chain %r references unknown slug %r",
+                    source, task_type, slug,
+                )
+        if not resolved:
+            logger.error(
+                "model_router: %s chain %r has NO resolvable models", source, task_type,
+            )
+            ok = False
+    return ok
 
 
 def _load_chains() -> Dict[str, List[str]]:
@@ -62,14 +107,15 @@ def _load_chains() -> Dict[str, List[str]]:
         return _DEFAULT_CHAINS
     try:
         parsed = json.loads(raw)
-        return {k: list(v) for k, v in parsed.items()}
+        chains = {k: list(v) for k, v in parsed.items()}
     except Exception as exc:
         logger.warning("model_router: FREE_MODEL_ROUTING parse error (%s) — using defaults", exc)
         return _DEFAULT_CHAINS
+    if not _validate_chains(chains, "FREE_MODEL_ROUTING"):
+        logger.error("model_router: FREE_MODEL_ROUTING invalid — falling back to default chains")
+        return _DEFAULT_CHAINS
+    return chains
 
-
-# Parsed once at import time
-_CHAINS: Dict[str, List[str]] = _load_chains()
 
 # Feature flag — read once at import; toggle requires process restart (acceptable)
 ENABLE_FREE_MODELS: bool = os.getenv("ENABLE_FREE_MODELS", "0") not in (
@@ -142,6 +188,11 @@ def _is_skippable_error(exc: Exception) -> bool:
     ])
 
 
+# Parsed + validated once at import time (needs _resolve_slug_to_key above)
+_CHAINS: Dict[str, List[str]] = _load_chains()
+_validate_chains(_DEFAULT_CHAINS, "default")  # logs errors if the registry drifts
+
+
 # ---------------------------------------------------------------------------
 # Public API
 # ---------------------------------------------------------------------------
@@ -152,23 +203,38 @@ def route_chat(
     needs_vision: bool,
     has_customer_files: bool,
     requested_model: str,
+    force_premium: bool = False,
+    allow_paid: bool = True,
     **chat_kwargs: Any,
 ) -> Tuple[Dict[str, Any], str]:
     """Route a chat request, returning (response_dict, served_model_key).
 
+    allow_paid=False (non-paying user) routes exclusively through free models
+    via _route_free_only — no paid model is ever called, regardless of
+    ENABLE_FREE_MODELS, requested_model, or force_premium.
+
     Passthrough (byte-identical behaviour) when:
       • ENABLE_FREE_MODELS is off, OR
-      • the caller explicitly requested a non-default model.
+      • the caller explicitly requested a non-default model, OR
+      • force_premium is set (complex generations, e.g. multi-part
+        assemblies/mechanisms, that free models reliably mangle).
 
     In passthrough mode the call is a direct single openrouter_chat call with no
     internal retry; callers that want retry wrap this in call_with_retry themselves.
     """
+    if not allow_paid:
+        return _route_free_only(
+            task_type, needs_tools, needs_vision, requested_model, **chat_kwargs
+        )
+
     default_model = get_default_model()
 
     # ------------------------------------------------------------------
     # Passthrough branch
     # ------------------------------------------------------------------
-    if not ENABLE_FREE_MODELS or requested_model != default_model:
+    if not ENABLE_FREE_MODELS or requested_model != default_model or force_premium:
+        if force_premium and ENABLE_FREE_MODELS:
+            logger.info("model_router: force_premium — skipping free chain for task=%s", task_type)
         serve_key = requested_model
         cfg = AVAILABLE_MODELS.get(requested_model)
         if cfg is not None:
@@ -319,3 +385,109 @@ def route_chat(
         requested_model, task_type, attempts + 1,
     )
     return resp, requested_model
+
+
+def _route_free_only(
+    task_type: str,
+    needs_tools: bool,
+    needs_vision: bool,
+    requested_model: str,
+    **chat_kwargs: Any,
+) -> Tuple[Dict[str, Any], str]:
+    """Serve a non-paying user's request using ONLY cost_tier=='free' models.
+
+    Differences from the paid chain walk (deliberate, per product decision):
+      • Paid chain terminals are filtered out — never called.
+      • The privacy rule (has_customer_files skips free models) does not apply:
+        free-tier uploads go to free endpoints; the privacy guarantee is a paid
+        feature.
+      • force_premium never reaches this path — assembly requests degrade to the
+        best free model instead of escalating.
+      • A paid requested_model is ignored (endpoints already 402 explicit paid
+        requests; this guards internal callers with hardcoded premium defaults).
+      • The last surviving free model gets retry/backoff (the role the paid
+        terminal plays in the paid walk). Exhaustion raises FreeModelsBusyError
+        (503) — never a silent paid fallback.
+    """
+    chain_slugs: List[str] = _CHAINS.get(task_type, _CHAINS.get("code_gen", []))
+
+    candidates: List[str] = []
+    for slug in chain_slugs:
+        key = _resolve_slug_to_key(slug)
+        if key is None:
+            logger.warning("model_router: unknown slug %r — skipping", slug)
+            continue
+        if AVAILABLE_MODELS[key].cost_tier != "free":
+            continue  # paid terminal — not for free-tier users
+        if key not in candidates:
+            candidates.append(key)
+
+    # A free requested_model is honoured first; a paid one is ignored.
+    req_key = _resolve_slug_to_key(requested_model) if requested_model else None
+    if req_key is not None:
+        if AVAILABLE_MODELS[req_key].cost_tier == "free":
+            if req_key in candidates:
+                candidates.remove(req_key)
+            candidates.insert(0, req_key)
+        else:
+            logger.warning(
+                "model_router: paid model %s requested without entitlement — "
+                "routing to free chain instead", req_key,
+            )
+
+    # Capability filter up front so we know which candidate is truly last.
+    capable: List[str] = []
+    for key in candidates:
+        skip_reason = _capability_skip_reason(key, needs_tools, needs_vision)
+        if skip_reason:
+            logger.debug("model_router: skipping %s — %s", key, skip_reason)
+            continue
+        capable.append(key)
+
+    if not capable:
+        raise FreeModelsBusyError(
+            detail="No free model supports this request type. "
+                   "Upgrade to Pro to access premium models.",
+        )
+
+    attempts = 0
+    for i, model_key in enumerate(capable):
+        is_last = i == len(capable) - 1
+        attempts += 1
+        try:
+            if is_last:
+                # Shorter backoff than the paid terminal (2 retries, 1s base →
+                # ≤3s sleep): the chain already walked several free models, and
+                # time.sleep here blocks a shared threadpool worker.
+                def _call(mk: str = model_key) -> Dict[str, Any]:
+                    return openrouter_chat(model_key=mk, **chat_kwargs)
+                resp = _retry_terminal(_call, max_retries=2, base_delay=1.0)
+            else:
+                resp = openrouter_chat(model_key=model_key, **chat_kwargs)
+        except Exception as exc:
+            if _is_skippable_error(exc):
+                logger.info(
+                    "model_router: free-only skip %s on error: %s",
+                    model_key, str(exc)[:120],
+                )
+                continue
+            raise
+        # OpenRouter sometimes returns 200 with an error body instead of raising
+        if isinstance(resp, dict) and resp.get("error") \
+                and _is_skippable_error(ValueError(str(resp["error"]))):
+            logger.info(
+                "model_router: free-only skip %s on error body: %s",
+                model_key, str(resp["error"])[:120],
+            )
+            continue
+        logger.info(
+            "model_router: served_by=%s task=%s attempts=%d (free-only)",
+            model_key, task_type, attempts,
+        )
+        return resp, model_key
+
+    logger.warning(
+        "model_router: free-only chain exhausted for task=%s after %d attempts",
+        task_type, attempts,
+    )
+    raise FreeModelsBusyError()

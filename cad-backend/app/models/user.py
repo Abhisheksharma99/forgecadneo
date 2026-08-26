@@ -1,7 +1,7 @@
 """
 User model
 """
-from sqlalchemy import Column, String, Boolean, DateTime, BigInteger, Integer, ForeignKey
+from sqlalchemy import Column, String, Boolean, DateTime, BigInteger, Integer, ForeignKey, Text
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.sql import func
 import uuid
@@ -51,6 +51,12 @@ class User(Base):
 
     subscription_tier = Column(String(50), default='free')
     storage_used_bytes = Column(BigInteger, default=0)
+
+    # BYOK: user's own OpenRouter API key (Fernet-encrypted; last4 for display).
+    # When set, generations bill the user's OpenRouter account: paid models
+    # unlock and app credits are not consumed.
+    openrouter_key_encrypted = Column(Text)
+    openrouter_key_last4 = Column(String(8))
 
 
 class RefreshToken(Base):

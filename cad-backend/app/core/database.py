@@ -112,6 +112,8 @@ def init_db():
             ("must_change_password", "BOOLEAN DEFAULT false"),
             ("password_reset_token", "VARCHAR(255)"),
             ("password_reset_expires", "TIMESTAMPTZ"),
+            ("openrouter_key_encrypted", "TEXT"),
+            ("openrouter_key_last4", "VARCHAR(8)"),
         ]:
             with engine.connect() as conn:
                 col_check = conn.execute(text(

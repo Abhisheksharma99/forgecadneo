@@ -876,7 +876,7 @@ def _validate_feature_tree(feature_tree_data: Dict[str, Any]) -> Dict[str, Any]:
 async def step5_generate_openscad(
     request: Request,
     session_id: str = Query(...),
-    model: str = Query(default="claude-sonnet-4.6", description="AI model to use (e.g., claude-sonnet-4.6, gpt-5.5)"),
+    model: Optional[str] = Query(None, description="AI model to use (e.g., claude-sonnet-4.6, gpt-5.5)"),
     current_user: User = Depends(require_credit_available),
     db_session: DBSession = Depends(get_db),
 ):
@@ -1012,7 +1012,15 @@ CRITICAL INSTRUCTIONS:
         else:
             print(f"[Step 5 OpenSCAD] ⚠️ No sketches data available")
 
-        print(f"[Step 5 OpenSCAD] Using AI model: {model}")
+        from app.ai.multi_model_client import get_default_model, get_free_default_model
+        from app.dependencies.credits import assert_model_allowed
+
+        allow_paid = assert_model_allowed(db_session, current_user, model)
+        selected_model = model or (
+            get_default_model() if allow_paid else get_free_default_model()
+        )
+
+        print(f"[Step 5 OpenSCAD] Using AI model: {selected_model}")
         result = await anyio.to_thread.run_sync(
             functools.partial(
                 process_with_tools,
@@ -1021,7 +1029,8 @@ CRITICAL INSTRUCTIONS:
                 image_path=image_path,
                 error_message=None,
                 conversation_history=None,
-                model=model,
+                model=selected_model,
+                allow_paid=allow_paid,
             )
         )
 
@@ -1273,6 +1282,7 @@ async def step5_chat_refine(
     image_data: Optional[str] = Body(None, description="Base64 encoded image to attach"),
     reference_crops: Optional[List[str]] = Body(None, description="List of crop view IDs to include as reference"),
     current_user: User = Depends(require_credit_chat_refine),
+    db_session: DBSession = Depends(get_db),
 ):
     """
     STEP 5 (CHAT): Refine OpenSCAD model via chat with image support.
@@ -1357,6 +1367,12 @@ async def step5_chat_refine(
         print(f"[Step 5 Chat] Using {len(image_paths)} images")
         print(f"[Step 5 Chat] Error to fix: {error_message}")
 
+        from app.ai.multi_model_client import get_default_model, get_free_default_model
+        from app.dependencies.credits import assert_model_allowed
+
+        allow_paid = assert_model_allowed(db_session, current_user, None)
+        chat_model = get_default_model() if allow_paid else get_free_default_model()
+
         result = await anyio.to_thread.run_sync(
             functools.partial(
                 process_with_tools,
@@ -1365,7 +1381,8 @@ async def step5_chat_refine(
                 image_path=primary_image,
                 error_message=error_message,
                 conversation_history=chat_history[:-1],
-                model="claude-sonnet-4.6",
+                model=chat_model,
+                allow_paid=allow_paid,
             )
         )
 
@@ -1410,6 +1427,17 @@ async def step5_chat_refine(
             print(f"[step5_chat] ✅ Synced changes to hybrid store")
         except Exception as e:
             print(f"[step5_chat] ⚠️ Failed to sync to hybrid store: {e}")
+
+        # Deduct AFTER success (free-refinement allowance first)
+        try:
+            from app.dependencies.credits import deduct_credit_for_chat_refine
+            deduct_credit_for_chat_refine(db_session, current_user, request, session_id=session_id)
+        except Exception as e:
+            print(f"[step5_chat] WARNING: credit deduction failed (result saved): {e}")
+            try:
+                db_session.rollback()
+            except Exception:
+                pass
 
         return {
             "success": True,

@@ -17,12 +17,13 @@ import traceback
 from app.ai.multi_model_client import (
     openrouter_chat,
     build_vision_message,
-    generate_title,
     get_default_model,
     get_model_config,
     encode_image,
 )
 from app.ai.model_router import route_chat
+
+from fastapi import HTTPException
 
 
 # =============================================================================
@@ -185,8 +186,112 @@ IMPORTANT assembly rules:
 - Always use the `// [Assembly]` marker line exactly as shown.
 - Each translate/rotate + module_name() call must be on the SAME line or adjacent lines.
 - Parts should have meaningful module names (not generic names like part1, part2).
-- At minimum, generate 2 distinct modules for an assembly.
-- If the user asks for a single part (not an assembly), do NOT use this pattern. Just write normal OpenSCAD code."""
+- At minimum, generate 2 distinct modules for an assembly. For complex machines
+  (an engine, a gearbox, a pump) decompose into 3-8 distinct functional parts.
+- Assembly positions MUST be expressed with the shared parameters (e.g.
+  `translate([0, 0, box_height])`), never magic numbers, so parts stay aligned
+  when parameters change.
+- Parts must genuinely fit together: mating features (bores/shafts, tabs/slots)
+  must share the same parameters and line up in the assembled state. A shaft that
+  runs through a housing must actually pass through the housing's bore.
+- Model each part with its LOCAL ORIGIN at its mechanical joint (crankshaft at
+  the main-journal axis, connecting rod at its big-end center, piston at its
+  wrist-pin center). This makes assembly positions and motion pivots trivial.
+- Keep it fast to compile (parts render in browser WASM with a hard timeout):
+  ALWAYS put a global `$fn = 32;` in the parameter block, never exceed `$fn = 48`
+  on any single primitive, NEVER use minkowski(), avoid sphere() and
+  rotate_extrude() for small decorative details (domes, ring grooves) -- use
+  plain cylinders and chamfer cones instead; correct mechanism geometry matters
+  more than surface decoration. Prefer hull() of two cylinders for link
+  bars/rods, use center=true on symmetric primitives, and make every
+  difference() cutter extend 1mm past the faces it cuts (avoids non-manifold
+  coplanar faces).
+- Use realistic proportions and clearances: connecting-rod length ~3x crank
+  radius, 0.3-0.5mm radial clearance on mating bores.
+- CLEARANCE FOR MOVING PARTS: a housing must clear the full SWEPT VOLUME of
+  everything that rotates inside it. Model a crankcase cavity as a CYLINDER
+  coaxial with the crankshaft, radius >= crank_r + big-end outer radius + 2mm
+  -- a cylindrical cavity clears the rotating crank/rod sweep by construction
+  (box-shaped cavities always clip the sweep somewhere mid-rotation). The
+  cavity's LENGTH along the crank axis must cover the whole rotating group
+  including the webs (pin length + 2*web thickness + 2mm); only the narrow
+  journal stubs pass through the tight journal bores in the housing walls.
+- BORES LAST: inside a module, cut pin/shaft bores through the COMPLETE
+  unioned solid as the FINAL difference(). Never union more material (a rod
+  shank, a boss, a rib) across a bore after cutting it -- that re-fills the
+  hole and the mating pin will collide. For a connecting rod: union the
+  big-end ring, small-end ring and shank into ONE solid first, then difference
+  both bores through it.
+- PISTON SKIRT AT BOTTOM-DEAD-CENTER: at BDC the piston sits at its lowest
+  point (wrist pin at crank_z - crank_r + rod_l) while the crank web discs
+  always reach up to crank_z + web radius. The skirt length BELOW the
+  wrist-pin center must satisfy: skirt_below < rod_l - crank_r - web_r - 2
+  or the skirt hits the webs at BDC.
+- BORE AXES: every ring and its bore must be COAXIAL WITH THE PIN it rides.
+  If the crankshaft rotates about the Y axis, the rod's big-end and small-end
+  rings and bores must also run along Y (`rotate([90, 0, 0]) cylinder(...)`),
+  and the wrist-pin bore through the piston likewise. A bore drilled along the
+  wrong axis leaves solid material where the pin passes.
+- Crankshaft structure: main journals are TWO SHORT STUBS on the outside of the
+  webs, NOT one continuous cylinder through the middle -- a continuous journal
+  would pass straight through the connecting rod's big end. Only the offset
+  crank pin connects the two webs.
+- If the user asks for a single part (not an assembly), do NOT use this pattern. Just write normal OpenSCAD code.
+
+# Motion Simulation (mechanisms)
+If the assembly is a MECHANISM with moving parts (engine, crank, gears, hinge,
+piston, linkage - anything the user might want to "run" or "simulate"), append
+`// [Motion]` annotation lines AFTER the assembly calls, one per moving part:
+
+// [Motion] <module_name>: rotate axis=[x,y,z] origin=[x,y,z] angle=<expression of t>
+// [Motion] <module_name>: translate axis=[x,y,z] dist=<expression of t>
+
+Motion rules:
+- `t` is normalized time sweeping 0 to 1 per mechanism cycle (like OpenSCAD's $t).
+- Trig functions take DEGREES: one crank revolution is `angle=360*t`.
+- Expressions may use the shared parameters and: sin, cos, tan, sqrt, pow, abs, min, max.
+- `axis` and `origin` are in the same coordinates as the assembly section;
+  `origin` is the pivot point for rotations (e.g. the crankshaft centerline).
+- Use exact kinematic formulas. Slider-crank piston travel (crank radius `r`,
+  rod length `l`): `dist = r*cos(360*t) + sqrt(l*l - r*r*sin(360*t)*sin(360*t)) - (l + r)`.
+- Meshing gears counter-rotate with the tooth ratio: driven gear `angle=-360*t*teeth_a/teeth_b`.
+- Fixed parts (housings, bases) get NO motion line.
+- Use `<module_name>#2` to target the 2nd instance of a repeated module.
+- A part may have SEVERAL motion lines; they compose IN THE ORDER WRITTEN
+  (rotations about fixed pivots first, then translations). This is how you
+  animate a COUPLER LINK like a connecting rod, which must both ride the crank
+  pin and tilt: (1) rotate about its own big-end pivot by the rod tilt angle,
+  then (2)+(3) translate to follow the crank pin circle. For a crank on the
+  Y axis at height `crank_z`, pin at +Z when t=0:
+
+// [Motion] connecting_rod: rotate axis=[0,1,0] origin=[0,0,crank_z + crank_r] angle=-asin(crank_r*sin(360*t)/rod_l)
+// [Motion] connecting_rod: translate axis=[1,0,0] dist=crank_r*sin(360*t)
+// [Motion] connecting_rod: translate axis=[0,0,1] dist=crank_r*cos(360*t) - crank_r
+
+**Mechanism Example (single-cylinder engine):**
+
+crank_r = 20;        // crank throw radius
+rod_l = 60;          // connecting rod length (~3x crank_r)
+crank_z = 25;        // crankshaft centerline height
+piston_d = 40;
+// ... modules: engine_block(), crankshaft() (origin = journal axis, pin at +Z),
+//     connecting_rod() (origin = big-end center, small end at +Z rod_l),
+//     piston() (origin = wrist-pin center) ...
+
+// [Assembly]
+engine_block();
+translate([0, 0, crank_z]) crankshaft();
+translate([0, 0, crank_z + crank_r]) connecting_rod();
+translate([0, 0, crank_z + crank_r + rod_l]) piston();
+
+// [Motion] crankshaft: rotate axis=[0,1,0] origin=[0,0,crank_z] angle=360*t
+// [Motion] connecting_rod: rotate axis=[0,1,0] origin=[0,0,crank_z + crank_r] angle=-asin(crank_r*sin(360*t)/rod_l)
+// [Motion] connecting_rod: translate axis=[1,0,0] dist=crank_r*sin(360*t)
+// [Motion] connecting_rod: translate axis=[0,0,1] dist=crank_r*cos(360*t) - crank_r
+// [Motion] piston: translate axis=[0,0,1] dist=crank_r*cos(360*t) + sqrt(rod_l*rod_l - crank_r*crank_r*sin(360*t)*sin(360*t)) - (rod_l + crank_r)
+
+The closure check: the rod's small end must coincide with the piston's wrist
+pin at every t. Verify your formulas satisfy this before answering."""
 
 
 # Tool definitions (OpenAI function-calling format, works with OpenRouter)
@@ -366,6 +471,26 @@ def is_code_truncated(code: str) -> bool:
     return open_braces > 0 or open_parens > 0 or open_brackets > 0
 
 
+# Multi-part assemblies and mechanisms need the strongest available model:
+# free-tier models routinely drop the // [Assembly] marker, break the module
+# structure, or truncate multi-module code.
+_ASSEMBLY_INTENT_RE = re.compile(
+    r"assembl|multi.?part|multiple parts|mechanism|engine|gearbox|gear|piston|"
+    r"crank|linkage|hinge|simulate|simulation|moving parts|exploded|"
+    r"\[Assembly\]|\[Motion\]",
+    re.IGNORECASE,
+)
+
+
+def _is_assembly_intent(user_text: str, base_code: Optional[str] = None) -> bool:
+    """True when the request (or the code being modified) is a multi-part assembly."""
+    if user_text and _ASSEMBLY_INTENT_RE.search(user_text):
+        return True
+    if base_code and "// [Assembly]" in base_code:
+        return True
+    return False
+
+
 def call_inner_agent(
     messages_to_send: List[Dict[str, Any]],
     base_code: Optional[str],
@@ -375,6 +500,7 @@ def call_inner_agent(
     thinking: bool = False,
     needs_vision: bool = False,
     has_customer_files: bool = False,
+    allow_paid: bool = True,
 ) -> str:
     """
     Call the inner agent (code generator) via OpenRouter.
@@ -402,12 +528,15 @@ def call_inner_agent(
     ]
 
     task_type = "vision" if needs_vision else "code_gen"
+    force_premium = _is_assembly_intent(user_text, base_code)
     result, _served = route_chat(
         task_type=task_type,
         needs_tools=False,
         needs_vision=needs_vision,
         has_customer_files=has_customer_files,
         requested_model=model_key,
+        force_premium=force_premium,
+        allow_paid=allow_paid,
         messages=code_messages,
         thinking=thinking,
         max_tokens=16000,
@@ -443,6 +572,8 @@ def call_inner_agent(
             needs_vision=needs_vision,
             has_customer_files=has_customer_files,
             requested_model=model_key,
+            force_premium=force_premium,
+            allow_paid=allow_paid,
             messages=retry_messages,
             thinking=thinking,
             max_tokens=16000,
@@ -510,6 +641,7 @@ def process_with_tools(
     additional_images: Optional[List[str]] = None,
     sketch_info: Optional[Dict[str, Any]] = None,
     thinking: bool = False,
+    allow_paid: bool = True,
 ) -> Dict[str, Any]:
     """
     Process a message using NeoCad's proven two-layer agent architecture.
@@ -583,6 +715,7 @@ def process_with_tools(
             needs_vision=_has_files,
             has_customer_files=_has_files,
             requested_model=model_key,
+            allow_paid=allow_paid,
             messages=outer_messages,
             tools=TOOLS,
             thinking=thinking,
@@ -631,6 +764,7 @@ def process_with_tools(
                             thinking=thinking,
                             needs_vision=_has_files,
                             has_customer_files=_has_files,
+                            allow_paid=allow_paid,
                         )
 
                         if code and code != "404" and has_geometry(code):
@@ -639,6 +773,8 @@ def process_with_tools(
                             print(f"[Agent] Attempt {attempt+1}: Code has no geometry primitives, retrying...")
                         else:
                             break
+                except HTTPException:
+                    raise
                 except Exception as inner_err:
                     print(f"[Agent] ERROR in inner agent: {inner_err}")
                     traceback.print_exc()
@@ -790,6 +926,10 @@ def process_with_tools(
             "parameters": [],
         }
 
+    except HTTPException:
+        # Entitlement/availability errors (402 paywall, 503 free models busy)
+        # must reach the endpoint layer instead of becoming a success:False dict.
+        raise
     except Exception as e:
         print(f"[Agent] ERROR: {e}")
         traceback.print_exc()

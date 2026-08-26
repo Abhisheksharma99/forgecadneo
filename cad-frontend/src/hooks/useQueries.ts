@@ -9,6 +9,23 @@ import { authAPI } from '../api/auth';
 import { creditsAPI } from '../api/credits';
 
 // ============================================
+// AI Models
+// ============================================
+
+/**
+ * Available AI models with per-user lock state and tier-aware default.
+ * Shared by PromptWorkspace and ModernWorkflow — one fetch, 5 min cache.
+ * Invalidated alongside credits so an upgrade unlocks models promptly.
+ */
+export function useAvailableModels() {
+  return useQuery({
+    queryKey: queryKeys.models.available(),
+    queryFn: () => hybridAPI.getAvailableModels(),
+    staleTime: 5 * 60 * 1000,
+  });
+}
+
+// ============================================
 // Session Queries
 // ============================================
 

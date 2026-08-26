@@ -23,12 +23,12 @@ interface Token {
 const TOKEN_COLORS: Record<Token['type'], string> = {
   comment:    'var(--text-subtle)',
   string:     'var(--success)',
-  number:     '#f0c674',
+  number:     'var(--syntax-number)',
   keyword:    'var(--secondary)',
   shape:      'var(--accent)',
   boolean_op: 'var(--error)',
   transform:  'var(--info)',
-  math:       '#d19a66',
+  math:       'var(--syntax-math)',
   plain:      'var(--text-secondary)',
 };
 

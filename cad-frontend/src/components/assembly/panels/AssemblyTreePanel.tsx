@@ -78,7 +78,7 @@ export function AssemblyTreePanel() {
   }, [parts]);
 
   return (
-    <div className="absolute top-16 left-3 w-64 max-h-[calc(100vh-200px)] overflow-y-auto z-10 glass rounded-xl border border-[var(--border-subtle)]">
+    <div className="absolute top-16 left-3 right-3 sm:right-auto sm:w-64 max-h-[calc(100vh-200px)] overflow-y-auto z-10 glass rounded-xl border border-[var(--border-subtle)]">
       {/* Header */}
       <div className="px-3 py-2 border-b border-[var(--border-subtle)] flex items-center justify-between">
         <span
@@ -166,7 +166,9 @@ function TreeNode({
               e.stopPropagation();
               setExpanded(!expanded);
             }}
-            className="p-0.5"
+            className="p-1.5 -my-1 rounded"
+            aria-label={expanded ? 'Collapse' : 'Expand'}
+            aria-expanded={expanded}
           >
             {expanded ? (
               <ChevronDown className="w-3 h-3 text-[var(--text-muted)]" />
@@ -193,14 +195,15 @@ function TreeNode({
           S{part.assemblyStep}
         </span>
 
-        {/* Visibility toggle (shown on hover) */}
+        {/* Visibility toggle (hover-revealed; always visible on touch + keyboard focus) */}
         <button
           onClick={(e) => {
             e.stopPropagation();
             onToggleVisibility(part.id);
           }}
-          className="opacity-0 group-hover:opacity-100 transition-opacity p-0.5 shrink-0"
+          className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100 transition-opacity p-1.5 -my-1 shrink-0 rounded"
           title={part.visible ? 'Hide' : 'Show'}
+          aria-label={part.visible ? 'Hide part' : 'Show part'}
         >
           {part.visible ? (
             <Eye className="w-3 h-3 text-[var(--text-muted)]" />
@@ -209,14 +212,15 @@ function TreeNode({
           )}
         </button>
 
-        {/* Lock toggle (shown on hover) */}
+        {/* Lock toggle (hover-revealed; always visible on touch + keyboard focus) */}
         <button
           onClick={(e) => {
             e.stopPropagation();
             onToggleLock(part.id);
           }}
-          className="opacity-0 group-hover:opacity-100 transition-opacity p-0.5 shrink-0"
+          className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100 transition-opacity p-1.5 -my-1 shrink-0 rounded"
           title={part.locked ? 'Unlock' : 'Lock'}
+          aria-label={part.locked ? 'Unlock part' : 'Lock part'}
         >
           {part.locked ? (
             <Lock className="w-3 h-3 text-[var(--warning)]" />

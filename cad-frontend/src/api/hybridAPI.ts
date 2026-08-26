@@ -76,6 +76,7 @@ export interface AIModel {
   supports_thinking?: boolean;
   cost_tier?: 'free' | 'cheap' | 'premium';
   best_for?: ('text_to_3d' | 'image_to_3d')[];
+  locked?: boolean;
 }
 
 /**
@@ -85,7 +86,8 @@ export interface AIModel {
 export function modelOptionLabel(m: AIModel, opts?: { attachedFile?: boolean }): string {
   const parts = [m.name];
   parts.push(m.supports_vision ? 'Text+Image → 3D' : 'Text → 3D');
-  if (m.cost_tier === 'free' && import.meta.env.DEV) parts.push('Free');
+  if (m.cost_tier === 'free') parts.push('Free');
+  if (m.locked) parts.push('Pro — upgrade to unlock');
   if (m.best_for?.includes('image_to_3d')) parts.push('★ best for images');
   else if (m.best_for?.includes('text_to_3d')) parts.push('★ best for text');
   if (opts?.attachedFile && !m.supports_vision) parts.push('text-only');
@@ -99,6 +101,7 @@ export async function getAvailableModels(): Promise<{
   success: boolean;
   models: AIModel[];
   default: string;
+  can_use_paid?: boolean;
 }> {
   const response = await authFetch(`${API_BASE}/api/hybrid/models`);
   return response.json();
@@ -287,6 +290,7 @@ export async function getSession(sessionId: string): Promise<{
   parameters: HybridParameter[];
   chat_history: ChatMessage[];
   drawing_path: string | null;
+  has_drawing: boolean;
   description: string | null;
   reference_crops: ReferenceCrop[];
   has_stl: boolean;
@@ -781,6 +785,13 @@ export async function acceptModel(sessionId: string, model: string): Promise<voi
  */
 export function getCropUrl(sessionId: string, cropId: string): string {
   return `${API_BASE}/api/hybrid/session/${sessionId}/crop/${cropId}`;
+}
+
+/**
+ * Get the URL serving a session's uploaded drawing (PDFs served as PNG)
+ */
+export function getDrawingUrl(sessionId: string): string {
+  return `${API_BASE}/api/hybrid/session/${sessionId}/drawing`;
 }
 
 /**

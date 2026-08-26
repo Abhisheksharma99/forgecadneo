@@ -65,6 +65,7 @@ import { VersionTimeline } from '../VersionTimeline';
 import { useIsMobile } from '../../hooks/useIsMobile';
 import EditorWalkthrough, { useWalkthrough, WalkthroughTrigger } from './EditorWalkthrough';
 import { useCreditGuard } from '../../hooks/useCreditGuard';
+import { useAvailableModels } from '../../hooks/useQueries';
 import { FloatingEditPanel } from '../editor/FloatingEditPanel';
 
 // Lazy-load DrawingUploader to defer opencv-ts (~8MB) until upload step
@@ -288,31 +289,39 @@ export const ModernWorkflow: React.FC = () => {
   const [sketchOperations, setSketchOperations] = useState<Record<string, string>>({});
   const [sketchDepths, setSketchDepths] = useState<Record<string, number>>({});
 
-  // Fetch available models on mount
+  // Available models via shared react-query cache (deduped with PromptWorkspace)
+  const { data: modelsData } = useAvailableModels();
+  const modelDefaultApplied = useRef(false);
   useEffect(() => {
-    async function fetchModels() {
-      try {
-        const result = await hybridAPI.getAvailableModels();
-        if (result.success) {
-          setAvailableModels(result.models);
-          setSelectedModel(result.default);
-        }
-      } catch (error) {
-        console.error('Failed to fetch available models:', error);
-        // Keep default GPT-4o if fetch fails
+    if (modelsData?.success && modelsData.models.length > 0) {
+      setAvailableModels(modelsData.models);
+      // Apply the tier-aware default once; later refetches must not stomp
+      // the user's selection.
+      if (modelsData.default && !modelDefaultApplied.current) {
+        modelDefaultApplied.current = true;
+        setSelectedModel(modelsData.default);
       }
     }
-    fetchModels();
-  }, []);
+  }, [modelsData]);
 
   // This workflow always sends an image — never leave a text-only model selected.
   useEffect(() => {
     const current = availableModels.find((m) => m.id === selectedModel);
     if (current && !current.supports_vision) {
-      const fallback = availableModels.find((m) => m.supports_vision && m.available);
+      const fallback = availableModels.find((m) => m.supports_vision && m.available && !m.locked);
       if (fallback) setSelectedModel(fallback.id);
     }
   }, [availableModels, selectedModel]);
+
+  // Locked (paid) models route free-tier users to the pricing page instead of selecting.
+  const handleModelChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
+    const chosen = availableModels.find((m) => m.id === e.target.value);
+    if (chosen?.locked) {
+      navigate('/pricing');
+      return; // keep current selection
+    }
+    setSelectedModel(e.target.value);
+  };
 
   // Effect: Recover session from localStorage or URL on mount
   // IMPORTANT: Wait for Zustand hydration before attempting recovery
@@ -373,6 +382,11 @@ export const ModernWorkflow: React.FC = () => {
             setLocalParameters(session.parameters || []);
             setChatHistory(session.chat_history || []);
             setReferenceCrops(session.reference_crops || []);
+
+            // Restore drawing preview from backend (blob/data URLs don't survive reloads)
+            if (session.has_drawing) {
+              setUploadedImagePreview(hybridAPI.getDrawingUrl(session.session_id));
+            }
 
             // Compile the OpenSCAD code to get STL
             if (session.scad_code) {
@@ -926,6 +940,18 @@ export const ModernWorkflow: React.FC = () => {
     processedImageData: string,
     originalFile: File
   ) => {
+    if (originalFile.type === 'application/pdf') {
+      // Upload the original PDF (backend converts it and extracts vector context);
+      // processedImageData is the client-rendered PNG of page 1 for preview
+      setUploadedFile(originalFile);
+      setUploadedImagePreview(processedImageData);
+      setAnnotatedImageUrl(processedImageData);
+      setError(null);
+      setShowWorkflowSelection(true);
+      toast.success('Drawing scanned! Choose your workflow.');
+      return;
+    }
+
     // Convert base64 to File
     const arr = processedImageData.split(',');
     const mime = arr[0].match(/:(.*?);/)?.[1] || 'image/png';
@@ -1726,10 +1752,11 @@ export const ModernWorkflow: React.FC = () => {
                             className="mb-3 p-2 bg-[var(--bg-elevated)] rounded-lg border border-[var(--border-subtle)]"
                             onClick={(e) => e.stopPropagation()}
                           >
-                            <label className="text-xs font-medium text-[var(--text-muted)] block mb-1" style={{ fontFamily: 'var(--font-mono)' }}>AI Model:</label>
+                            <label htmlFor="workflow-model-select" className="text-xs font-medium text-[var(--text-muted)] block mb-1" style={{ fontFamily: 'var(--font-mono)' }}>AI Model:</label>
                             <select
+                              id="workflow-model-select"
                               value={selectedModel}
-                              onChange={(e) => setSelectedModel(e.target.value)}
+                              onChange={handleModelChange}
                               className="w-full text-sm px-2 py-1.5 bg-[var(--bg-input)] border border-[var(--border-subtle)] rounded-lg focus:ring-2 focus:ring-[var(--accent)]/30 text-[var(--text-secondary)] focus:border-[var(--border-focus)]"
                             >
                               {availableModels.length > 0 ? (
@@ -1738,6 +1765,7 @@ export const ModernWorkflow: React.FC = () => {
                                     key={model.id}
                                     value={model.id}
                                     disabled={!model.available || !model.supports_vision}
+                                    style={model.locked ? { color: 'var(--text-subtle)' } : undefined}
                                   >
                                     {modelOptionLabel(model)}{!model.available ? ' (API key not set)' : ''}
                                   </option>
@@ -2779,10 +2807,11 @@ export const ModernWorkflow: React.FC = () => {
                         <Brain className="w-5 h-5 text-[var(--accent)]" />
                       </div>
                       <div className="flex-1">
-                        <p className="text-sm text-[var(--text-muted)] mb-1">AI Model for Generation</p>
+                        <label htmlFor="generation-model-select" className="block text-sm text-[var(--text-muted)] mb-1">AI Model for Generation</label>
                         <select
+                          id="generation-model-select"
                           value={selectedModel}
-                          onChange={(e) => setSelectedModel(e.target.value)}
+                          onChange={handleModelChange}
                           className="w-full max-w-xs text-sm px-3 py-2 bg-[var(--bg-elevated)] border border-[var(--border-strong)] rounded-lg focus:ring-2 focus:ring-[var(--accent)] focus:border-transparent font-medium text-[var(--text-secondary)]"
                         >
                           {availableModels.length > 0 ? (
@@ -2791,6 +2820,7 @@ export const ModernWorkflow: React.FC = () => {
                                 key={model.id}
                                 value={model.id}
                                 disabled={!model.available || !model.supports_vision}
+                                style={model.locked ? { color: 'var(--text-subtle)' } : undefined}
                               >
                                 {modelOptionLabel(model)}{!model.available ? ' (API key not set)' : ''}
                               </option>

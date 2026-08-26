@@ -1,6 +1,8 @@
 import { useState, useRef, useCallback, useEffect } from 'react';
 import { Upload, RotateCcw, RotateCw, Crop, RefreshCw, Wand2, Loader2, CheckCircle, Eye, Lightbulb, Move, ChevronDown, Camera, Contrast, Eraser, Sparkles, Focus } from 'lucide-react';
 import cv from 'opencv-ts';
+import { renderPdfPreview } from '../lib/pdfPreview';
+import { cssVar } from '../lib/cssVar';
 
 // --- Helper Types & Functions ---
 type Corner = { x: number; y: number }; // normalized [0..1]
@@ -233,6 +235,7 @@ export function DrawingUploader({ onDrawingProcessed, onError }: DrawingUploader
   const [rotation, setRotation] = useState<0 | 90 | 180 | 270>(0);
   const [activeEnhancement, setActiveEnhancement] = useState<EnhancementMode>('original');
   const [isProcessing, setIsProcessing] = useState(false);
+  const [uploadError, setUploadError] = useState<string | null>(null);
   const [showModal, setShowModal] = useState(false);
   const [hasCamera, setHasCamera] = useState(false);
 
@@ -260,13 +263,36 @@ export function DrawingUploader({ onDrawingProcessed, onError }: DrawingUploader
     }
   }, []);
 
-  const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleFileSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
 
     setCurrentFile(file);
-    const objectUrl = URL.createObjectURL(file);
-    setOriginalImage(objectUrl);
+    setUploadError(null);
+    if (file.type === 'application/pdf') {
+      // Render page 1 to a PNG data URL so PDFs flow through the same
+      // preview/enhancement pipeline as images
+      setOriginalImage(null);
+      setIsProcessing(true);
+      try {
+        const dataUrl = await renderPdfPreview(file);
+        setOriginalImage(dataUrl);
+      } catch (err) {
+        console.error('PDF preview failed:', err);
+        setCurrentFile(null);
+        setUploadError(
+          'This PDF could not be read — it may be corrupted or password-protected. ' +
+          'Please re-export it or upload a PNG/JPG instead.'
+        );
+        onError?.('Failed to read PDF');
+        return;
+      } finally {
+        setIsProcessing(false);
+      }
+    } else {
+      const objectUrl = URL.createObjectURL(file);
+      setOriginalImage(objectUrl);
+    }
     setProcessedImage(null);
     setPreviewImage(null);
     setRotation(0);
@@ -395,10 +421,9 @@ export function DrawingUploader({ onDrawingProcessed, onError }: DrawingUploader
   }, []);
 
   // Live preview: generate preview whenever originalImage, rotation, or activeEnhancement changes.
-  // PDFs have no client-side preview — skip OpenCV processing entirely for them.
+  // PDFs are rendered to a PNG data URL at select time, so they take this path too.
   useEffect(() => {
     if (!originalImage) return;
-    if (currentFile?.type === 'application/pdf') return;
 
     let cancelled = false;
     setIsProcessing(true);
@@ -523,7 +548,7 @@ export function DrawingUploader({ onDrawingProcessed, onError }: DrawingUploader
       if (corners.length === 4) {
         const toPx = (c: Corner) => [c.x * canvas.width, c.y * canvas.height] as const;
 
-        const color = detectionConfidence > 0.7 ? '#00ff00' : detectionConfidence > 0.4 ? '#ffaa00' : '#ff4444';
+        const color = detectionConfidence > 0.7 ? cssVar('--success', '#34d399') : detectionConfidence > 0.4 ? cssVar('--warning', '#fbbf24') : cssVar('--error', '#f87171');
 
         ctx.fillStyle = `${color}20`;
         ctx.beginPath();
@@ -763,33 +788,21 @@ export function DrawingUploader({ onDrawingProcessed, onError }: DrawingUploader
         </div>
       )}
 
+      {uploadError && (
+        <div className="px-4 py-3 bg-[var(--error)]/10 border border-[var(--error)]/40 rounded-xl text-sm text-[var(--error)]">
+          {uploadError}
+        </div>
+      )}
+
       {originalImage && (
         <>
-          {currentFile?.type === 'application/pdf' ? (
-            // PDF selected — no client-side preview (browser cannot render PDF in <img>)
-            <>
-              <div className="flex items-center gap-4 rounded-2xl p-4 border border-[var(--accent)] bg-[var(--accent-muted)]/20">
-                <div className="w-10 h-10 bg-[var(--accent-muted)] rounded-xl flex items-center justify-center flex-shrink-0">
-                  <Eye className="w-5 h-5 text-[var(--accent)]" />
-                </div>
-                <div>
-                  <p className="text-sm font-semibold text-[var(--text-primary)]" style={{ fontFamily: 'var(--font-heading)' }}>
-                    PDF selected — processed server-side (no preview)
-                  </p>
-                  <p className="text-xs text-[var(--text-muted)] mt-0.5">{currentFile.name}</p>
-                </div>
+          <>
+            {currentFile?.type === 'application/pdf' && (
+              <div className="flex items-center gap-2 text-xs text-[var(--text-muted)] bg-[var(--bg-elevated)] rounded-lg p-2.5 border border-[var(--border-subtle)]">
+                <Eye className="w-3.5 h-3.5 text-[var(--accent)] flex-shrink-0" />
+                <span>Previewing page 1 of {currentFile.name}. The original PDF is sent for generation.</span>
               </div>
-              <button
-                onClick={() => originalImage && currentFile && onDrawingProcessed(originalImage, currentFile)}
-                className="w-full px-6 py-3.5 bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--bg-root)] font-bold rounded-xl shadow-lg shadow-[var(--accent)]/20 hover:shadow-xl hover:shadow-[var(--accent)]/30 transition-all duration-200 flex items-center justify-center gap-2 text-base"
-                style={{ fontFamily: 'var(--font-heading)' }}
-              >
-                <Wand2 className="w-5 h-5" />
-                Use This PDF
-              </button>
-            </>
-          ) : (
-            <>
+            )}
               {/* Toolbar: Rotation + Enhancement in one row */}
               <div className="flex items-center gap-3 p-3 bg-[var(--bg-elevated)]/50 rounded-xl border border-[var(--border-default)]">
                 {/* Rotation Controls */}
@@ -892,8 +905,7 @@ export function DrawingUploader({ onDrawingProcessed, onError }: DrawingUploader
                   </>
                 )}
               </button>
-            </>
-          )}
+          </>
 
           {/* Advanced: Perspective Correction (collapsed by default) */}
           <div className="border border-[var(--border-default)] rounded-xl overflow-hidden">

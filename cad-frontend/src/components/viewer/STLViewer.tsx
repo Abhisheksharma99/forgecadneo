@@ -3,7 +3,7 @@
  * Professional toolbar, view modes, materials, cross-section, measurement.
  * PRESERVES CAMERA ORIENTATION during parameter updates (like NeoCad).
  */
-import { useRef, useEffect, useState, useCallback } from 'react';
+import { memo, useRef, useEffect, useState, useCallback } from 'react';
 import { Canvas, useThree } from '@react-three/fiber';
 import { OrbitControls, Grid, Environment, GizmoHelper, GizmoViewcube, PerspectiveCamera, OrthographicCamera } from '@react-three/drei';
 import * as THREE from 'three';
@@ -304,7 +304,7 @@ function SceneContent({
   );
 }
 
-export function STLViewer({ stlData, stlUrl, showGrid = true, showAxes = true, onGeometryLoaded, parameters, onInspectPreview, onInspectCommit, onInspectRevert }: STLViewerProps) {
+function STLViewerImpl({ stlData, stlUrl, showGrid = true, showAxes = true, onGeometryLoaded, parameters, onInspectPreview, onInspectCommit, onInspectRevert }: STLViewerProps) {
   const isOrthographic = useViewerState((s) => s.isOrthographic);
   const crossSectionEnabled = useViewerState((s) => s.crossSectionEnabled);
   const selectionEnabled = useViewerState((s) => s.selectionEnabled);
@@ -426,3 +426,8 @@ export function STLViewer({ stlData, stlUrl, showGrid = true, showAxes = true, o
     </div>
   );
 }
+
+// Memoized: parents (PromptWorkspace/ModernWorkflow) re-render on every chat
+// keystroke — all props are stable (setState refs, useCallback handlers), so
+// memo() skips re-rendering the whole Three.js tree.
+export const STLViewer = memo(STLViewerImpl);

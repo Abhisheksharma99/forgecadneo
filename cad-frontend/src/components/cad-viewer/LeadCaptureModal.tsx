@@ -52,7 +52,7 @@ export function LeadCaptureModal() {
       {/* Modal */}
       <div className="relative w-full max-w-lg bg-[#1a1a1d] rounded-2xl border border-[rgba(255,255,255,0.08)] shadow-2xl overflow-hidden animate-in fade-in slide-in-from-bottom-4 duration-300">
         {/* Decorative gradient top */}
-        <div className="h-1.5 bg-gradient-to-r from-[#e8a23e] via-[#f0c060] to-[#e8a23e]" />
+        <div className="h-1.5 bg-gradient-to-r from-[var(--accent)] via-[#f0c060] to-[var(--accent)]" />
 
         {/* Close button */}
         <button
@@ -66,11 +66,11 @@ export function LeadCaptureModal() {
           {/* Header */}
           <div className="mb-6">
             <div className="flex items-center gap-2 mb-3">
-              <div className="p-2 rounded-xl bg-[#e8a23e]/10 border border-[#e8a23e]/20">
-                <Sparkles className="w-5 h-5 text-[#e8a23e]" />
+              <div className="p-2 rounded-xl bg-[var(--accent)]/10 border border-[var(--accent)]/20">
+                <Sparkles className="w-5 h-5 text-[var(--accent)]" />
               </div>
               <span
-                className="text-xs font-semibold uppercase tracking-widest text-[#e8a23e]"
+                className="text-xs font-semibold uppercase tracking-widest text-[var(--accent)]"
                 style={{ fontFamily: 'var(--font-mono)' }}
               >
                 ForgeCad Neo
@@ -100,7 +100,7 @@ export function LeadCaptureModal() {
                 key={label}
                 className="p-3 rounded-xl bg-white/[0.03] border border-[rgba(255,255,255,0.05)] text-center"
               >
-                <Icon className="w-4 h-4 text-[#e8a23e] mx-auto mb-1.5" />
+                <Icon className="w-4 h-4 text-[var(--accent)] mx-auto mb-1.5" />
                 <div className="text-xs font-semibold text-[var(--text-primary)]">{label}</div>
                 <div className="text-[10px] text-[var(--text-muted)] mt-0.5">{desc}</div>
               </div>
@@ -116,14 +116,14 @@ export function LeadCaptureModal() {
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 required
-                className="w-full px-3.5 py-2.5 rounded-xl bg-white/[0.05] border border-[rgba(255,255,255,0.08)] text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[#e8a23e]/40 focus:ring-1 focus:ring-[#e8a23e]/20 transition-colors"
+                className="w-full px-3.5 py-2.5 rounded-xl bg-white/[0.05] border border-[rgba(255,255,255,0.08)] text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent)]/40 focus:ring-1 focus:ring-[var(--accent)]/20 transition-colors"
               />
               <input
                 type="text"
                 placeholder="Company (optional)"
                 value={company}
                 onChange={(e) => setCompany(e.target.value)}
-                className="w-full px-3.5 py-2.5 rounded-xl bg-white/[0.05] border border-[rgba(255,255,255,0.08)] text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[#e8a23e]/40 focus:ring-1 focus:ring-[#e8a23e]/20 transition-colors"
+                className="w-full px-3.5 py-2.5 rounded-xl bg-white/[0.05] border border-[rgba(255,255,255,0.08)] text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent)]/40 focus:ring-1 focus:ring-[var(--accent)]/20 transition-colors"
               />
             </div>
             <input
@@ -132,14 +132,14 @@ export function LeadCaptureModal() {
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               required
-              className="w-full px-3.5 py-2.5 rounded-xl bg-white/[0.05] border border-[rgba(255,255,255,0.08)] text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[#e8a23e]/40 focus:ring-1 focus:ring-[#e8a23e]/20 transition-colors"
+              className="w-full px-3.5 py-2.5 rounded-xl bg-white/[0.05] border border-[rgba(255,255,255,0.08)] text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent)]/40 focus:ring-1 focus:ring-[var(--accent)]/20 transition-colors"
             />
 
             <div className="flex items-center gap-3 pt-1">
               <button
                 type="submit"
                 disabled={submitting || !name.trim() || !email.trim()}
-                className="flex-1 flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-[#e8a23e] to-[#d4911a] text-sm font-semibold text-black hover:brightness-110 disabled:opacity-50 disabled:cursor-not-allowed transition-all"
+                className="flex-1 flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-[var(--accent)] to-[var(--accent-deep)] text-sm font-semibold text-black hover:brightness-110 disabled:opacity-50 disabled:cursor-not-allowed transition-all"
               >
                 {submitting ? (
                   <div className="w-4 h-4 border-2 border-black/30 border-t-black rounded-full animate-spin" />

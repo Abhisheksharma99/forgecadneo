@@ -70,9 +70,11 @@ export function FlipCurtain({ targetMode, onAnimationDone }: FlipCurtainProps) {
     onAnimationDone();
   };
 
-  const curtainColor =
-    targetMode === 'draft' ? 'rgba(77, 163, 255, 0.12)' : 'rgba(232, 162, 62, 0.12)';
-  const curtainBorder = targetMode === 'draft' ? '#4da3ff' : '#e8a23e';
+  // Shows the TARGET mode's accent before [data-mode] flips — uses the
+  // mode-accent constants so palette changes propagate from index.css.
+  const targetAccent = targetMode === 'draft' ? 'var(--accent-draft)' : 'var(--accent-forge)';
+  const curtainColor = `color-mix(in srgb, ${targetAccent} 12%, transparent)`;
+  const curtainBorder = targetAccent;
 
   return (
     <AnimatePresence>

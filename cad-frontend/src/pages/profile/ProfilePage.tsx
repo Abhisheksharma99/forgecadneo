@@ -2,16 +2,18 @@
  * User profile page — account details, editable profile, credit balance,
  * change password, sessions & security, danger zone
  */
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
+import { useQueryClient } from '@tanstack/react-query';
 import {
   ArrowLeft, User, Coins, Lock, CheckCircle, XCircle,
   Building2, Phone, Briefcase, Pencil, X, Save,
-  Shield, LogOut, Trash2, AlertTriangle, Sparkles,
+  Shield, LogOut, Trash2, AlertTriangle, Sparkles, KeyRound,
 } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import { useCreditBalance, useCreditHistory } from '../../hooks/useQueries';
+import { queryKeys } from '../../lib/queryClient';
 import { authAPI } from '../../api/auth';
 import { PasswordStrengthIndicator, isPasswordValid } from '../../components/PasswordStrengthIndicator';
 import toast from 'react-hot-toast';
@@ -140,6 +142,53 @@ export default function ProfilePage() {
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [changingPassword, setChangingPassword] = useState(false);
+
+  /* BYOK (own OpenRouter key) state */
+  const queryClient = useQueryClient();
+  const [byokStatus, setByokStatus] = useState<{ active: boolean; last4: string | null } | null>(null);
+  const [byokInput, setByokInput] = useState('');
+  const [byokBusy, setByokBusy] = useState(false);
+
+  useEffect(() => {
+    authAPI.getByokStatus().then(setByokStatus).catch(() => {});
+  }, []);
+
+  const invalidateModelState = () => {
+    queryClient.invalidateQueries({ queryKey: queryKeys.models.all });
+    queryClient.invalidateQueries({ queryKey: queryKeys.credits.all });
+  };
+
+  const handleSaveByok = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const key = byokInput.trim();
+    if (!key) return;
+    setByokBusy(true);
+    try {
+      const res = await authAPI.setByokKey(key);
+      setByokStatus(res);
+      setByokInput('');
+      invalidateModelState();
+      toast.success('OpenRouter key saved — all models unlocked; generations now bill your account');
+    } catch (err: any) {
+      toast.error(err.message || 'Failed to save API key');
+    } finally {
+      setByokBusy(false);
+    }
+  };
+
+  const handleRemoveByok = async () => {
+    setByokBusy(true);
+    try {
+      await authAPI.removeByokKey();
+      setByokStatus({ active: false, last4: null });
+      invalidateModelState();
+      toast.success('OpenRouter key removed — back to plan credits');
+    } catch (err: any) {
+      toast.error(err.message || 'Failed to remove API key');
+    } finally {
+      setByokBusy(false);
+    }
+  };
 
   /* Edit profile state */
   const [editing, setEditing] = useState(false);
@@ -631,6 +680,65 @@ export default function ProfilePage() {
               {changingPassword ? 'Changing...' : 'Change Password'}
             </button>
           </form>
+        </motion.div>
+
+        {/* ── 4b. Your OpenRouter Key (BYOK) ─────────────────────────── */}
+        <motion.div
+          initial={{ opacity: 0, y: 12 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ delay: 0.17 }}
+          className="rounded-2xl border border-[var(--border-default)] bg-[var(--bg-surface)]/60 p-6"
+        >
+          <div className="flex items-center gap-3 mb-3">
+            <KeyRound className="w-5 h-5 text-[var(--accent)]" />
+            <h2 className="text-sm font-semibold text-[var(--text-primary)]" style={headingStyle}>
+              Your OpenRouter Key
+            </h2>
+            {byokStatus?.active && (
+              <span className="px-2 py-0.5 text-[10px] font-semibold rounded-full bg-[var(--success)]/15 text-[var(--success)]" style={labelStyle}>
+                ACTIVE ····{byokStatus.last4}
+              </span>
+            )}
+          </div>
+
+          <p className="text-sm text-[var(--text-muted)] mb-5 leading-relaxed max-w-xl">
+            Bring your own <a href="https://openrouter.ai/keys" target="_blank" rel="noreferrer" className="text-[var(--accent)] hover:underline">OpenRouter API key</a> and
+            generations are billed to your OpenRouter account instead of plan credits —
+            every model unlocks and your credits stay untouched. The key is stored encrypted
+            and never shown again.
+          </p>
+
+          {byokStatus?.active ? (
+            <button
+              onClick={handleRemoveByok}
+              disabled={byokBusy}
+              className="px-5 py-2.5 text-sm font-semibold text-[var(--error)] border border-[var(--error)]/30 hover:bg-[var(--error)]/10 rounded-xl transition-all disabled:opacity-50"
+              style={headingStyle}
+            >
+              {byokBusy ? 'Removing...' : 'Remove key'}
+            </button>
+          ) : (
+            <form onSubmit={handleSaveByok} className="flex flex-col sm:flex-row gap-3 max-w-xl">
+              <label className="sr-only" htmlFor="byok-key-input">OpenRouter API key</label>
+              <input
+                id="byok-key-input"
+                type="password"
+                value={byokInput}
+                onChange={(e) => setByokInput(e.target.value)}
+                placeholder="sk-or-v1-..."
+                className={inputClass + ' flex-1'}
+                autoComplete="off"
+              />
+              <button
+                type="submit"
+                disabled={byokBusy || !byokInput.trim()}
+                className="px-5 py-2.5 bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--bg-root)] text-sm font-semibold rounded-xl transition-all disabled:opacity-50 whitespace-nowrap"
+                style={headingStyle}
+              >
+                {byokBusy ? 'Verifying...' : 'Save key'}
+              </button>
+            </form>
+          )}
         </motion.div>
 
         {/* ── 5. Sessions & Security ────────────────────────────────── */}

@@ -3,6 +3,7 @@
  * Tier-aware: Free-tier users see an upgrade CTA to pricing page.
  * Pro/Enterprise users see a contact-admin mailto link.
  */
+import { useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useNavigate } from 'react-router-dom';
 import { AlertTriangle, X, Mail, Sparkles, ArrowRight } from 'lucide-react';
@@ -17,6 +18,18 @@ export function CreditsExhaustedModal({ open, onClose }: Props) {
   const navigate = useNavigate();
   const { data: balance } = useCreditBalance();
   const isFree = !balance || balance.subscription_tier === 'free';
+  const ctaRef = useRef<HTMLButtonElement>(null);
+  const linkRef = useRef<HTMLAnchorElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    (ctaRef.current ?? linkRef.current)?.focus();
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, onClose]);
 
   return (
     <AnimatePresence>
@@ -32,11 +45,15 @@ export function CreditsExhaustedModal({ open, onClose }: Props) {
             initial={{ scale: 0.9, opacity: 0 }}
             animate={{ scale: 1, opacity: 1 }}
             exit={{ scale: 0.9, opacity: 0 }}
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="credits-exhausted-title"
             className="relative w-full max-w-md mx-4 rounded-2xl border border-[var(--border-default)] bg-[var(--bg-surface)] p-8"
             onClick={(e) => e.stopPropagation()}
           >
             <button
               onClick={onClose}
+              aria-label="Close"
               className="absolute top-4 right-4 p-1.5 text-[var(--text-subtle)] hover:text-[var(--text-secondary)] rounded-lg transition-colors"
             >
               <X className="w-4 h-4" />
@@ -48,6 +65,7 @@ export function CreditsExhaustedModal({ open, onClose }: Props) {
               </div>
 
               <h2
+                id="credits-exhausted-title"
                 className="text-xl font-bold text-[var(--text-primary)] mb-2"
                 style={{ fontFamily: 'var(--font-heading)' }}
               >
@@ -81,6 +99,7 @@ export function CreditsExhaustedModal({ open, onClose }: Props) {
 
               {isFree ? (
                 <button
+                  ref={ctaRef}
                   onClick={() => {
                     onClose();
                     navigate('/pricing');
@@ -93,6 +112,7 @@ export function CreditsExhaustedModal({ open, onClose }: Props) {
                 </button>
               ) : (
                 <a
+                  ref={linkRef}
                   href="mailto:forgecad@neocodehub.com?subject=Request%20More%20Credits&body=Hi%2C%20I%20need%20more%20ForgeCad%20Neo%20credits.%20My%20username%20is%20..."
                   className="inline-flex items-center gap-2 px-6 py-3 bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--bg-root)] text-sm font-semibold rounded-xl transition-all shadow-lg shadow-[var(--accent-glow)]/50"
                   style={{ fontFamily: 'var(--font-heading)' }}

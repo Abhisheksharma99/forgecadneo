@@ -236,6 +236,42 @@ export const authAPI = {
     }
   },
 
+  async getByokStatus(): Promise<{ active: boolean; last4: string | null }> {
+    const response = await fetch(`${API_BASE}/api/auth/byok`, {
+      credentials: 'include',
+    });
+    if (!response.ok) {
+      const error = await safeResponseJson(response);
+      throw new Error(extractErrorMessage(error, 'Failed to load API key status'));
+    }
+    return response.json();
+  },
+
+  async setByokKey(apiKey: string): Promise<{ active: boolean; last4: string | null }> {
+    const response = await fetch(`${API_BASE}/api/auth/byok`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      body: JSON.stringify({ api_key: apiKey }),
+    });
+    if (!response.ok) {
+      const error = await safeResponseJson(response);
+      throw new Error(extractErrorMessage(error, 'Failed to save API key'));
+    }
+    return response.json();
+  },
+
+  async removeByokKey(): Promise<void> {
+    const response = await fetch(`${API_BASE}/api/auth/byok`, {
+      method: 'DELETE',
+      credentials: 'include',
+    });
+    if (!response.ok) {
+      const error = await safeResponseJson(response);
+      throw new Error(extractErrorMessage(error, 'Failed to remove API key'));
+    }
+  },
+
   async forgotPassword(email: string): Promise<{ message: string }> {
     const response = await fetch(`${API_BASE}/api/auth/forgot-password`, {
       method: 'POST',

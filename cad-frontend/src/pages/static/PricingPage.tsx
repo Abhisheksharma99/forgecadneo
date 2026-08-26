@@ -9,6 +9,8 @@
 import { useNavigate, useSearchParams, Link } from 'react-router-dom';
 import { motion, useInView, AnimatePresence } from 'framer-motion';
 import { useRef, useState, useEffect, useCallback } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import { queryKeys } from '../../lib/queryClient';
 import { Check, ArrowRight, Zap, Building2, Rocket, Loader2, CheckCircle2, AlertCircle, Shield } from 'lucide-react';
 import StaticPageLayout from './StaticPageLayout';
 import { useAuth } from '../../contexts/AuthContext';
@@ -158,6 +160,7 @@ const CASHFREE_MODE =
 
 export default function PricingPage() {
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
   const { user, isAuthenticated } = useAuth();
 
@@ -189,6 +192,9 @@ export default function PricingPage() {
         if (!cancelled) {
           if (result.status === 'PAID' || result.status === 'paid' || result.status === 'success') {
             setVerified({ planType: result.plan_type, message: result.message });
+            // Tier changed: refresh credits + per-user model lock state
+            queryClient.invalidateQueries({ queryKey: queryKeys.credits.all });
+            queryClient.invalidateQueries({ queryKey: queryKeys.models.all });
           } else {
             setVerifyError(result.message || 'Payment was not completed. Please try again.');
           }

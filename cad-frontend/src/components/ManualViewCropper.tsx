@@ -4,6 +4,7 @@
  * to add new views or correct AI-detected bounding boxes
  */
 import React, { useState, useRef, useEffect } from 'react';
+import { cssVar } from '../lib/cssVar';
 
 interface BBox {
   x: number;
@@ -123,7 +124,7 @@ export const ManualViewCropper: React.FC<ManualViewCropperProps> = ({
 
     // Draw current bounding box being drawn
     if (currentBBox) {
-      ctx.strokeStyle = '#00ff00';
+      ctx.strokeStyle = cssVar('--success', '#34d399');
       ctx.lineWidth = 4;
       ctx.setLineDash([10, 5]);
       ctx.strokeRect(currentBBox.x, currentBBox.y, currentBBox.width, currentBBox.height);
@@ -141,7 +142,7 @@ export const ManualViewCropper: React.FC<ManualViewCropperProps> = ({
         { x: currentBBox.x, y: currentBBox.y + currentBBox.height }
       ];
 
-      ctx.fillStyle = '#00ff00';
+      ctx.fillStyle = cssVar('--success', '#34d399');
       ctx.strokeStyle = '#ffffff';
       ctx.lineWidth = 3;
       corners.forEach(corner => {

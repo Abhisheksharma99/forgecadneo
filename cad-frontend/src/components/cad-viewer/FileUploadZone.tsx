@@ -44,7 +44,7 @@ export function FileUploadZone({ onFileSelected, loading }: FileUploadZoneProps)
       {/* Header */}
       <header className="flex items-center justify-between px-4 md:px-6 py-3 md:py-4 border-b border-[var(--border-subtle)]">
         <div className="flex items-center gap-2 md:gap-3 cursor-pointer" onClick={() => navigate('/')}>
-          <div className="w-7 h-7 md:w-8 md:h-8 rounded-lg bg-gradient-to-br from-[#e8a23e] to-[#d4911a] flex items-center justify-center">
+          <div className="w-7 h-7 md:w-8 md:h-8 rounded-lg bg-gradient-to-br from-[var(--accent)] to-[var(--accent-deep)] flex items-center justify-center">
             <FileBox className="w-3.5 h-3.5 md:w-4 md:h-4 text-black" />
           </div>
           <div>
@@ -61,7 +61,7 @@ export function FileUploadZone({ onFileSelected, loading }: FileUploadZoneProps)
         </div>
         <button
           onClick={() => navigate('/signup')}
-          className="flex items-center gap-1.5 md:gap-2 px-3 md:px-4 py-1.5 md:py-2 rounded-xl bg-gradient-to-r from-[#e8a23e] to-[#d4911a] text-xs md:text-sm font-semibold text-black hover:brightness-110 transition-all"
+          className="flex items-center gap-1.5 md:gap-2 px-3 md:px-4 py-1.5 md:py-2 rounded-xl bg-gradient-to-r from-[var(--accent)] to-[var(--accent-deep)] text-xs md:text-sm font-semibold text-black hover:brightness-110 transition-all"
         >
           <Sparkles className="w-3 h-3 md:w-3.5 md:h-3.5" />
           <span className="hidden sm:inline">Try AI Generation</span>
@@ -79,7 +79,7 @@ export function FileUploadZone({ onFileSelected, loading }: FileUploadZoneProps)
               style={{ fontFamily: 'var(--font-heading)' }}
             >
               View & Edit CAD Files
-              <span className="text-[#e8a23e]"> Online</span>
+              <span className="text-[var(--accent)]"> Online</span>
             </h2>
             <p className="text-[var(--text-secondary)] text-sm md:text-base max-w-md mx-auto">
               Open STL and STEP files directly in your browser. No software installation needed.
@@ -95,7 +95,7 @@ export function FileUploadZone({ onFileSelected, loading }: FileUploadZoneProps)
             onClick={() => inputRef.current?.click()}
             className={`relative group cursor-pointer rounded-2xl border-2 border-dashed transition-all duration-300 p-8 md:p-12 text-center ${
               dragActive
-                ? 'border-[#e8a23e] bg-[#e8a23e]/5 scale-[1.02]'
+                ? 'border-[var(--accent)] bg-[var(--accent)]/5 scale-[1.02]'
                 : 'border-[var(--border-subtle)] hover:border-[var(--border-strong)] hover:bg-white/[0.02]'
             } ${loading ? 'pointer-events-none opacity-60' : ''}`}
           >
@@ -109,7 +109,7 @@ export function FileUploadZone({ onFileSelected, loading }: FileUploadZoneProps)
 
             {loading ? (
               <div className="flex flex-col items-center gap-4">
-                <div className="w-12 h-12 border-4 border-[#e8a23e] border-t-transparent rounded-full animate-spin" />
+                <div className="w-12 h-12 border-4 border-[var(--accent)] border-t-transparent rounded-full animate-spin" />
                 <p className="text-sm text-[var(--text-secondary)]">Processing your file...</p>
               </div>
             ) : (
@@ -117,7 +117,7 @@ export function FileUploadZone({ onFileSelected, loading }: FileUploadZoneProps)
                 <div
                   className={`mx-auto w-16 h-16 rounded-2xl flex items-center justify-center mb-5 transition-all ${
                     dragActive
-                      ? 'bg-[#e8a23e]/20 text-[#e8a23e]'
+                      ? 'bg-[var(--accent)]/20 text-[var(--accent)]'
                       : 'bg-white/[0.05] text-[var(--text-muted)] group-hover:text-[var(--text-secondary)] group-hover:bg-white/[0.08]'
                   }`}
                 >
@@ -127,7 +127,7 @@ export function FileUploadZone({ onFileSelected, loading }: FileUploadZoneProps)
                   Drop your CAD file here
                 </p>
                 <p className="text-sm text-[var(--text-muted)] mb-4">
-                  or <span className="text-[#e8a23e] underline underline-offset-2">browse files</span>
+                  or <span className="text-[var(--accent)] underline underline-offset-2">browse files</span>
                 </p>
                 <div className="flex items-center justify-center gap-3">
                   {['STL', 'STEP', 'STP'].map((ext) => (
@@ -147,8 +147,8 @@ export function FileUploadZone({ onFileSelected, loading }: FileUploadZoneProps)
 
           {/* Bottom CTA */}
           <div className="mt-6 md:mt-8 p-4 md:p-5 rounded-xl bg-white/[0.02] border border-[var(--border-subtle)] flex flex-col sm:flex-row items-start sm:items-center gap-3 md:gap-4">
-            <div className="p-2 md:p-2.5 rounded-xl bg-[#e8a23e]/10 border border-[#e8a23e]/20 shrink-0">
-              <Sparkles className="w-4 h-4 md:w-5 md:h-5 text-[#e8a23e]" />
+            <div className="p-2 md:p-2.5 rounded-xl bg-[var(--accent)]/10 border border-[var(--accent)]/20 shrink-0">
+              <Sparkles className="w-4 h-4 md:w-5 md:h-5 text-[var(--accent)]" />
             </div>
             <div className="flex-1 min-w-0">
               <p className="text-sm font-medium text-[var(--text-primary)]">Don't have a CAD file?</p>

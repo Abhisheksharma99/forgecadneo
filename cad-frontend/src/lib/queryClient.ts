@@ -49,4 +49,9 @@ export const queryKeys = {
     all: ['health'] as const,
     api: () => [...queryKeys.health.all, 'api'] as const,
   },
+  // AI models (per-user: lock state + tier-aware default)
+  models: {
+    all: ['models'] as const,
+    available: () => [...queryKeys.models.all, 'available'] as const,
+  },
 };

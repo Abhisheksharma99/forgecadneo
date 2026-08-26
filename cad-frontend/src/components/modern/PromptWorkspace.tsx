@@ -75,7 +75,7 @@ import {
   getSession,
   getRecentSessions,
   getScadUrl,
-  getAvailableModels,
+  getDrawingUrl,
   exportStepWithFallback,
   exportMeshFromStl,
   getExportCapabilities,
@@ -89,6 +89,7 @@ import {
 import toast from 'react-hot-toast';
 import { API_BASE } from '../../api/client';
 import { useCreditGuard } from '../../hooks/useCreditGuard';
+import { useAvailableModels } from '../../hooks/useQueries';
 import EditorWalkthrough, { useWalkthrough, WalkthroughTrigger } from './EditorWalkthrough';
 import { FloatingEditPanel } from '../editor/FloatingEditPanel';
 import { useViewerState } from '../viewer/useViewerState';
@@ -187,6 +188,8 @@ const DEFAULT_MODELS: AIModel[] = [
   { id: 'gemini-3.1-pro', name: 'Gemini 3.1 Pro', provider: 'openrouter', available: true, supports_vision: true, supports_thinking: true, cost_tier: 'premium' },
   { id: 'gpt-5.4-mini', name: 'GPT-5.4 Mini', provider: 'openrouter', available: true, supports_vision: true, cost_tier: 'premium' },
   { id: 'gemini-3-flash', name: 'Gemini 3 Flash', provider: 'openrouter', available: true, supports_vision: true, supports_thinking: true, cost_tier: 'premium' },
+  { id: 'glm-5.2-free', name: 'GLM 5.2 (Free)', provider: 'openrouter', available: true, supports_vision: false, cost_tier: 'free' },
+  { id: 'gemma-4-31b-free', name: 'Gemma 4 31B (Free)', provider: 'openrouter', available: true, supports_vision: true, cost_tier: 'free' },
 ];
 
 
@@ -277,18 +280,22 @@ export function PromptWorkspace() {
   const chatInputRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  // Fetch available models on mount
+  // Available models via shared react-query cache (deduped with ModernWorkflow)
+  const { data: modelsData } = useAvailableModels();
+  const modelDefaultApplied = useRef(false);
   useEffect(() => {
-    getAvailableModels()
-      .then((res) => {
-        if (res.success && res.models.length > 0) {
-          setAvailableModels(res.models);
-          if (res.default) setSelectedModel(res.default);
-        }
-      })
-      .catch(() => {
-        // Keep defaults
-      });
+    if (modelsData?.success && modelsData.models.length > 0) {
+      setAvailableModels(modelsData.models);
+      // Apply the tier-aware default once; later refetches (e.g. after an
+      // upgrade unlocks models) must not stomp the user's selection.
+      if (modelsData.default && !modelDefaultApplied.current) {
+        modelDefaultApplied.current = true;
+        setSelectedModel(modelsData.default);
+      }
+    }
+  }, [modelsData]);
+
+  useEffect(() => {
     getExportCapabilities()
       .then((caps) => {
         setGcodeAvailable(!!caps.gcode);
@@ -328,6 +335,8 @@ export function PromptWorkspace() {
         compileAssembly(parsed)
           .then((compiledParts) => {
             console.log(`[PromptWorkspace] Assembly compiled: ${compiledParts.length}/${parsed.parts.length} parts`);
+            // Wire kinematics from // [Motion] annotations into the viewer
+            useAssemblyStore.getState().setMotions(parsed.motions, parsed.paramScope);
           })
           .catch((err) => {
             console.warn('[PromptWorkspace] Assembly compilation failed, falling back to single model:', err);
@@ -379,7 +388,7 @@ export function PromptWorkspace() {
     if (!attachedFile) return;
     const current = availableModels.find((m) => m.id === selectedModel);
     if (current && !current.supports_vision) {
-      const fallback = availableModels.find((m) => m.supports_vision);
+      const fallback = availableModels.find((m) => m.supports_vision && !m.locked);
       if (fallback) setSelectedModel(fallback.id);
     }
   }, [attachedFile, availableModels, selectedModel]);
@@ -389,7 +398,16 @@ export function PromptWorkspace() {
     const file = e.target.files?.[0];
     if (!file) return;
     setAttachedFile(file);
-    if (file.type.startsWith('image/')) {
+    if (file.type === 'application/pdf') {
+      // Render page 1 client-side so PDFs get a preview too
+      import('../../lib/pdfPreview')
+        .then(({ renderPdfPreview }) => renderPdfPreview(file))
+        .then(setFilePreview)
+        .catch((err) => {
+          console.warn('PDF preview failed:', err);
+          setFilePreview(null);
+        });
+    } else if (file.type.startsWith('image/')) {
       setFilePreview(URL.createObjectURL(file));
     } else {
       setFilePreview(null);
@@ -411,6 +429,10 @@ export function PromptWorkspace() {
       setScadCode(session.scad_code);
       setParameters(session.parameters);
       setChatHistory(session.chat_history || []);
+      // Restore the uploaded drawing as reference (served by backend; PDFs as PNG)
+      if (session.has_drawing) {
+        setReferenceImageUrl(getDrawingUrl(sid));
+      }
       // Restore prompt/title from description (e.g. "Created from prompt: A bracket...")
       if (session.description) {
         const cleaned = session.description.replace(/^Created from prompt:\s*/i, '');
@@ -455,6 +477,9 @@ export function PromptWorkspace() {
       if (filePreview) {
         setReferenceImageUrl(filePreview);
         setFilePreview(null); // Detach from clearAttachedFile's cleanup
+      } else if (attachedFile) {
+        // No client-side preview (e.g. unreadable PDF) — use the backend-served drawing
+        setReferenceImageUrl(getDrawingUrl(result.session_id));
       }
       setAttachedFile(null);
       if (fileInputRef.current) fileInputRef.current.value = '';
@@ -583,6 +608,21 @@ export function PromptWorkspace() {
     setChatMessage('');
     await submitRefinement(msg);
   };
+
+  // One-click interference repair: the assembly viewer's clash-detection
+  // banner dispatches a precise overlap report; feed it through the normal
+  // refine flow so the AI fixes the flagged parts.
+  useEffect(() => {
+    const handler = (e: Event) => {
+      const report = (e as CustomEvent).detail?.report;
+      if (typeof report === 'string' && report && !isRefining) {
+        toast.loading('Asking AI to fix the interference...', { id: 'fix-interference', duration: 3000 });
+        submitRefinement(report);
+      }
+    };
+    window.addEventListener('assembly:fix-interference', handler);
+    return () => window.removeEventListener('assembly:fix-interference', handler);
+  });
 
   // Helper: extract error line from OpenSCAD error messages
   const extractErrorLine = (err: Error) => {
@@ -979,7 +1019,15 @@ export function PromptWorkspace() {
                   <div className="flex items-center gap-3">
                     <select
                       value={selectedModel}
-                      onChange={(e) => setSelectedModel(e.target.value)}
+                      aria-label="AI model"
+                      onChange={(e) => {
+                        const chosen = availableModels.find((m) => m.id === e.target.value);
+                        if (chosen?.locked) {
+                          navigate('/pricing');
+                          return; // keep current selection
+                        }
+                        setSelectedModel(e.target.value);
+                      }}
                       disabled={false}
                       className="px-3 py-2 text-xs bg-[var(--bg-elevated)] border border-[var(--border-subtle)] rounded-lg text-[var(--text-secondary)] focus:outline-none focus:border-[var(--border-focus)] disabled:opacity-40 cursor-pointer"
                       style={{ fontFamily: 'var(--font-mono)' }}
@@ -989,6 +1037,7 @@ export function PromptWorkspace() {
                           key={m.id}
                           value={m.id}
                           disabled={!!attachedFile && !m.supports_vision}
+                          style={m.locked ? { color: 'var(--text-subtle)' } : undefined}
                         >
                           {modelOptionLabel(m, { attachedFile: !!attachedFile })}
                         </option>
@@ -1147,8 +1196,9 @@ export function PromptWorkspace() {
                   setEditTitleValue(prompt || '');
                   setIsEditingTitle(true);
                 }}
-                className="p-1 text-[var(--text-subtle)] hover:text-[var(--accent)] rounded transition-colors"
+                className="p-1.5 pointer-coarse:p-3 -my-1 text-[var(--text-subtle)] hover:text-[var(--accent)] rounded transition-colors"
                 title="Rename"
+                aria-label="Rename model"
               >
                 <Edit3 className="w-3 h-3" />
               </button>
@@ -1169,8 +1219,9 @@ export function PromptWorkspace() {
         <div className="flex items-center gap-2" data-tour="export">
           {canUndo && (
             <button
+              aria-label="Undo last change"
               onClick={handleUndo}
-              className="flex items-center gap-1.5 px-2 md:px-3 py-2 text-xs text-[var(--text-muted)] hover:text-[var(--text-secondary)] bg-[var(--bg-elevated)] hover:bg-[var(--bg-card)] border border-[var(--border-subtle)] rounded-lg transition-colors"
+              className="flex items-center justify-center gap-1.5 px-2 md:px-3 py-2 pointer-coarse:min-h-11 pointer-coarse:min-w-11 text-xs text-[var(--text-muted)] hover:text-[var(--text-secondary)] bg-[var(--bg-elevated)] hover:bg-[var(--bg-card)] border border-[var(--border-subtle)] rounded-lg transition-colors"
             >
               <Undo2 className="w-3.5 h-3.5" />
               <span className="hidden md:inline">Undo</span>
@@ -1178,9 +1229,10 @@ export function PromptWorkspace() {
           )}
 
           <button
+              aria-label="Export STEP file"
             onClick={handleExportSTEP}
             disabled={isExporting || !scadCode}
-            className="flex items-center gap-1.5 px-2 md:px-3 py-2 text-xs text-[var(--text-muted)] hover:text-[var(--text-secondary)] bg-[var(--bg-elevated)] hover:bg-[var(--bg-card)] border border-[var(--border-subtle)] rounded-lg transition-colors disabled:opacity-40"
+            className="flex items-center justify-center gap-1.5 px-2 md:px-3 py-2 pointer-coarse:min-h-11 pointer-coarse:min-w-11 text-xs text-[var(--text-muted)] hover:text-[var(--text-secondary)] bg-[var(--bg-elevated)] hover:bg-[var(--bg-card)] border border-[var(--border-subtle)] rounded-lg transition-colors disabled:opacity-40"
           >
             {isExporting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
             <span className="hidden md:inline">STEP</span>
@@ -1188,9 +1240,10 @@ export function PromptWorkspace() {
 
           {stlBlob && (
             <a
+              aria-label="Download STL file"
               href={URL.createObjectURL(stlBlob)}
               download="model.stl"
-              className="flex items-center gap-1.5 px-2 md:px-3 py-2 text-xs text-[var(--text-muted)] hover:text-[var(--text-secondary)] bg-[var(--bg-elevated)] hover:bg-[var(--bg-card)] border border-[var(--border-subtle)] rounded-lg transition-colors"
+              className="flex items-center justify-center gap-1.5 px-2 md:px-3 py-2 pointer-coarse:min-h-11 pointer-coarse:min-w-11 text-xs text-[var(--text-muted)] hover:text-[var(--text-secondary)] bg-[var(--bg-elevated)] hover:bg-[var(--bg-card)] border border-[var(--border-subtle)] rounded-lg transition-colors"
             >
               <Download className="w-3.5 h-3.5" />
               <span className="hidden md:inline">STL</span>
@@ -1199,10 +1252,11 @@ export function PromptWorkspace() {
 
           {stlBlob && (
             <button
+              aria-label="Export 3MF file"
               onClick={() => handleExportMesh('3mf')}
               disabled={isExporting}
               title="Export 3MF (modern 3D-print format)"
-              className="flex items-center gap-1.5 px-2 md:px-3 py-2 text-xs text-[var(--text-muted)] hover:text-[var(--text-secondary)] bg-[var(--bg-elevated)] hover:bg-[var(--bg-card)] border border-[var(--border-subtle)] rounded-lg transition-colors disabled:opacity-40"
+              className="flex items-center justify-center gap-1.5 px-2 md:px-3 py-2 pointer-coarse:min-h-11 pointer-coarse:min-w-11 text-xs text-[var(--text-muted)] hover:text-[var(--text-secondary)] bg-[var(--bg-elevated)] hover:bg-[var(--bg-card)] border border-[var(--border-subtle)] rounded-lg transition-colors disabled:opacity-40"
             >
               <Download className="w-3.5 h-3.5" />
               <span className="hidden md:inline">3MF</span>
@@ -1211,10 +1265,11 @@ export function PromptWorkspace() {
 
           {stlBlob && (
             <button
+              aria-label="Export flat outline DXF"
               onClick={() => handleExportMesh('dxf')}
               disabled={isExporting}
               title="Flat outline (DXF) — 2D top-view silhouette for laser cutting or CNC"
-              className="flex items-center gap-1.5 px-2 md:px-3 py-2 text-xs text-[var(--text-muted)] hover:text-[var(--text-secondary)] bg-[var(--bg-elevated)] hover:bg-[var(--bg-card)] border border-[var(--border-subtle)] rounded-lg transition-colors disabled:opacity-40"
+              className="flex items-center justify-center gap-1.5 px-2 md:px-3 py-2 pointer-coarse:min-h-11 pointer-coarse:min-w-11 text-xs text-[var(--text-muted)] hover:text-[var(--text-secondary)] bg-[var(--bg-elevated)] hover:bg-[var(--bg-card)] border border-[var(--border-subtle)] rounded-lg transition-colors disabled:opacity-40"
             >
               <Download className="w-3.5 h-3.5" />
               <span className="hidden md:inline">Flat outline (DXF)</span>
@@ -1225,10 +1280,11 @@ export function PromptWorkspace() {
           {stlBlob && drawingCapable && (
             <div className="relative flex items-stretch">
               <button
+              aria-label="Generate 2D drawing"
                 onClick={() => handleGenerateDrawing()}
                 disabled={isGeneratingDrawing || isExporting}
                 title="Generate dimensioned 2D engineering drawing (free)"
-                className="flex items-center gap-1.5 px-2 md:px-3 py-2 text-xs text-[var(--text-muted)] hover:text-[var(--text-secondary)] bg-[var(--bg-elevated)] hover:bg-[var(--bg-card)] border border-[var(--border-subtle)] rounded-l-lg transition-colors disabled:opacity-40"
+                className="flex items-center justify-center gap-1.5 px-2 md:px-3 py-2 pointer-coarse:min-h-11 pointer-coarse:min-w-11 text-xs text-[var(--text-muted)] hover:text-[var(--text-secondary)] bg-[var(--bg-elevated)] hover:bg-[var(--bg-card)] border border-[var(--border-subtle)] rounded-l-lg transition-colors disabled:opacity-40"
               >
                 {isGeneratingDrawing ? (
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -1240,7 +1296,8 @@ export function PromptWorkspace() {
               <button
                 onClick={() => setShowDrawingOptions((v) => !v)}
                 title="Drawing options"
-                className="flex items-center px-1.5 py-2 text-xs text-[var(--text-muted)] hover:text-[var(--text-secondary)] bg-[var(--bg-elevated)] hover:bg-[var(--bg-card)] border border-l-0 border-[var(--border-subtle)] rounded-r-lg transition-colors"
+                aria-label="Drawing options"
+                className="flex items-center justify-center px-1.5 py-2 pointer-coarse:min-h-11 pointer-coarse:min-w-11 text-xs text-[var(--text-muted)] hover:text-[var(--text-secondary)] bg-[var(--bg-elevated)] hover:bg-[var(--bg-card)] border border-l-0 border-[var(--border-subtle)] rounded-r-lg transition-colors"
               >
                 <ChevronDown className="w-3 h-3" />
               </button>
@@ -1321,10 +1378,11 @@ export function PromptWorkspace() {
 
           {stlBlob && gcodeAvailable && (
             <button
+              aria-label="Export G-code"
               onClick={() => handleExportMesh('gcode')}
               disabled={isExporting}
               title="Export G-code (sliced for 3D printing, generic FDM profile)"
-              className="flex items-center gap-1.5 px-2 md:px-3 py-2 text-xs text-[var(--text-muted)] hover:text-[var(--text-secondary)] bg-[var(--bg-elevated)] hover:bg-[var(--bg-card)] border border-[var(--border-subtle)] rounded-lg transition-colors disabled:opacity-40"
+              className="flex items-center justify-center gap-1.5 px-2 md:px-3 py-2 pointer-coarse:min-h-11 pointer-coarse:min-w-11 text-xs text-[var(--text-muted)] hover:text-[var(--text-secondary)] bg-[var(--bg-elevated)] hover:bg-[var(--bg-card)] border border-[var(--border-subtle)] rounded-lg transition-colors disabled:opacity-40"
             >
               <Download className="w-3.5 h-3.5" />
               <span className="hidden md:inline">G-code</span>
@@ -1332,15 +1390,17 @@ export function PromptWorkspace() {
           )}
 
           <button
+              aria-label="Download OpenSCAD source"
             onClick={handleDownloadSCAD}
             disabled={!sessionId}
-            className="flex items-center gap-1.5 px-2 md:px-3 py-2 text-xs text-[var(--text-muted)] hover:text-[var(--text-secondary)] bg-[var(--bg-elevated)] hover:bg-[var(--bg-card)] border border-[var(--border-subtle)] rounded-lg transition-colors disabled:opacity-40"
+            className="flex items-center justify-center gap-1.5 px-2 md:px-3 py-2 pointer-coarse:min-h-11 pointer-coarse:min-w-11 text-xs text-[var(--text-muted)] hover:text-[var(--text-secondary)] bg-[var(--bg-elevated)] hover:bg-[var(--bg-card)] border border-[var(--border-subtle)] rounded-lg transition-colors disabled:opacity-40"
           >
             <Code2 className="w-3.5 h-3.5" />
             <span className="hidden md:inline">SCAD</span>
           </button>
 
           <button
+              aria-label="New model"
             onClick={() => {
               setPhase('prompt');
               setPrompt('');
@@ -1357,7 +1417,7 @@ export function PromptWorkspace() {
                 setReferenceImageUrl(null);
               }
             }}
-            className="flex items-center gap-1.5 px-2 md:px-3 py-2 text-xs font-medium text-[var(--bg-root)] bg-[var(--accent)] hover:bg-[var(--accent-hover)] rounded-lg transition-all shadow-sm shadow-[var(--accent-glow)]/30"
+            className="flex items-center justify-center gap-1.5 px-2 md:px-3 py-2 pointer-coarse:min-h-11 pointer-coarse:min-w-11 text-xs font-medium text-[var(--bg-root)] bg-[var(--accent)] hover:bg-[var(--accent-hover)] rounded-lg transition-all shadow-sm shadow-[var(--accent-glow)]/30"
             style={{ fontFamily: 'var(--font-heading)' }}
           >
             <Sparkles className="w-3.5 h-3.5" />

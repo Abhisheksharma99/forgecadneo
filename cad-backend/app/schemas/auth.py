@@ -9,17 +9,20 @@ import uuid
 
 
 def _validate_password_strength(password: str) -> str:
-    """Enforce strong password policy."""
+    """Reject weak passwords: 8+ characters and at least 2 of the 4 character classes."""
     if len(password) < 8:
         raise ValueError("Password must be at least 8 characters")
-    if not re.search(r'[A-Z]', password):
-        raise ValueError("Password must contain at least one uppercase letter")
-    if not re.search(r'[a-z]', password):
-        raise ValueError("Password must contain at least one lowercase letter")
-    if not re.search(r'\d', password):
-        raise ValueError("Password must contain at least one digit")
-    if not re.search(r'[!@#$%^&*()_+\-=\[\]{}|;:,.<>?/~`]', password):
-        raise ValueError("Password must contain at least one special character")
+    character_classes = sum([
+        bool(re.search(r'[A-Z]', password)),
+        bool(re.search(r'[a-z]', password)),
+        bool(re.search(r'\d', password)),
+        bool(re.search(r'[!@#$%^&*()_+\-=\[\]{}|;:,.<>?/~`]', password)),
+    ])
+    if character_classes < 2:
+        raise ValueError(
+            "Password is too weak — include at least two of the following: "
+            "uppercase letters, lowercase letters, numbers, special characters"
+        )
     return password
 
 

@@ -98,10 +98,16 @@ export async function authFetch(
         { status: 504, headers: { 'Content-Type': 'application/json' } },
       );
     }
-    // Network errors (offline, DNS failure, etc.)
+    // Network errors (offline, DNS failure, backend down). Note: Response
+    // only accepts status 200-599, so status 0 would throw a RangeError here.
+    const offline = typeof navigator !== 'undefined' && !navigator.onLine;
     return new Response(
-      JSON.stringify({ detail: 'Network error — please check your connection and try again.' }),
-      { status: 0, headers: { 'Content-Type': 'application/json' } },
+      JSON.stringify({
+        detail: offline
+          ? 'You appear to be offline. Please check your internet connection and try again.'
+          : 'Cannot reach the server — please check your connection and try again.',
+      }),
+      { status: 503, headers: { 'Content-Type': 'application/json' } },
     );
   }
 

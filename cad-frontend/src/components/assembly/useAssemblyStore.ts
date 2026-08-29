@@ -8,7 +8,8 @@
  */
 import { create } from 'zustand';
 import * as THREE from 'three';
-import type { AssemblyPart, AssemblyConstraint, AssemblySequenceStep, EasingFunction } from '../../types/assembly';
+import type { AssemblyPart, AssemblyConstraint, AssemblySequenceStep, EasingFunction, PartMotion } from '../../types/assembly';
+import type { Scope } from '../../lib/scadExpr';
 
 // ---- Easing implementations ----
 
@@ -50,6 +51,14 @@ interface AssemblyState {
   explodeProgress: number; // 0 = assembled, 1 = fully exploded
   explodeDistance: number; // multiplier for explosion offset
 
+  // -- Motion simulation (kinematics from // [Motion] annotations) --
+  motions: PartMotion[];
+  motionScope: Scope; // evaluated OpenSCAD parameters, available in motion expressions
+  isMotionPlaying: boolean;
+  motionTime: number; // normalized cycle position t in [0, 1)
+  motionSpeed: number; // cycles per second
+  showMotionTraces: boolean; // draw part trajectory curves (NX motion tracing)
+
   // -- Animation / timeline --
   isPlaying: boolean;
   playbackTime: number; // current time in seconds
@@ -81,6 +90,9 @@ interface AssemblyState {
   // -- Part geometries cache (loaded BufferGeometries) --
   geometries: Record<string, THREE.BufferGeometry>;
 
+  // -- Interference check results (pairs of colliding part ids), null = not run --
+  interferences: [string, string][] | null;
+
   // -- Actions --
   setParts: (parts: AssemblyPart[]) => void;
   addPart: (part: AssemblyPart) => void;
@@ -96,6 +108,15 @@ interface AssemblyState {
 
   setExplodeProgress: (value: number) => void;
   setExplodeDistance: (value: number) => void;
+
+  setMotions: (motions: PartMotion[], scope: Scope) => void;
+  playMotion: () => void;
+  pauseMotion: () => void;
+  setMotionTime: (t: number) => void;
+  setMotionSpeed: (speed: number) => void;
+  toggleMotionTraces: () => void;
+  /** Clear all manual exploded-position overrides (NX "reset explosion") */
+  resetExplodeOverrides: () => void;
 
   play: () => void;
   pause: () => void;
@@ -134,6 +155,8 @@ interface AssemblyState {
   setGeometry: (partId: string, geometry: THREE.BufferGeometry) => void;
   disposeAllGeometries: () => void;
 
+  setInterferences: (pairs: [string, string][] | null) => void;
+
   reset: () => void;
 }
 
@@ -148,6 +171,13 @@ export const useAssemblyStore = create<AssemblyState>()((set, get) => ({
 
   explodeProgress: 0,
   explodeDistance: 1.5,
+
+  motions: [],
+  motionScope: {},
+  isMotionPlaying: false,
+  motionTime: 0,
+  motionSpeed: 0.25,
+  showMotionTraces: false,
 
   isPlaying: false,
   playbackTime: 0,
@@ -173,7 +203,30 @@ export const useAssemblyStore = create<AssemblyState>()((set, get) => ({
 
   geometries: {},
 
-  setParts: (parts) => set({ parts }),
+  interferences: null,
+
+  setParts: (parts) =>
+    set((s) => {
+      Object.values(s.geometries).forEach((geo) => geo.dispose());
+      return {
+        parts,
+        selectedPartId: null,
+        hoveredPartId: null,
+        interactionMode: 'select',
+        explodeProgress: 0,
+        isMotionPlaying: false,
+        motionTime: 0,
+        isPlaying: false,
+        playbackTime: 0,
+        isolatedPartId: null,
+        measurements: [],
+        measurementPending: null,
+        contextMenu: null,
+        annotations: [],
+        geometries: {},
+        interferences: null,
+      };
+    }),
   addPart: (part) => set((s) => ({ parts: [...s.parts, part] })),
   updatePart: (id, updates) =>
     set((s) => ({
@@ -202,6 +255,22 @@ export const useAssemblyStore = create<AssemblyState>()((set, get) => ({
 
   setExplodeProgress: (value) => set({ explodeProgress: Math.max(0, Math.min(1, value)) }),
   setExplodeDistance: (value) => set({ explodeDistance: value }),
+
+  setMotions: (motions, scope) =>
+    set({ motions, motionScope: scope, motionTime: 0, isMotionPlaying: false }),
+  playMotion: () => set({ isMotionPlaying: true }),
+  pauseMotion: () => set({ isMotionPlaying: false }),
+  setMotionTime: (t) => set({ motionTime: ((t % 1) + 1) % 1 }),
+  setMotionSpeed: (speed) => set({ motionSpeed: speed }),
+  toggleMotionTraces: () => set((s) => ({ showMotionTraces: !s.showMotionTraces })),
+  resetExplodeOverrides: () =>
+    set((s) => ({
+      parts: s.parts.map((p) =>
+        p.explodedPosition || p.explodedRotation
+          ? { ...p, explodedPosition: undefined, explodedRotation: undefined }
+          : p,
+      ),
+    })),
 
   play: () => set({ isPlaying: true }),
   pause: () => set({ isPlaying: false }),
@@ -276,6 +345,8 @@ export const useAssemblyStore = create<AssemblyState>()((set, get) => ({
   setGeometry: (partId, geometry) =>
     set((s) => ({ geometries: { ...s.geometries, [partId]: geometry } })),
 
+  setInterferences: (pairs) => set({ interferences: pairs }),
+
   disposeAllGeometries: () => {
     const { geometries } = get();
     Object.values(geometries).forEach((geo) => geo.dispose());
@@ -292,6 +363,11 @@ export const useAssemblyStore = create<AssemblyState>()((set, get) => ({
       hoveredPartId: null,
       interactionMode: 'select',
       explodeProgress: 0,
+      motions: [],
+      motionScope: {},
+      isMotionPlaying: false,
+      motionTime: 0,
+      showMotionTraces: false,
       isPlaying: false,
       playbackTime: 0,
       viewMode: 'solid',
@@ -306,6 +382,7 @@ export const useAssemblyStore = create<AssemblyState>()((set, get) => ({
       contextMenu: null,
       annotations: [],
       geometries: {},
+      interferences: null,
     });
   },
 }));

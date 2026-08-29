@@ -397,7 +397,7 @@ def logout(
             db.commit()
 
     # Clear HTTP-only cookies
-    clear_auth_cookies(response)
+    clear_auth_cookies(response, request=request)
 
     # Log logout activity
     log_activity(db, current_user.id, "logout", "user", current_user.id, request=request)

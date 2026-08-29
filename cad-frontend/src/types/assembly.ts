@@ -40,6 +40,27 @@ export interface AssemblyPart {
   metadata?: Record<string, string | number>;
 }
 
+/**
+ * A kinematic motion applied to a part, driven by a normalized time
+ * parameter `t` in [0, 1) -- one full mechanism cycle per t cycle
+ * (mirrors OpenSCAD's $t animation convention).
+ *
+ * Parsed from `// [Motion]` annotations in AI-generated OpenSCAD:
+ *   // [Motion] crankshaft: rotate axis=[1,0,0] origin=[0,0,30] angle=360*t
+ *   // [Motion] piston: translate axis=[0,0,1] dist=crank_r*cos(360*t)
+ */
+export interface PartMotion {
+  /** Part this motion applies to (AssemblyPart.id) */
+  partId: string;
+  kind: 'rotate' | 'translate';
+  /** Motion axis in model (OpenSCAD, Z-up) coordinates */
+  axis: [number, number, number];
+  /** Pivot point for rotations, in model coordinates */
+  origin: [number, number, number];
+  /** Expression of t: degrees for rotate, mm for translate */
+  expr: string;
+}
+
 export interface AssemblyConstraint {
   /** Unique constraint ID */
   id: string;

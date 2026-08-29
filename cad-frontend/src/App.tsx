@@ -17,6 +17,7 @@ import { CreditsExhaustedModal } from './components/CreditsExhaustedModal';
 import { CommandPalette } from './components/CommandPalette';
 import { KeyboardShortcutsHelp } from './components/KeyboardShortcutsHelp';
 import { CookieConsentBanner } from './components/CookieConsentBanner';
+import { OfflineBanner } from './components/OfflineBanner';
 import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts';
 import { FlipCurtain, registerFlipCallback } from './components/FlipCurtain';
 import { useAppModeStore, type AppMode } from './store/appModeStore';
@@ -175,6 +176,7 @@ function AppShell() {
       <CommandPalette />
       <KeyboardShortcutsHelp isOpen={showShortcutsHelp} onClose={() => setShowShortcutsHelp(false)} />
       <CookieConsentBanner />
+      <OfflineBanner />
       <FlipCurtain
         targetMode={flipTarget}
         onAnimationDone={() => setFlipTarget(null)}

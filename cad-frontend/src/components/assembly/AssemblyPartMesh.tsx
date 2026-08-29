@@ -2,38 +2,42 @@
  * AssemblyPartMesh -- Renders a single part within an assembly.
  *
  * Responsibilities:
- * - Load STL geometry from URL or ArrayBuffer
- * - Apply hover/selection highlighting with emissive glow
- * - Interpolate position smoothly toward animation target (spring-like lerp)
- * - Render wireframe selection outline
- * - Render snap ghost indicator when dragging near assembled position
+ * - Load STL geometry from URL or ArrayBuffer (vertex-merged + crease-aware
+ *   normals for clean shading and cheap raycasting/BVH)
+ * - Register its group with the assemblyRuntime -- per-frame pose animation
+ *   is applied imperatively by AssemblyScene, NOT via React re-renders
+ * - Apply hover/selection/interference highlighting with emissive glow
+ * - Render wireframe selection outline and optional bounding box
  * - Handle click/hover events respecting interaction mode and lock state
- * - Support multiple view modes: solid, xray, wireframe, ghosted
- * - Support color modes: part-color, by-step, by-material, monochrome
- * - Render optional bounding boxes
+ * - Support view modes (solid/xray/wireframe/ghosted) and color modes
  * - Support part isolation (only isolated part renders)
+ *
+ * All children (outline, bbox, tooltip, annotations) live INSIDE the animated
+ * group at local coordinates, so they ride along with zero React involvement.
  */
 import { useRef, useEffect, useState, useMemo, useCallback } from 'react';
-import { useFrame, ThreeEvent } from '@react-three/fiber';
+import { ThreeEvent } from '@react-three/fiber';
 import * as THREE from 'three';
 import { Html } from '@react-three/drei';
 // @ts-ignore
 import { STLLoader } from 'three/examples/jsm/loaders/STLLoader';
+// @ts-ignore
+import { mergeVertices, toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils';
 import { useAssemblyStore } from './useAssemblyStore';
+import { partQuaternion } from './explodeLayout';
+import { registerPartObject, unregisterPartObject } from './assemblyRuntime';
 import { MATERIAL_PRESETS } from '../viewer/useViewerState';
 import type { AssemblyPart } from '../../types/assembly';
-import type { PartAnimationState } from './useAssemblyAnimation';
 
 interface AssemblyPartMeshProps {
   part: AssemblyPart;
-  /** Pre-computed animation state for this frame (from useAssemblyAnimation) */
-  animState?: PartAnimationState;
 }
 
 // Highlight colors
 const HIGHLIGHT = {
   selected: '#e8a23e',
   hovered: '#5ba8f5',
+  interference: '#ef4444',
 } as const;
 
 // Step-based color palette for by-step color mode
@@ -45,9 +49,8 @@ const STEP_COLORS = [
 // Monochrome neutral gray
 const MONOCHROME_COLOR = '#8C8C8C';
 
-// Spring lerp factor -- higher = snappier transitions
-// Using 1 - pow(0.001, delta) produces ~60fps-smooth exponential decay
-const SPRING_FACTOR = 0.001;
+/** Crease angle for normal generation: sharp edges stay sharp, cylinders shade smooth */
+const CREASE_ANGLE = Math.PI / 5;
 
 /**
  * Resolve the base color for a part given the active color mode.
@@ -73,12 +76,12 @@ function resolveBaseColor(
   }
 }
 
-export function AssemblyPartMesh({ part, animState }: AssemblyPartMeshProps) {
-  const meshRef = useRef<THREE.Mesh>(null);
+export function AssemblyPartMesh({ part }: AssemblyPartMeshProps) {
+  const groupRef = useRef<THREE.Group>(null);
   const [geometry, setGeometry] = useState<THREE.BufferGeometry | null>(null);
   const prevGeometryRef = useRef<THREE.BufferGeometry | null>(null);
 
-  // Granular selectors to minimize re-renders
+  // Granular selectors to minimize re-renders (none of these change per-frame)
   const selectedPartId = useAssemblyStore((s) => s.selectedPartId);
   const hoveredPartId = useAssemblyStore((s) => s.hoveredPartId);
   const interactionMode = useAssemblyStore((s) => s.interactionMode);
@@ -86,24 +89,44 @@ export function AssemblyPartMesh({ part, animState }: AssemblyPartMeshProps) {
   const setHoveredPart = useAssemblyStore((s) => s.setHoveredPart);
   const setGeometryInStore = useAssemblyStore((s) => s.setGeometry);
 
-  // New view mode selectors
   const viewMode = useAssemblyStore((s) => s.viewMode);
   const isolatedPartId = useAssemblyStore((s) => s.isolatedPartId);
   const showBoundingBoxes = useAssemblyStore((s) => s.showBoundingBoxes);
   const colorMode = useAssemblyStore((s) => s.colorMode);
+  const interferences = useAssemblyStore((s) => s.interferences);
 
   const isSelected = selectedPartId === part.id;
   const isHovered = hoveredPartId === part.id;
   const isOtherSelected = selectedPartId !== null && !isSelected;
+  const isInterfering = useMemo(
+    () => (interferences ?? []).some(([a, b]) => a === part.id || b === part.id),
+    [interferences, part.id],
+  );
 
   // ---- Load STL geometry ----
   useEffect(() => {
     const loader = new STLLoader();
 
-    const processGeometry = (geo: THREE.BufferGeometry) => {
-      geo.computeVertexNormals();
+    const processGeometry = (raw: THREE.BufferGeometry) => {
+      // NOTE: do NOT center() -- parts are compiled in module-local coordinates
+      // and positioned by their assembly transform; re-centering each part on
+      // its own centroid destroys part-to-part alignment.
+      //
+      // STL triangles duplicate every vertex; merge them (huge win for memory,
+      // raycasting and BVH queries), then rebuild crease-aware normals so
+      // cylinders shade smooth while box edges stay sharp.
+      let geo: THREE.BufferGeometry;
+      try {
+        const merged = mergeVertices(raw, 1e-4);
+        const creased = toCreasedNormals(merged, CREASE_ANGLE);
+        if (creased !== merged) merged.dispose();
+        raw.dispose();
+        geo = creased;
+      } catch {
+        raw.computeVertexNormals();
+        geo = raw;
+      }
       geo.computeBoundingBox();
-      geo.center();
 
       // Dispose previous geometry
       if (prevGeometryRef.current) {
@@ -117,12 +140,10 @@ export function AssemblyPartMesh({ part, animState }: AssemblyPartMeshProps) {
     if (typeof part.stlSource === 'string') {
       loader.load(part.stlSource, processGeometry);
     } else if (part.stlSource instanceof ArrayBuffer) {
-      const geo = loader.parse(part.stlSource);
-      processGeometry(geo);
+      processGeometry(loader.parse(part.stlSource));
     } else if (ArrayBuffer.isView(part.stlSource)) {
       // Handle Uint8Array / typed array views from worker postMessage
-      const geo = loader.parse(part.stlSource.buffer);
-      processGeometry(geo);
+      processGeometry(loader.parse(part.stlSource.buffer));
     }
 
     return () => {
@@ -133,33 +154,26 @@ export function AssemblyPartMesh({ part, animState }: AssemblyPartMeshProps) {
     };
   }, [part.stlSource, part.id, setGeometryInStore]);
 
-  // ---- Compute target position from animation state or part definition ----
-  const targetPosition = useMemo(() => {
-    if (animState) return animState.position;
-    return new THREE.Vector3(...part.assembledPosition);
-  }, [animState, part.assembledPosition]);
+  // ---- Register the animated group with the runtime ----
+  useEffect(() => {
+    const group = groupRef.current;
+    if (!group || !geometry) return;
 
-  const targetRotation = useMemo(() => {
-    if (animState) return animState.rotation;
-    return new THREE.Euler(...part.assembledRotation);
-  }, [animState, part.assembledRotation]);
+    // Start at the assembled pose so parts don't fly in from the origin
+    group.position.set(...part.assembledPosition);
+    group.quaternion.copy(partQuaternion(part));
 
-  // ---- Smooth spring animation toward target ----
-  useFrame((_, delta) => {
-    if (!meshRef.current) return;
-
-    // Exponential decay lerp for smooth, frame-rate-independent motion
-    const lerpFactor = 1 - Math.pow(SPRING_FACTOR, delta);
-    meshRef.current.position.lerp(targetPosition, lerpFactor);
-
-    const targetQuat = new THREE.Quaternion().setFromEuler(targetRotation);
-    meshRef.current.quaternion.slerp(targetQuat, lerpFactor);
-  });
+    registerPartObject(part.id, group);
+    return () => unregisterPartObject(part.id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [part.id, geometry]);
 
   // ---- Material computation ----
   const materialProps = useMemo(() => {
     const preset = MATERIAL_PRESETS[part.materialPreset || 'default'];
-    const baseColor = resolveBaseColor(part, colorMode);
+    const baseColor = isInterfering
+      ? HIGHLIGHT.interference
+      : resolveBaseColor(part, colorMode);
 
     // ---- View mode: wireframe ----
     if (viewMode === 'wireframe') {
@@ -222,7 +236,7 @@ export function AssemblyPartMesh({ part, animState }: AssemblyPartMeshProps) {
       };
     }
 
-    // ---- View mode: solid (default / existing behavior) ----
+    // ---- View mode: solid (default) ----
     if (isSelected) {
       return {
         type: 'standard' as const,
@@ -245,6 +259,19 @@ export function AssemblyPartMesh({ part, animState }: AssemblyPartMeshProps) {
         opacity: 1,
         emissive: HIGHLIGHT.hovered,
         emissiveIntensity: 0.1,
+        depthWrite: true,
+      };
+    }
+
+    if (isInterfering) {
+      return {
+        type: 'standard' as const,
+        color: baseColor,
+        metalness: preset.metalness,
+        roughness: preset.roughness,
+        opacity: 1,
+        emissive: HIGHLIGHT.interference,
+        emissiveIntensity: 0.25,
         depthWrite: true,
       };
     }
@@ -272,13 +299,13 @@ export function AssemblyPartMesh({ part, animState }: AssemblyPartMeshProps) {
       emissiveIntensity: 0,
       depthWrite: true,
     };
-  }, [part.materialPreset, part.color, part.opacity, part.assemblyStep, isSelected, isHovered, isOtherSelected, viewMode, colorMode]);
+  }, [part.materialPreset, part.color, part.opacity, part.assemblyStep, isSelected, isHovered, isOtherSelected, isInterfering, viewMode, colorMode]);
 
-  // ---- Bounding box geometry (computed from part geometry) ----
+  // ---- Bounding box geometry (local coords -- rides the animated group) ----
   const boundingBoxLines = useMemo(() => {
     if (!showBoundingBoxes || !geometry) return null;
 
-    geometry.computeBoundingBox();
+    if (!geometry.boundingBox) geometry.computeBoundingBox();
     const bb = geometry.boundingBox;
     if (!bb) return null;
 
@@ -320,15 +347,22 @@ export function AssemblyPartMesh({ part, animState }: AssemblyPartMeshProps) {
     [annotations, part.id],
   );
 
-  // ---- Bounding box dimensions for tooltip ----
-  const dimensions = useMemo(() => {
+  // ---- Local anchor points derived from the geometry bbox ----
+  const anchors = useMemo(() => {
     if (!geometry) return null;
-    geometry.computeBoundingBox();
+    if (!geometry.boundingBox) geometry.computeBoundingBox();
     const bb = geometry.boundingBox;
     if (!bb) return null;
     const size = new THREE.Vector3();
     bb.getSize(size);
-    return { x: size.x.toFixed(1), y: size.y.toFixed(1), z: size.z.toFixed(1) };
+    const center = new THREE.Vector3();
+    bb.getCenter(center);
+    return {
+      dimensions: { x: size.x.toFixed(1), y: size.y.toFixed(1), z: size.z.toFixed(1) },
+      // Tooltip floats above the part top (model +Z = world up)
+      tooltip: [center.x, center.y, bb.max.z + 8] as [number, number, number],
+      annotation: [bb.max.x + 8, center.y, bb.max.z] as [number, number, number],
+    };
   }, [geometry]);
 
   // ---- Interaction handlers ----
@@ -405,14 +439,13 @@ export function AssemblyPartMesh({ part, animState }: AssemblyPartMeshProps) {
   const isTransparent = materialProps.type === 'standard' && materialProps.opacity < 1;
 
   return (
-    <group>
+    // The runtime animates this group's position/quaternion directly.
+    <group ref={groupRef}>
       {/* Main mesh */}
       <mesh
-        ref={meshRef}
         geometry={geometry}
         castShadow
         receiveShadow
-        rotation={[-Math.PI / 2, 0, 0]}
         onClick={handleClick}
         onDoubleClick={handleDoubleClick}
         onContextMenu={handleContextMenu}
@@ -444,8 +477,6 @@ export function AssemblyPartMesh({ part, animState }: AssemblyPartMeshProps) {
       {isSelected && viewMode !== 'wireframe' && (
         <mesh
           geometry={geometry}
-          position={targetPosition}
-          rotation={[-Math.PI / 2, 0, 0]}
           scale={[1.005, 1.005, 1.005]}
         >
           <meshBasicMaterial
@@ -460,11 +491,7 @@ export function AssemblyPartMesh({ part, animState }: AssemblyPartMeshProps) {
 
       {/* Bounding box wireframe */}
       {boundingBoxLines && (
-        <lineSegments
-          geometry={boundingBoxLines}
-          position={targetPosition}
-          rotation={[-Math.PI / 2, 0, 0]}
-        >
+        <lineSegments geometry={boundingBoxLines}>
           <lineBasicMaterial
             color={isSelected ? HIGHLIGHT.selected : '#666666'}
             transparent
@@ -474,9 +501,9 @@ export function AssemblyPartMesh({ part, animState }: AssemblyPartMeshProps) {
       )}
 
       {/* Hover tooltip -- floating card on hover */}
-      {isHovered && !isSelected && dimensions && (
+      {isHovered && !isSelected && anchors && (
         <Html
-          position={[targetPosition.x, targetPosition.y + 20, targetPosition.z]}
+          position={anchors.tooltip}
           center
           style={{ pointerEvents: 'none', zIndex: 50 }}
         >
@@ -492,7 +519,7 @@ export function AssemblyPartMesh({ part, animState }: AssemblyPartMeshProps) {
             <div className="text-[11px] font-medium text-white/90 mb-0.5">{part.name}</div>
             <div className="flex items-center gap-3 text-[9px] text-white/50">
               <span>Step {part.assemblyStep}</span>
-              <span>{dimensions.x} x {dimensions.y} x {dimensions.z} mm</span>
+              <span>{anchors.dimensions.x} x {anchors.dimensions.y} x {anchors.dimensions.z} mm</span>
               {part.materialPreset && part.materialPreset !== 'default' && (
                 <span className="capitalize">{part.materialPreset}</span>
               )}
@@ -502,13 +529,13 @@ export function AssemblyPartMesh({ part, animState }: AssemblyPartMeshProps) {
       )}
 
       {/* Part annotations -- floating notes pinned to the part */}
-      {partAnnotations.map((ann, idx) => (
+      {partAnnotations.map((ann, idx) => anchors && (
         <Html
           key={ann.id}
           position={[
-            targetPosition.x + 15,
-            targetPosition.y + 10 + idx * 18,
-            targetPosition.z,
+            anchors.annotation[0],
+            anchors.annotation[1],
+            anchors.annotation[2] + idx * 18,
           ]}
           style={{ pointerEvents: 'none', zIndex: 40 }}
         >

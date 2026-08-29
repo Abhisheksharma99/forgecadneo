@@ -15,9 +15,17 @@ export { AssemblyMeasurement } from './AssemblyMeasurement';
 export { useAssemblyStore, EASING_FUNCTIONS, computeExplodedPosition } from './useAssemblyStore';
 export type { InteractionMode } from './useAssemblyStore';
 
-// Animation
-export { useAssemblyAnimation } from './useAssemblyAnimation';
-export type { PartAnimationState } from './useAssemblyAnimation';
+// Animation runtime (imperative, no per-frame React)
+export {
+  compileMotions,
+  computePartPose,
+  registerPartObject,
+  unregisterPartObject,
+  getPartObject,
+} from './assemblyRuntime';
+export type { PartPose, CompiledMotion } from './assemblyRuntime';
+export { computeExplodeLayout } from './explodeLayout';
+export type { ExplodeEntry } from './explodeLayout';
 
 // Constraints
 export { solveConstraints, buildDependencyGraph, generateAssemblySteps } from './constraints';

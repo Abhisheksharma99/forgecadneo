@@ -1,9 +1,14 @@
 /**
  * useAssemblyCompiler -- Compiles each assembly part separately via WASM OpenSCAD.
  *
- * Takes a ParsedAssembly and sequentially compiles each part's compileCode
- * through the OpenSCAD WASM worker. Results are stored in the assembly store
- * as ViewerAssemblyPart objects ready for the AssemblyViewer.
+ * Takes a ParsedAssembly and compiles each part's compileCode through OpenSCAD
+ * WASM workers. Optimized for the browser:
+ * - Identical compileCode is compiled ONCE (repeated module instances like
+ *   two pistons or four hinge knuckles share a single compile + STL buffer)
+ * - Unique parts compile in PARALLEL through a small worker pool (WASM
+ *   instances are memory-heavy, so concurrency is capped)
+ *
+ * Results are stored in the assembly store as ViewerAssemblyPart objects.
  */
 import { useCallback, useRef } from 'react';
 import { useAssemblyStore } from '../components/assembly/useAssemblyStore';
@@ -25,14 +30,34 @@ export function useAssemblyCompiler() {
   const compileAssembly = useCallback(
     async (parsed: ParsedAssembly): Promise<AssemblyPart[]> => {
       const gen = ++generationRef.current;
-      const viewerParts: AssemblyPart[] = [];
 
+      // Dedupe: repeated instances of the same module share one compile
+      const uniqueCodes = [...new Set(parsed.parts.map((p) => p.compileCode))];
+      const results = new Map<string, ArrayBuffer | null>();
+
+      const concurrency = Math.min(
+        3,
+        Math.max(1, (navigator.hardwareConcurrency || 4) - 1),
+        uniqueCodes.length,
+      );
+
+      let nextIndex = 0;
+      const workerLoop = async () => {
+        while (nextIndex < uniqueCodes.length) {
+          const code = uniqueCodes[nextIndex++];
+          // Bail out if a newer compilation has started
+          if (generationRef.current !== gen) return;
+          results.set(code, await compilePartCode(code));
+        }
+      };
+      await Promise.all(Array.from({ length: concurrency }, workerLoop));
+
+      if (generationRef.current !== gen) return [];
+
+      const viewerParts: AssemblyPart[] = [];
       for (let i = 0; i < parsed.parts.length; i++) {
         const part = parsed.parts[i];
-        // Bail out if a newer compilation has started
-        if (generationRef.current !== gen) return [];
-
-        const stlData = await compilePartCode(part.compileCode);
+        const stlData = results.get(part.compileCode);
         if (stlData) {
           viewerParts.push(toViewerPart(part, stlData));
         } else {

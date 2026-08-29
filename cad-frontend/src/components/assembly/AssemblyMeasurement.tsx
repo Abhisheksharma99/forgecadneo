@@ -72,7 +72,7 @@ export function AssemblyMeasurement() {
 
             {/* Distance label */}
             <Html
-              position={[m.midpoint.x, m.midpoint.y + 5, m.midpoint.z]}
+              position={[m.midpoint.x, m.midpoint.y, m.midpoint.z + 5]}
               center
               style={{ pointerEvents: 'none' }}
             >

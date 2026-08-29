@@ -6,7 +6,8 @@
  *
  * Outputs ParsedAssembly which can be fed into the assembly compiler and viewer.
  */
-import type { AssemblyPart as ViewerAssemblyPart } from '../types/assembly';
+import type { AssemblyPart as ViewerAssemblyPart, PartMotion } from '../types/assembly';
+import { buildScope, evaluateExpr, compileExpr, type Scope } from './scadExpr';
 
 export interface ParsedPart {
   id: string;
@@ -28,6 +29,10 @@ export interface ParsedAssembly {
   parts: ParsedPart[];
   parameterBlock: string;
   originalCode: string;
+  /** Kinematic motions parsed from `// [Motion]` annotations */
+  motions: PartMotion[];
+  /** Evaluated top-level parameters -- scope for motion expressions */
+  paramScope: Scope;
 }
 
 const PART_COLORS = [
@@ -46,25 +51,26 @@ export function parseAssembly(code: string): ParsedAssembly {
     parts: [],
     parameterBlock: '',
     originalCode: code,
+    motions: [],
+    paramScope: {},
   };
 
   if (!code || !code.trim()) return result;
 
   const parameterBlock = extractParameterBlock(code);
   result.parameterBlock = parameterBlock;
+  const scope = buildScope(parameterBlock);
+  result.paramScope = scope;
 
   const modules = extractModules(code);
   if (modules.length < 2) return result;
 
-  const assemblyCalls = extractAssemblyCalls(code, modules);
+  const assemblyCalls = extractAssemblyCalls(code, modules, scope);
   if (assemblyCalls.length < 2) return result;
 
   result.isAssembly = true;
   let stepCounter = 0;
   const moduleInstanceCounts: Record<string, number> = {};
-
-  // Include ALL module definitions so inter-module dependencies resolve
-  const allModuleCode = modules.map((m) => m.code).join('\n\n');
 
   for (const call of assemblyCalls) {
     const mod = modules.find((m) => m.name === call.moduleName);
@@ -80,12 +86,16 @@ export function parseAssembly(code: string): ParsedAssembly {
     const displayName = moduleNameToDisplay(call.moduleName) +
       (instanceIndex > 0 ? ` #${instanceIndex + 1}` : '');
 
-    // Include ALL module definitions so inter-module calls work.
-    // The called module's own call at the bottom renders just that part.
+    // Include ONLY this module's definition (and any it depends on) to avoid
+    // duplicate geometry when modules internally call other modules.
+    // We include the target module plus any modules it references.
+    const dependentModules = getDependentModules(mod.name, modules);
+    const moduleCode = dependentModules.map((m) => m.code).join('\n\n');
+
     const compileCode = [
       parameterBlock,
       '',
-      allModuleCode,
+      moduleCode,
       '',
       call.callStatement,
     ].join('\n');
@@ -104,6 +114,8 @@ export function parseAssembly(code: string): ParsedAssembly {
 
     stepCounter++;
   }
+
+  result.motions = extractMotions(code, result.parts, scope);
 
   return result;
 }
@@ -190,7 +202,7 @@ function extractModules(code: string): ModuleDefinition[] {
   return modules;
 }
 
-function extractAssemblyCalls(code: string, modules: ModuleDefinition[]): AssemblyCall[] {
+function extractAssemblyCalls(code: string, modules: ModuleDefinition[], scope: Scope): AssemblyCall[] {
   if (modules.length === 0) return [];
 
   const lastModule = modules[modules.length - 1];
@@ -211,15 +223,17 @@ function extractAssemblyCalls(code: string, modules: ModuleDefinition[]): Assemb
     const trimmed = line.trim();
     if (!trimmed || trimmed.startsWith('//') || trimmed.startsWith('/*')) continue;
 
-    const transforms = parseTransforms(trimmed);
+    const transforms = parseTransforms(trimmed, scope);
 
-    // Match module calls with any arguments (including empty parens).
-    // Captures: module_name(), module_name(arg), module_name(a, b, c)
-    const callMatch = trimmed.match(/([\w]+)\s*\(([^)]*)\)\s*;/);
+    // Match module calls with or without parentheses.
+    // Captures: module_name(), module_name(arg), module_name(a, b, c) OR module_name;
+    const callMatch = trimmed.match(/([\w]+)\s*(?:\(([^)]*)\))?\s*;/);
 
     if (callMatch && moduleNames.has(callMatch[1])) {
       const moduleName = callMatch[1];
-      const fullCall = `${moduleName}(${callMatch[2]});`;
+      // Ensure parentheses are present in the call statement
+      const args = callMatch[2] ?? '';
+      const fullCall = `${moduleName}(${args});`;
 
       calls.push({
         moduleName,
@@ -237,35 +251,81 @@ function extractAssemblyCalls(code: string, modules: ModuleDefinition[]): Assemb
   return calls;
 }
 
-function parseTransforms(line: string): { position: [number, number, number]; rotation: [number, number, number] } {
+function parseTransforms(line: string, scope: Scope): { position: [number, number, number]; rotation: [number, number, number] } {
   const position: [number, number, number] = [0, 0, 0];
   const rotation: [number, number, number] = [0, 0, 0];
 
   for (const m of line.matchAll(/translate\s*\(\s*\[\s*([^,\]]+)\s*,\s*([^,\]]+)\s*,\s*([^,\]]+)\s*\]\s*\)/g)) {
-    position[0] += evalNum(m[1]);
-    position[1] += evalNum(m[2]);
-    position[2] += evalNum(m[3]);
+    position[0] += evaluateExpr(m[1], scope);
+    position[1] += evaluateExpr(m[2], scope);
+    position[2] += evaluateExpr(m[3], scope);
   }
 
   for (const m of line.matchAll(/rotate\s*\(\s*\[\s*([^,\]]+)\s*,\s*([^,\]]+)\s*,\s*([^,\]]+)\s*\]\s*\)/g)) {
-    rotation[0] += evalNum(m[1]);
-    rotation[1] += evalNum(m[2]);
-    rotation[2] += evalNum(m[3]);
+    rotation[0] += evaluateExpr(m[1], scope);
+    rotation[1] += evaluateExpr(m[2], scope);
+    rotation[2] += evaluateExpr(m[3], scope);
   }
 
   return { position, rotation };
 }
 
-function evalNum(expr: string): number {
-  const trimmed = expr.trim();
-  const num = parseFloat(trimmed);
-  if (!isNaN(num)) return num;
-  try {
-    if (/^[\d\s.+\-*/()]+$/.test(trimmed)) {
-      return Function(`"use strict"; return (${trimmed});`)() as number;
+/**
+ * Extract `// [Motion]` annotations. Syntax (one per line):
+ *
+ *   // [Motion] crankshaft: rotate axis=[1,0,0] origin=[0,0,crank_z] angle=360*t
+ *   // [Motion] piston: translate axis=[0,0,1] dist=crank_r*cos(360*t)
+ *   // [Motion] hinge_knuckle#2: rotate axis=[0,1,0] origin=[0,0,0] angle=45*sin(360*t)
+ *
+ * A bare module name applies to every instance of that module; `name#N`
+ * targets the Nth instance (matching the `moduleName_N` part id scheme).
+ */
+function extractMotions(code: string, parts: ParsedPart[], scope: Scope): PartMotion[] {
+  const motions: PartMotion[] = [];
+  const linePattern = /\/\/\s*\[Motion\]\s*([\w]+)(?:#(\d+))?\s*:\s*(rotate|translate)\s+(.*)/g;
+
+  for (const m of code.matchAll(linePattern)) {
+    const [, moduleName, instanceStr, kind, rest] = m;
+
+    const axis = parseVectorAttr(rest, 'axis', scope);
+    if (!axis || (axis[0] === 0 && axis[1] === 0 && axis[2] === 0)) continue;
+
+    const origin = parseVectorAttr(rest, 'origin', scope) ?? [0, 0, 0];
+
+    const exprMatch = rest.match(kind === 'rotate' ? /angle\s*=\s*(.+?)\s*$/ : /dist\s*=\s*(.+?)\s*$/);
+    if (!exprMatch) continue;
+    const expr = exprMatch[1].trim();
+    // Validate the expression compiles (with t available)
+    if (!compileExpr(expr)) continue;
+
+    const targets = parts.filter((p) => {
+      if (p.moduleName !== moduleName) return false;
+      if (instanceStr) return p.instanceIndex === parseInt(instanceStr, 10) - 1;
+      return true;
+    });
+
+    for (const target of targets) {
+      motions.push({
+        partId: target.id,
+        kind: kind as 'rotate' | 'translate',
+        axis,
+        origin,
+        expr,
+      });
     }
-  } catch { /* ignore */ }
-  return 0;
+  }
+
+  return motions;
+}
+
+function parseVectorAttr(text: string, name: string, scope: Scope): [number, number, number] | null {
+  const m = text.match(new RegExp(`${name}\\s*=\\s*\\[\\s*([^,\\]]+)\\s*,\\s*([^,\\]]+)\\s*,\\s*([^,\\]]+)\\s*\\]`));
+  if (!m) return null;
+  return [
+    evaluateExpr(m[1], scope),
+    evaluateExpr(m[2], scope),
+    evaluateExpr(m[3], scope),
+  ];
 }
 
 function addVec3(a: [number, number, number], b: [number, number, number]): [number, number, number] {
@@ -279,4 +339,42 @@ function moduleNameToDisplay(name: string): string {
     .split(' ')
     .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
     .join(' ');
+}
+
+/**
+ * Find modules that the target module depends on (calls internally).
+ * Returns the target module plus any modules it calls, recursively.
+ */
+function getDependentModules(targetName: string, modules: ModuleDefinition[]): ModuleDefinition[] {
+  const target = modules.find((m) => m.name === targetName);
+  if (!target) return [];
+
+  const moduleNames = new Set(modules.map((m) => m.name));
+  const dependencies = new Set<string>();
+  const visited = new Set<string>();
+
+  function collectDeps(moduleName: string) {
+    if (visited.has(moduleName)) return;
+    visited.add(moduleName);
+
+    const mod = modules.find((m) => m.name === moduleName);
+    if (!mod) return;
+
+    dependencies.add(moduleName);
+
+    // Find module calls inside this module's code
+    const callPattern = new RegExp(`\\b([\\w]+)\\s*\\([^)]*\\)\\s*;`, 'g');
+    let match;
+    while ((match = callPattern.exec(mod.code)) !== null) {
+      const calledName = match[1];
+      if (moduleNames.has(calledName) && calledName !== moduleName) {
+        collectDeps(calledName);
+      }
+    }
+  }
+
+  collectDeps(targetName);
+
+  // Return in order of definition (earlier modules first)
+  return modules.filter((m) => dependencies.has(m.name));
 }

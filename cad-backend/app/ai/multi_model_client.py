@@ -515,23 +515,25 @@ def _convert_pdf_to_png(pdf_path: str) -> str:
     Returns the path to the generated PNG.
     """
     doc = _open_pdf_checked(pdf_path)
-    page = doc[0]
-    # Page dimensions are in PDF points (1 pt = 1/72 inch)
-    page_w = page.get_width()
-    page_h = page.get_height()
-    # Render at 2x resolution for engineering drawing clarity
-    # Cap at 4000px on longest side to avoid oversized images
-    zoom = 2.0
-    if max(page_w * zoom, page_h * zoom) > 4000:
-        zoom = 4000.0 / max(page_w, page_h)
-    bitmap = page.render(scale=zoom)
-    pil_image = bitmap.to_pil()
-    png_path = pdf_path.rsplit(".", 1)[0] + ".png"
-    pil_image.save(png_path)
-    rendered_w, rendered_h = pil_image.size
-    doc.close()
-    print(f"[PDF] Converted {pdf_path} → {png_path} ({rendered_w}x{rendered_h})")
-    return png_path
+    try:
+        page = doc[0]
+        # Page dimensions are in PDF points (1 pt = 1/72 inch)
+        page_w = page.get_width()
+        page_h = page.get_height()
+        # Render at 2x resolution for engineering drawing clarity
+        # Cap at 4000px on longest side to avoid oversized images
+        zoom = 2.0
+        if max(page_w * zoom, page_h * zoom) > 4000:
+            zoom = 4000.0 / max(page_w, page_h)
+        bitmap = page.render(scale=zoom)
+        pil_image = bitmap.to_pil()
+        png_path = pdf_path.rsplit(".", 1)[0] + ".png"
+        pil_image.save(png_path)
+        rendered_w, rendered_h = pil_image.size
+        print(f"[PDF] Converted {pdf_path} → {png_path} ({rendered_w}x{rendered_h})")
+        return png_path
+    finally:
+        doc.close()
 
 
 def extract_pdf_vector_context(pdf_path: str) -> Optional[str]:
@@ -598,8 +600,17 @@ def encode_image(image_path: str) -> tuple:
 
     # Convert PDF to PNG before encoding
     if ext == ".pdf":
-        image_path = _convert_pdf_to_png(image_path)
-        ext = ".png"
+        try:
+            image_path = _convert_pdf_to_png(image_path)
+            ext = ".png"
+        except Exception as e:
+            # If PDF conversion fails, fall back to trying to read as-is
+            # This handles corrupted PDFs or unsupported formats gracefully
+            print(f"[PDF] Conversion failed for {image_path}: {e}")
+            raise ValueError(
+                "Failed to process PDF. The file may be corrupted or in an unsupported format. "
+                "Please upload a PNG/JPG image of the drawing instead."
+            )
 
     media_types = {
         ".png": "image/png",
@@ -781,27 +792,34 @@ def build_vision_message(
 
     # Add primary image
     if image_path and os.path.exists(image_path):
-        image_data, media_type = encode_image(image_path)
-        image_blocks.append({
-            "type": "image_url",
-            "image_url": {
-                "url": f"data:{media_type};base64,{image_data}",
-                "detail": "auto",
-            },
-        })
+        try:
+            image_data, media_type = encode_image(image_path)
+            image_blocks.append({
+                "type": "image_url",
+                "image_url": {
+                    "url": f"data:{media_type};base64,{image_data}",
+                    "detail": "auto",
+                },
+            })
+        except ValueError as e:
+            # Image conversion failed — log and continue with text only
+            print(f"[vision] Skipping image {image_path}: {e}")
 
     # Add additional images
     if additional_images:
         for img_path in additional_images:
             if os.path.exists(img_path):
-                img_data, img_mime = encode_image(img_path)
-                image_blocks.append({
-                    "type": "image_url",
-                    "image_url": {
-                        "url": f"data:{img_mime};base64,{img_data}",
-                        "detail": "auto",
-                    },
-                })
+                try:
+                    img_data, img_mime = encode_image(img_path)
+                    image_blocks.append({
+                        "type": "image_url",
+                        "image_url": {
+                            "url": f"data:{img_mime};base64,{img_data}",
+                            "detail": "auto",
+                        },
+                    })
+                except ValueError as e:
+                    print(f"[vision] Skipping additional image {img_path}: {e}")
 
     # Add "Reference images" label + images AFTER text (matches NeoCad)
     if image_blocks:

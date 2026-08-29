@@ -12,7 +12,7 @@
  * or pass an assemblyDef prop and this component will hydrate the store.
  */
 import { useEffect, useState, useCallback, useRef } from 'react';
-import { Canvas } from '@react-three/fiber';
+import { Canvas, useThree } from '@react-three/fiber';
 import {
   OrbitControls,
   Grid,
@@ -23,7 +23,7 @@ import {
 import * as THREE from 'three';
 import { AssemblyScene } from './AssemblyScene';
 import { AssemblySectionCut } from './AssemblySectionCut';
-import { AssemblyMeasurement } from './AssemblyMeasurement';
+import { partQuaternion } from './explodeLayout';
 import { AssemblyTreePanel } from './panels/AssemblyTreePanel';
 import { AssemblyTimelinePanel } from './panels/AssemblyTimelinePanel';
 import { AssemblyToolbarEnhanced } from './panels/AssemblyToolbarEnhanced';
@@ -41,6 +41,52 @@ interface AssemblyViewerProps {
   assemblyDef?: AssemblyDefinition;
 }
 
+/**
+ * Bridges store changes to the demand-mode frameloop: ANY assembly state
+ * change (selection, explode slider, view mode, motion play...) requests a
+ * frame. Continuous animation frames are self-sustained by AssemblyScene's
+ * loop, so an idle viewer renders nothing at all.
+ */
+function InvalidateOnStoreChange() {
+  const invalidate = useThree((s) => s.invalidate);
+  useEffect(
+    () => useAssemblyStore.subscribe(() => invalidate()),
+    [invalidate],
+  );
+  return null;
+}
+
+/**
+ * Always-on clash detection: once every part's geometry is loaded, run the
+ * BVH interference check automatically (AutoCAD makes you invoke INTERFERE
+ * by hand; here every generated assembly is verified the moment it renders).
+ * setParts() resets results to null, so each new compile re-checks once.
+ */
+function useAutoInterferenceCheck() {
+  const parts = useAssemblyStore((s) => s.parts);
+  const geometries = useAssemblyStore((s) => s.geometries);
+  const interferences = useAssemblyStore((s) => s.interferences);
+
+  useEffect(() => {
+    if (interferences !== null || parts.length < 2) return;
+    const allLoaded = parts.every((p) => geometries[p.id]);
+    if (!allLoaded) return;
+
+    // Defer off the render path -- BVH builds can take ~100ms on big parts
+    const timer = setTimeout(async () => {
+      const { checkInterference } = await import('./interference');
+      const store = useAssemblyStore.getState();
+      if (store.interferences !== null) return; // user beat us to it
+      const pairs = checkInterference(store.parts, store.geometries);
+      store.setInterferences(pairs);
+      if (pairs.length > 0) {
+        console.warn('[Assembly] Interference detected:', pairs);
+      }
+    }, 150);
+    return () => clearTimeout(timer);
+  }, [parts, geometries, interferences]);
+}
+
 export function AssemblyViewer({ assemblyDef }: AssemblyViewerProps) {
   const interactionMode = useAssemblyStore((s) => s.interactionMode);
   const selectedPartId = useAssemblyStore((s) => s.selectedPartId);
@@ -51,6 +97,52 @@ export function AssemblyViewer({ assemblyDef }: AssemblyViewerProps) {
   const reset = useAssemblyStore((s) => s.reset);
 
   const orbitControlsRef = useRef<OrbitControlsImpl>(null);
+
+  // Automatic clash detection on every freshly compiled assembly
+  useAutoInterferenceCheck();
+
+  // ---- Auto-fit camera: frame the whole assembly once geometry loads ----
+  const allParts = useAssemblyStore((s) => s.parts);
+  const geometries = useAssemblyStore((s) => s.geometries);
+  const fittedKeyRef = useRef('');
+  useEffect(() => {
+    const controls = orbitControlsRef.current;
+    if (allParts.length === 0 || !controls) return;
+    const key = allParts.map((p) => p.id).join('|');
+    if (fittedKeyRef.current === key) return;
+    if (!allParts.every((p) => geometries[p.id])) return;
+    fittedKeyRef.current = key;
+
+    // Assembly bounds in model coords
+    const box = new THREE.Box3();
+    const tmp = new THREE.Box3();
+    const mat = new THREE.Matrix4();
+    const unit = new THREE.Vector3(1, 1, 1);
+    for (const p of allParts) {
+      const geo = geometries[p.id];
+      if (!geo.boundingBox) geo.computeBoundingBox();
+      if (!geo.boundingBox) continue;
+      mat.compose(new THREE.Vector3(...p.assembledPosition), partQuaternion(p), unit);
+      tmp.copy(geo.boundingBox).applyMatrix4(mat);
+      box.union(tmp);
+    }
+    if (box.isEmpty()) return;
+
+    const centerModel = box.getCenter(new THREE.Vector3());
+    const radius = box.getBoundingSphere(new THREE.Sphere()).radius;
+    // Model (Z-up) -> world (Y-up): the scene group rotates -PI/2 about X
+    const target = new THREE.Vector3(centerModel.x, centerModel.z, -centerModel.y);
+
+    const camera = controls.object as THREE.PerspectiveCamera;
+    const fov = (camera.fov * Math.PI) / 180;
+    const dist = Math.max((radius / Math.tan(fov / 2)) * 1.3, 50);
+    controls.target.copy(target);
+    camera.position
+      .copy(target)
+      .addScaledVector(new THREE.Vector3(-1, 0.8, 1).normalize(), dist);
+    camera.updateProjectionMatrix();
+    controls.update();
+  }, [allParts, geometries]);
 
   // Panel visibility state
   const [showTree, setShowTree] = useState(true);
@@ -78,7 +170,13 @@ export function AssemblyViewer({ assemblyDef }: AssemblyViewerProps) {
       bb.getSize(size);
       const maxDim = Math.max(size.x, size.y, size.z);
 
-      const target = new THREE.Vector3(...part.assembledPosition);
+      // Part centroid in model (Z-up) coords, then into world (Y-up) space --
+      // the scene group applies rotation [-PI/2, 0, 0].
+      const centroid = bb
+        .getCenter(new THREE.Vector3())
+        .applyQuaternion(partQuaternion(part))
+        .add(new THREE.Vector3(...part.assembledPosition));
+      const target = new THREE.Vector3(centroid.x, centroid.z, -centroid.y);
       const controls = orbitControlsRef.current;
 
       // Animate to target
@@ -210,7 +308,13 @@ export function AssemblyViewer({ assemblyDef }: AssemblyViewerProps) {
     >
       <Canvas
         shadows
-        gl={{ preserveDrawingBuffer: true, localClippingEnabled: true }}
+        frameloop="demand"
+        dpr={[1, 2]}
+        gl={{
+          preserveDrawingBuffer: true,
+          localClippingEnabled: true,
+          powerPreference: 'high-performance',
+        }}
         camera={{
           position: [-150, 150, 150],
           fov: 45,
@@ -219,6 +323,7 @@ export function AssemblyViewer({ assemblyDef }: AssemblyViewerProps) {
         }}
       >
         <color attach="background" args={['#3B3B3B']} />
+        <InvalidateOnStoreChange />
 
         {/* Lighting -- matches existing STLViewer */}
         <ambientLight intensity={0.8} />
@@ -233,9 +338,6 @@ export function AssemblyViewer({ assemblyDef }: AssemblyViewerProps) {
 
         {/* Section cut clipping plane */}
         <AssemblySectionCut />
-
-        {/* Part-to-part measurements */}
-        <AssemblyMeasurement />
 
         {/* Camera controls -- disabled during drag mode to prevent conflicts */}
         <OrbitControls

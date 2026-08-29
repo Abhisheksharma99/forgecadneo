@@ -292,14 +292,23 @@ export const ModernWorkflow: React.FC = () => {
   // Available models via shared react-query cache (deduped with PromptWorkspace)
   const { data: modelsData } = useAvailableModels();
   const modelDefaultApplied = useRef(false);
+  const previousSuggestedModelRef = useRef<string | null>(null);
   useEffect(() => {
     if (modelsData?.success && modelsData.models.length > 0) {
       setAvailableModels(modelsData.models);
-      // Apply the tier-aware default once; later refetches must not stomp
-      // the user's selection.
-      if (modelsData.default && !modelDefaultApplied.current) {
+      const suggested = modelsData.default;
+      if (suggested) {
+        setSelectedModel((current) => {
+          const currentModel = modelsData.models.find((m) => m.id === current);
+          const shouldAdoptSuggested =
+            !modelDefaultApplied.current ||
+            current === previousSuggestedModelRef.current ||
+            !currentModel ||
+            !!currentModel.locked;
+          return shouldAdoptSuggested ? suggested : current;
+        });
         modelDefaultApplied.current = true;
-        setSelectedModel(modelsData.default);
+        previousSuggestedModelRef.current = suggested;
       }
     }
   }, [modelsData]);

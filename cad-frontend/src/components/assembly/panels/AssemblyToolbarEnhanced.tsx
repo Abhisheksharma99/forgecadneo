@@ -9,6 +9,7 @@ import { useState, useCallback } from 'react';
 import {
   MousePointer2,
   Hand,
+  Move3d,
   Ruler,
   TreePine,
   Settings2,
@@ -24,9 +25,11 @@ import {
   Box,
   Download,
   RotateCcw,
+  ShieldAlert,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { useAssemblyStore, type InteractionMode } from '../useAssemblyStore';
+import { checkInterference } from '../interference';
 
 type ViewModeType = 'solid' | 'xray' | 'wireframe' | 'ghosted';
 type ColorModeType = 'part-color' | 'by-step' | 'by-material' | 'monochrome';
@@ -39,6 +42,7 @@ const MODES: {
 }[] = [
   { mode: 'orbit', icon: Hand, label: 'Orbit', shortcut: 'O' },
   { mode: 'select', icon: MousePointer2, label: 'Select', shortcut: 'V' },
+  { mode: 'drag', icon: Move3d, label: 'Edit Explosion — drag exploded parts', shortcut: 'D' },
   { mode: 'measure', icon: Ruler, label: 'Measure', shortcut: 'M' },
 ];
 
@@ -204,7 +208,35 @@ export function AssemblyToolbarEnhanced({
     if (store.sectionEnabled) store.toggleSection();
     if (store.showBoundingBoxes) store.toggleBoundingBoxes();
     store.setExplodeProgress(0);
+    store.resetExplodeOverrides();
+    if (store.showMotionTraces) store.toggleMotionTraces();
     toast.success('View reset');
+  }, []);
+
+  const interferences = useAssemblyStore((s) => s.interferences);
+
+  // AutoCAD INTERFERE / NX clearance analysis, in-browser: triangle-accurate
+  // surface intersection between all visible part pairs (BVH-accelerated).
+  const handleInterferenceCheck = useCallback(() => {
+    const store = useAssemblyStore.getState();
+    if (store.interferences !== null) {
+      // Second click clears the results
+      store.setInterferences(null);
+      return;
+    }
+    if (store.parts.length < 2) {
+      toast('Need at least 2 parts to check interference', { icon: 'ℹ️' });
+      return;
+    }
+    const started = performance.now();
+    const pairs = checkInterference(store.parts, store.geometries);
+    const ms = (performance.now() - started).toFixed(0);
+    store.setInterferences(pairs);
+    if (pairs.length === 0) {
+      toast.success(`No interference — all parts fit (${ms}ms)`);
+    } else {
+      toast.error(`${pairs.length} interfering pair${pairs.length > 1 ? 's' : ''} found (${ms}ms)`);
+    }
   }, []);
 
   const handleIsolate = useCallback(() => {
@@ -339,6 +371,21 @@ export function AssemblyToolbarEnhanced({
           <Focus className="w-5 h-5 md:w-4 md:h-4" />
         </button>
 
+        {/* Interference check */}
+        <button
+          onClick={handleInterferenceCheck}
+          className={`${btnBase} ${
+            interferences === null
+              ? btnInactive
+              : interferences.length > 0
+                ? 'bg-red-500/20 text-red-400'
+                : 'bg-emerald-500/20 text-emerald-400'
+          }`}
+          title="Check Interference — click again to clear"
+        >
+          <ShieldAlert className="w-5 h-5 md:w-4 md:h-4" />
+        </button>
+
         <Divider />
 
         {/* Panel toggles */}
@@ -420,6 +467,63 @@ export function AssemblyToolbarEnhanced({
 
       {/* Section cut controls (shown when section is active) */}
       {sectionEnabled && <SectionCutControls />}
+
+      {/* Interference results banner */}
+      {interferences !== null && interferences.length > 0 && (
+        <InterferenceResults pairs={interferences} />
+      )}
+    </div>
+  );
+}
+
+function InterferenceResults({ pairs }: { pairs: [string, string][] }) {
+  const parts = useAssemblyStore((s) => s.parts);
+  const nameOf = (id: string) => parts.find((p) => p.id === id)?.name || id;
+
+  // Build a precise repair request and hand it to the AI refine flow.
+  const handleFixWithAI = useCallback(() => {
+    const lines = pairs.map(([a, b]) => `- "${nameOf(a)}" (module ${a}) collides with "${nameOf(b)}" (module ${b})`);
+    const report =
+      `A geometric interference check found parts whose surfaces physically overlap in the assembled state:\n` +
+      `${lines.join('\n')}\n` +
+      `Fix the OpenSCAD so these parts fit together with 0.3-0.5mm clearance at every mating surface. ` +
+      `Keep the same overall design, module names, // [Assembly] positions and // [Motion] lines — ` +
+      `only adjust the geometry/parameters causing the overlaps.`;
+    window.dispatchEvent(
+      new CustomEvent('assembly:fix-interference', { detail: { report } }),
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pairs, parts]);
+
+  return (
+    <div className="px-3 py-2 rounded-xl glass border border-red-500/30 max-w-[320px]">
+      <div className="flex items-center gap-1.5 mb-1">
+        <ShieldAlert className="w-3 h-3 text-red-400 shrink-0" />
+        <span
+          className="text-[9px] text-red-400 uppercase font-medium"
+          style={{ fontFamily: 'var(--font-mono)' }}
+        >
+          Interference detected
+        </span>
+      </div>
+      <div className="flex flex-col gap-0.5 max-h-24 overflow-y-auto">
+        {pairs.map(([a, b]) => (
+          <span
+            key={`${a}|${b}`}
+            className="text-[10px] text-[var(--text-secondary)]"
+            style={{ fontFamily: 'var(--font-mono)' }}
+          >
+            {nameOf(a)} ↯ {nameOf(b)}
+          </span>
+        ))}
+      </div>
+      <button
+        onClick={handleFixWithAI}
+        className="mt-1.5 w-full px-2 py-1 rounded-md bg-red-500/15 hover:bg-red-500/25 text-red-300 text-[10px] font-medium transition-colors"
+        style={{ fontFamily: 'var(--font-mono)' }}
+      >
+        Fix with AI
+      </button>
     </div>
   );
 }

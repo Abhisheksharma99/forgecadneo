@@ -126,3 +126,7 @@ automation/agent.pid
 automation/agent.log
 automation/agent-reports/
 automation/.env
+
+# curl cookie jars — contain real session tokens, never commit
+cookies.txt
+*.cookies

@@ -1,0 +1,75 @@
+{
+  "expo": {
+    "name": "ForgeCad Neo",
+    "slug": "forgecadneo-mobile",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "automatic",
+    "scheme": "forgecadneo",
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.neocodehub.forgecadneo",
+      "infoPlist": {
+        "NSCameraUsageDescription": "This app uses the camera to capture reference images for CAD generation",
+        "NSPhotoLibraryUsageDescription": "This app accesses your photo library to select reference images for CAD generation",
+        "NSAppTransportSecurity": {
+          "NSAllowsLocalNetworking": true
+        }
+      }
+    },
+    "android": {
+      "adaptiveIcon": {
+        "backgroundColor": "#0a0a0f",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      },
+      "package": "com.neocodehub.forgecadneo",
+      "permissions": [
+        "CAMERA",
+        "INTERNET"
+      ],
+      "predictiveBackGestureEnabled": false
+    },
+    "web": {
+      "favicon": "./assets/favicon.png",
+      "bundler": "metro"
+    },
+    "plugins": [
+      "expo-router",
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/splash-icon.png",
+          "resizeMode": "contain",
+          "backgroundColor": "#0a0a0f"
+        }
+      ],
+      "expo-secure-store",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "This app accesses your photo library to select reference images for CAD generation",
+          "cameraPermission": "This app uses the camera to capture reference images for CAD generation"
+        }
+      ],
+      "expo-document-picker",
+      [
+        "expo-build-properties",
+        {
+          "ios": {
+            "deploymentTarget": "16.4"
+          },
+          "android": {
+            "minSdkVersion": 24,
+            "usesCleartextTraffic": true
+          }
+        }
+      ]
+    ],
+    "experiments": {
+      "typedRoutes": true
+    }
+  }
+}

@@ -50,6 +50,10 @@ class ModelConfig:
     supports_thinking: bool = False
     max_tokens: int = 16000
     cost_tier: str = "premium"  # "free" | "cheap" | "premium"
+    # True when the upstream slug no longer serves requests (OpenRouter retires
+    # :free variants without notice). Retired models are hidden from the model
+    # picker and skipped by the routing chains; re-probe before un-retiring.
+    retired: bool = False
 
 
 # Available models - matches NeoCad's model list via OpenRouter
@@ -207,6 +211,7 @@ AVAILABLE_MODELS: Dict[str, ModelConfig] = {
         supports_tools=True,
         max_tokens=8192,
         cost_tier="free",
+        retired=True,  # 404 "unavailable for free" — paid slug only (probed 2026-09-12)
     ),
     "nemotron-ultra-550b-free": ModelConfig(
         id="nvidia/nemotron-3-ultra-550b-a55b:free",
@@ -247,6 +252,7 @@ AVAILABLE_MODELS: Dict[str, ModelConfig] = {
         supports_tools=True,
         max_tokens=8192,
         cost_tier="free",
+        retired=True,  # 404 "unavailable for free" (probed 2026-09-12)
     ),
     "nemotron-super-120b-free": ModelConfig(
         id="nvidia/nemotron-3-super-120b-a12b:free",
@@ -280,6 +286,7 @@ AVAILABLE_MODELS: Dict[str, ModelConfig] = {
         supports_tools=True,
         max_tokens=8192,
         cost_tier="free",
+        retired=True,  # 404 "No endpoints found" (probed 2026-09-12)
     ),
     "gemma-4-31b-free": ModelConfig(
         id="google/gemma-4-31b-it:free",
@@ -304,6 +311,7 @@ AVAILABLE_MODELS: Dict[str, ModelConfig] = {
         supports_tools=True,
         max_tokens=8192,
         cost_tier="free",
+        retired=True,  # 403 "only available on agentic harnesses" (probed 2026-09-12)
     ),
     # --- Cheap paid terminals (cost_tier='cheap') ---
     "deepseek-v4-flash": ModelConfig(
@@ -419,6 +427,8 @@ def get_available_models() -> List[Dict[str, Any]]:
     has_openrouter = bool(os.getenv("OPENROUTER_API_KEY"))
     models = []
     for key, config in AVAILABLE_MODELS.items():
+        if config.retired:
+            continue
         models.append({
             "id": key,
             "name": config.name,
@@ -433,19 +443,20 @@ def get_available_models() -> List[Dict[str, Any]]:
 
 def get_default_model() -> str:
     default = os.getenv("DEFAULT_AI_MODEL", DEFAULT_MODEL)
-    if default in AVAILABLE_MODELS:
+    cfg = AVAILABLE_MODELS.get(default)
+    if cfg is not None and not cfg.retired:
         return default
     return DEFAULT_MODEL
 
 
 # Default model for non-paying users — must be cost_tier='free'
-FREE_DEFAULT_MODEL = "glm-5.2-free"
+FREE_DEFAULT_MODEL = "nemotron-ultra-550b-free"
 
 
 def get_free_default_model() -> str:
     default = os.getenv("DEFAULT_FREE_AI_MODEL", FREE_DEFAULT_MODEL)
     cfg = AVAILABLE_MODELS.get(default)
-    if cfg is not None and cfg.cost_tier == "free":
+    if cfg is not None and cfg.cost_tier == "free" and not cfg.retired:
         return default
     return FREE_DEFAULT_MODEL
 

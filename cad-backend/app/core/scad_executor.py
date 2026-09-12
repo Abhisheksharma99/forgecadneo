@@ -119,8 +119,6 @@ class SCADExecutor:
         cmd = [
             self.openscad_path,
             "-o", str(output_file),
-            f"--enable=manifold",
-            f"--enable=fast-csg",
         ]
 
         # Add parameter overrides

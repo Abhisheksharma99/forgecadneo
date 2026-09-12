@@ -56,12 +56,10 @@ class FreeModelsBusyError(HTTPException):
 # ---------------------------------------------------------------------------
 _DEFAULT_CHAINS: Dict[str, List[str]] = {
     "code_gen": [
-        "z-ai/glm-5.2:free",                       # supports_tools=True
         "nvidia/nemotron-3-ultra-550b-a55b:free",  # supports_tools=True
         "cohere/north-mini-code:free",             # supports_tools=True
         "nvidia/nemotron-3.5-lightning:free",      # supports_tools=True
         "poolside/laguna-s-2.1:free",              # supports_tools=True
-        "nvidia/nemotron-3-nano-30b-a3b:free",     # supports_tools=True
         "nvidia/nemotron-3-super-120b-a12b:free",  # supports_tools=False (conservative)
         "deepseek/deepseek-v4-flash",              # cheap paid terminal, supports_tools=True
     ],
@@ -70,8 +68,6 @@ _DEFAULT_CHAINS: Dict[str, List[str]] = {
         "google/gemma-4-31b-it:free",
         "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
         "google/gemma-4-26b-a4b-it:free",
-        "nvidia/nemotron-nano-12b-v2-vl:free",
-        "thinkingmachines/inkling:free",
         "qwen/qwen3-vl-30b-a3b-instruct",          # cheap paid terminal
     ],
 }
@@ -185,6 +181,9 @@ def _is_skippable_error(exc: Exception) -> bool:
     return any(t in msg for t in [
         "429", "402", "rate_limit", "rate limit", "too many requests",
         "quota", "unsupported", "500", "502", "503", "504", "5xx",
+        # Free slugs rotate/retire without notice: OpenRouter answers 404
+        # ("unavailable for free" / "No endpoints found") or 403 (harness-only).
+        "404", "403", "no endpoints found", "unavailable for free",
     ])
 
 

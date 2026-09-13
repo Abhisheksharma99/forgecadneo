@@ -15,6 +15,7 @@ Falls back to direct API calls if OpenRouter is unavailable.
 import os
 import json
 import base64
+import re
 import httpx
 from contextvars import ContextVar
 from typing import Dict, Any, List, Optional
@@ -62,6 +63,27 @@ AVAILABLE_MODELS: Dict[str, ModelConfig] = {
     "claude-opus-5": ModelConfig(
         id="anthropic/claude-opus-5",
         name="Claude Opus 5",
+        supports_thinking=True,
+        max_tokens=16000,
+        cost_tier="premium",
+    ),
+    "claude-fable-5.1": ModelConfig(
+        id="anthropic/claude-fable-5.1",
+        name="Claude Fable 5.1",
+        supports_thinking=True,
+        max_tokens=16000,
+        cost_tier="premium",
+    ),
+    "gpt-6-astra": ModelConfig(
+        id="openai/gpt-6-astra",
+        name="GPT-6 Astra",
+        supports_thinking=True,
+        max_tokens=16000,
+        cost_tier="premium",
+    ),
+    "gpt-6-astra-pro": ModelConfig(
+        id="openai/gpt-6-astra-pro",
+        name="GPT-6 Astra Pro",
         supports_thinking=True,
         max_tokens=16000,
         cost_tier="premium",
@@ -211,7 +233,7 @@ AVAILABLE_MODELS: Dict[str, ModelConfig] = {
         supports_tools=True,
         max_tokens=8192,
         cost_tier="free",
-        retired=True,  # 404 "unavailable for free" — paid slug only (probed 2026-09-12)
+        retired=True,  # 404 "unavailable for free" — paid slug only (probed 2026-09-12, reconfirmed 2026-09-13)
     ),
     "nemotron-ultra-550b-free": ModelConfig(
         id="nvidia/nemotron-3-ultra-550b-a55b:free",
@@ -252,7 +274,7 @@ AVAILABLE_MODELS: Dict[str, ModelConfig] = {
         supports_tools=True,
         max_tokens=8192,
         cost_tier="free",
-        retired=True,  # 404 "unavailable for free" (probed 2026-09-12)
+        retired=True,  # 404 "unavailable for free" (probed 2026-09-12, reconfirmed 2026-09-13)
     ),
     "nemotron-super-120b-free": ModelConfig(
         id="nvidia/nemotron-3-super-120b-a12b:free",
@@ -286,7 +308,7 @@ AVAILABLE_MODELS: Dict[str, ModelConfig] = {
         supports_tools=True,
         max_tokens=8192,
         cost_tier="free",
-        retired=True,  # 404 "No endpoints found" (probed 2026-09-12)
+        retired=True,  # 404 "No endpoints found" (probed 2026-09-12, reconfirmed 2026-09-13)
     ),
     "gemma-4-31b-free": ModelConfig(
         id="google/gemma-4-31b-it:free",
@@ -311,7 +333,7 @@ AVAILABLE_MODELS: Dict[str, ModelConfig] = {
         supports_tools=True,
         max_tokens=8192,
         cost_tier="free",
-        retired=True,  # 403 "only available on agentic harnesses" (probed 2026-09-12)
+        retired=True,  # 403 "only available on agentic harnesses" (probed 2026-09-12, reconfirmed 2026-09-13)
     ),
     # --- Cheap paid terminals (cost_tier='cheap') ---
     "deepseek-v4-flash": ModelConfig(
@@ -449,16 +471,84 @@ def get_default_model() -> str:
     return DEFAULT_MODEL
 
 
-# Default model for non-paying users — must be cost_tier='free'
-FREE_DEFAULT_MODEL = "nemotron-ultra-550b-free"
+# Best free model per task. These are separate because most free models are
+# text-only: defaulting an image request to a text model is how an upload ends
+# up silently rerouted to a paid vision model.
+FREE_DEFAULT_MODEL = "nemotron-ultra-550b-free"          # text / code generation
+FREE_VISION_DEFAULT_MODEL = "nemotron-omni-30b-free"     # drawing / image → 3D
+
+# Best paid model per task, for subscribers. Frontier models are all
+# vision-capable, so the split is about which one is strongest at each job
+# rather than about capability.
+PAID_DEFAULT_MODEL = "claude-fable-5.1"          # text / code generation
+PAID_VISION_DEFAULT_MODEL = "gpt-6-astra"        # drawing / image → 3D
 
 
-def get_free_default_model() -> str:
-    default = os.getenv("DEFAULT_FREE_AI_MODEL", FREE_DEFAULT_MODEL)
-    cfg = AVAILABLE_MODELS.get(default)
-    if cfg is not None and cfg.cost_tier == "free" and not cfg.retired:
-        return default
+def _usable_free(model_key: Optional[str], needs_vision: bool) -> bool:
+    cfg = AVAILABLE_MODELS.get(model_key or "")
+    return (
+        cfg is not None
+        and cfg.cost_tier == "free"
+        and not cfg.retired
+        and (cfg.supports_vision or not needs_vision)
+    )
+
+
+def get_free_default_model(needs_vision: bool = False) -> str:
+    """Best free model for the task, honouring env overrides.
+
+    Falls through to any registered free model with the needed capability, so a
+    retired or mis-set default degrades to something that works instead of
+    handing back a text-only model for an image request.
+    """
+    env_var = "DEFAULT_FREE_VISION_AI_MODEL" if needs_vision else "DEFAULT_FREE_AI_MODEL"
+    preferred = FREE_VISION_DEFAULT_MODEL if needs_vision else FREE_DEFAULT_MODEL
+
+    for candidate in (os.getenv(env_var), preferred):
+        if _usable_free(candidate, needs_vision):
+            return candidate
+
+    for key in AVAILABLE_MODELS:
+        if _usable_free(key, needs_vision):
+            return key
     return FREE_DEFAULT_MODEL
+
+
+def _usable_paid(model_key: Optional[str], needs_vision: bool) -> bool:
+    cfg = AVAILABLE_MODELS.get(model_key or "")
+    return (
+        cfg is not None
+        and cfg.cost_tier != "free"
+        and not cfg.retired
+        and (cfg.supports_vision or not needs_vision)
+    )
+
+
+def get_paid_default_model(needs_vision: bool = False) -> str:
+    """Best paid model for the task, honouring env overrides."""
+    env_var = "DEFAULT_PAID_VISION_AI_MODEL" if needs_vision else "DEFAULT_PAID_AI_MODEL"
+    preferred = PAID_VISION_DEFAULT_MODEL if needs_vision else PAID_DEFAULT_MODEL
+
+    for candidate in (os.getenv(env_var), preferred):
+        if _usable_paid(candidate, needs_vision):
+            return candidate
+    return get_default_model()
+
+
+def get_default_model_for_task(
+    needs_vision: bool = False, allow_paid: bool = False
+) -> str:
+    """Model to use when the request names none.
+
+    Subscribers land on the strongest paid model for the job; free-tier users
+    land on the best free one. Free models are markedly slower and weaker at
+    drawings, so defaulting a paying customer to one would be a downgrade they
+    did not ask for — and defaulting a free user to a paid one just fails at the
+    paywall.
+    """
+    if allow_paid:
+        return get_paid_default_model(needs_vision)
+    return get_free_default_model(needs_vision)
 
 
 def get_model_config(model_key: str) -> ModelConfig:
@@ -518,43 +608,238 @@ def validate_pdf(pdf_path: str) -> None:
     doc.close()
 
 
-def _convert_pdf_to_png(pdf_path: str) -> str:
-    """Convert first page of a PDF to a PNG image using pypdfium2 (BSD/Apache).
+# Multi-sheet drawing sets are common (stock → op1 → op2, or one view per sheet).
+# Cap how many we rasterise so a 60-page catalogue can't blow up the vision payload.
+MAX_PDF_PAGES = 8
 
-    Renders at 2x resolution (≈144 DPI) for engineering drawing clarity.
-    Caps the longest dimension at 4000px to avoid oversized images.
-    Returns the path to the generated PNG.
+
+def _page_png_path(pdf_path: str, index: int) -> str:
+    """PNG path for a 0-based page index. Page 0 keeps the legacy <stem>.png name
+    so the session drawing endpoint and any existing files stay valid."""
+    stem = pdf_path.rsplit(".", 1)[0]
+    return f"{stem}.png" if index == 0 else f"{stem}_p{index + 1}.png"
+
+
+def _render_page(page, png_path: str) -> str:
+    """Rasterise one pypdfium2 page at ~144 DPI, capped at 4000px on the long side."""
+    # Page dimensions are in PDF points (1 pt = 1/72 inch)
+    page_w = page.get_width()
+    page_h = page.get_height()
+    zoom = 2.0
+    if max(page_w * zoom, page_h * zoom) > 4000:
+        zoom = 4000.0 / max(page_w, page_h)
+    pil_image = page.render(scale=zoom).to_pil()
+    pil_image.save(png_path)
+    print(f"[PDF] Rendered → {png_path} ({pil_image.size[0]}x{pil_image.size[1]})")
+    return png_path
+
+
+def convert_pdf_to_pngs(pdf_path: str, max_pages: int = MAX_PDF_PAGES) -> List[str]:
+    """Rasterise every sheet of a PDF to PNG, in page order.
+
+    Engineering drawing sets routinely span several sheets (raw stock, then one
+    sheet per machining operation, or one sheet per view). Rendering only page 1
+    silently drops every feature documented on the later sheets, so all sheets
+    are rendered and handed to the vision model together.
+
+    Already-rendered pages are reused — build_vision_message is called again on
+    every chat refinement for the same drawing.
     """
     doc = _open_pdf_checked(pdf_path)
     try:
-        page = doc[0]
-        # Page dimensions are in PDF points (1 pt = 1/72 inch)
-        page_w = page.get_width()
-        page_h = page.get_height()
-        # Render at 2x resolution for engineering drawing clarity
-        # Cap at 4000px on longest side to avoid oversized images
-        zoom = 2.0
-        if max(page_w * zoom, page_h * zoom) > 4000:
-            zoom = 4000.0 / max(page_w, page_h)
-        bitmap = page.render(scale=zoom)
-        pil_image = bitmap.to_pil()
-        png_path = pdf_path.rsplit(".", 1)[0] + ".png"
-        pil_image.save(png_path)
-        rendered_w, rendered_h = pil_image.size
-        print(f"[PDF] Converted {pdf_path} → {png_path} ({rendered_w}x{rendered_h})")
-        return png_path
+        n_pages = min(len(doc), max_pages)
+        paths = []
+        for i in range(n_pages):
+            png_path = _page_png_path(pdf_path, i)
+            if os.path.exists(png_path) and os.path.getsize(png_path) > 0:
+                paths.append(png_path)
+                continue
+            paths.append(_render_page(doc[i], png_path))
+        if len(doc) > n_pages:
+            print(f"[PDF] {pdf_path}: {len(doc)} pages, using first {n_pages}")
+        return paths
     finally:
         doc.close()
 
 
-def extract_pdf_vector_context(pdf_path: str) -> Optional[str]:
-    """Extract structured vector/text context from a CAD-exported PDF (page 1).
+def _convert_pdf_to_png(pdf_path: str) -> str:
+    """Convert the first page of a PDF to a PNG image using pypdfium2 (BSD/Apache).
 
-    Returns a compact context string (~2000 chars max) with dimension strings,
-    vector object counts, and page size.  Returns None for scanned / raster-only
-    PDFs (no text layer) or PDFs with too few vector objects to be a CAD drawing.
+    Returns the path to the generated PNG. Used where a single representative
+    image is needed (drawing thumbnails); the AI pipeline uses
+    convert_pdf_to_pngs so it sees every sheet.
     """
-    import re
+    doc = _open_pdf_checked(pdf_path)
+    try:
+        return _render_page(doc[0], _page_png_path(pdf_path, 0))
+    finally:
+        doc.close()
+
+
+# "DIMENSIONS ARE IN INCHES" style title-block notes. Getting this wrong scales
+# the whole part by 25.4x, so it is stated explicitly to the model.
+_INCH_RE = re.compile(r"\b(?:INCH(?:ES)?|IN\.?\s*\[|DECIMAL\s+INCH)\b", re.I)
+_MM_RE = re.compile(r"\b(?:MILLIMET(?:ER|RE)S?|MM)\b", re.I)
+
+# Dimension-like tokens. Inch drawings write leading-point decimals (.750, R.313)
+# and repeat counts (7X, 2X), so those forms have to be matched too.
+_DIM_RE = re.compile(
+    r'\d+X(?=\s|$)'                                 # repeat counts: 2X, 7X, 13X
+    r'|(?:Ø|R|±)\s*\d*\.?\d+'                       # Ø.250, R.313, R5, ±.005
+    r'|\b\d+-\d+\s*UN[CFJE]?(?:-\d?[AB])?'          # 10-32 UNF-2B
+    r'|\bM\d+(?:\.\d+)?\s*[x×]\s*\d+(?:\.\d+)?'     # M6x1
+    r'|\d*\.\d+\s*(?:mm|cm|in|ft|°)?'               # .750, 4.000, 45.00°
+    r'|\b\d+\s*(?:mm|cm|in|ft|°)'                   # 25mm, 45°
+)
+
+
+def detect_drawing_units(text: str) -> Optional[str]:
+    """Return 'inch', 'mm' or None from a drawing's title-block text."""
+    if _INCH_RE.search(text):
+        return "inch"
+    if _MM_RE.search(text):
+        return "mm"
+    return None
+
+
+_MULTI_SHEET_RULES = """\
+MULTI-SHEET DRAWING SET — {n} sheets are attached, in order.
+Read every sheet before writing any code. They describe ONE part unless the
+title blocks name different part numbers.
+
+- Machining drawing sets are usually PROGRESSIVE: sheet 1 is the raw stock
+  envelope and each later sheet shows the part after one more operation.
+  Features are CUMULATIVE — the finished part is the stock from sheet 1 with
+  every hole, pocket, slot and chamfer from EVERY later sheet REMOVED.
+- If instead each sheet is a different view or detail of the same part, merge
+  them into one model; do not emit one model per sheet.
+- Never model only the last sheet, and never model only sheet 1. A model that
+  omits a feature dimensioned on any sheet is wrong.
+- Use the title block on each sheet ("SHEET n OF m", DWG NO., TITLE, MATERIAL)
+  to work out the sheet order and whether parts differ.
+
+OUTPUT SHAPE FOR A PROGRESSIVE SET — this is where these drawings go wrong:
+
+- Emit ONE solid. Do NOT emit an `// [Assembly]` marker and do NOT split the
+  operations into modules that get instantiated side by side. Sheets are stages
+  of one piece of metal, not parts that bolt together.
+- A hole, pocket or slot is MATERIAL REMOVED. It belongs inside difference() as
+  a cutter, never as a shape that is drawn on its own. A module named for an
+  operation ("add_holes", "add_pocket") that is instantiated additively puts
+  solid pegs and solid blobs where the voids should be.
+- The correct shape is one difference(): the stock first, then every cutter
+  from every sheet.
+
+    difference() {{
+        cube([length, width, thickness]);          // sheet 1 stock
+        for (p = hole_positions) translate(...)    // sheet 2 holes
+            cylinder(...);
+        translate(...) linear_extrude(...)         // sheet 3 pocket
+            polygon(pocket_points);
+    }}
+
+- Model only features that are actually dimensioned. Do not invent fillets,
+  chamfers or slots to "finish" the part, and never approximate a fillet with a
+  sphere — an unasked-for sphere is a defect, not a detail.
+"""
+
+_ORDINATE_RULES = """\
+READING THE DIMENSIONS
+- Ordinate dimensions (a row/column of values measured from a single 0 datum
+  along the edges) give absolute feature positions from that datum corner, not
+  distances between adjacent features.
+- "nX <value>" means the value repeats on n features; pair the horizontal and
+  vertical ordinate values to place each one.
+- Threaded holes (e.g. "10-32 UNF-2B", "M6x1") are modelled as a plain
+  cylindrical hole at the TAP DRILL diameter to the stated depth. Do not model
+  thread helices. Note the callout in a comment.
+- "TYP" means the dimension repeats on all like features; a depth symbol
+  followed by a value is a blind depth, not a through hole.
+"""
+
+_INCH_RULES = """\
+UNITS — this drawing is dimensioned in INCHES, but the model must be in
+millimetres (STEP/STL export is mm). Declare `inch = 25.4;` as the first
+parameter and write every dimension as its drawing value times `inch`
+(e.g. `plate_length = 4.000 * inch;`). Never paste inch values as bare numbers.
+"""
+
+_MM_RULES = """\
+UNITS — this drawing is dimensioned in MILLIMETRES. Use the values as-is; the
+model and all exports are in mm.
+"""
+
+
+_PROGRESSIVE_VERDICT = """\
+MEASURED: every sheet plots the same outer envelope, so this is ONE part shown
+at successive machining stages — not {n} separate parts. Emit a single solid.
+"""
+
+_MULTI_PART_VERDICT = """\
+MEASURED: the sheets plot different outer envelopes, so these are separate
+parts. Emit one module per part plus an `// [Assembly]` marker instantiating
+them, per the assembly rules.
+"""
+
+
+def drawing_set_guidance(
+    n_sheets: int, units: Optional[str], kind: Optional[str] = None
+) -> Optional[str]:
+    """Extra instructions for engineering-drawing PDFs: sheet handling and units.
+
+    Returned as part of the user message (not the system prompt) so it only
+    appears when a drawing is actually attached.
+    """
+    parts = []
+    if n_sheets > 1:
+        parts.append(_MULTI_SHEET_RULES.format(n=n_sheets))
+        # A measurement beats a heuristic the model has to infer from titles.
+        if kind == "progressive":
+            parts.append(_PROGRESSIVE_VERDICT.format(n=n_sheets))
+        elif kind == "multi-part":
+            parts.append(_MULTI_PART_VERDICT)
+    parts.append(_ORDINATE_RULES)
+    if units == "inch":
+        parts.append(_INCH_RULES)
+    elif units == "mm":
+        parts.append(_MM_RULES)
+    return "\n".join(parts) if parts else None
+
+
+def _sheet_set_kind(pdf_path: str) -> Optional[str]:
+    """'progressive' | 'multi-part' | 'single', measured from the sheets."""
+    try:
+        from app.ai.pdf_geometry import classify_sheet_set, extract_sheet_geometry
+
+        kind = classify_sheet_set(extract_sheet_geometry(pdf_path))
+        return None if kind == "unknown" else kind
+    except Exception:
+        return None
+
+
+def _exact_geometry_context(pdf_path: str) -> Optional[str]:
+    """Exact vector geometry recovered from a CAD-exported PDF, if any.
+
+    Imported lazily and failure-tolerant: a drawing that defeats the extractor
+    should degrade to image-plus-text, never break generation.
+    """
+    try:
+        from app.ai.pdf_geometry import extract_sheet_geometry, format_geometry_context
+
+        return format_geometry_context(extract_sheet_geometry(pdf_path))
+    except Exception as e:
+        print(f"[PDF Geometry] skipped for {pdf_path}: {e}")
+        return None
+
+
+def extract_pdf_vector_context(pdf_path: str, max_pages: int = MAX_PDF_PAGES) -> Optional[str]:
+    """Extract structured vector/text context from a CAD-exported PDF, all sheets.
+
+    Returns a compact context string with per-sheet dimension strings, vector
+    object counts and page size, plus detected units. Returns None for scanned /
+    raster-only PDFs (no text layer) or PDFs with too few vector objects to be a
+    CAD drawing.
+    """
     try:
         import pdfplumber
     except ImportError:
@@ -564,42 +849,51 @@ def extract_pdf_vector_context(pdf_path: str) -> Optional[str]:
         with pdfplumber.open(pdf_path) as pdf:
             if not pdf.pages:
                 return None
-            page = pdf.pages[0]
 
-            # Scanned/raster check: no text layer → not a CAD-exported PDF
-            words = page.extract_words() or []
-            if not words:
+            pages = pdf.pages[:max_pages]
+            n_sheets = len(pdf.pages)
+            sheet_blocks = []
+            corpus = []
+
+            for i, page in enumerate(pages):
+                words = page.extract_words() or []
+                if not words:
+                    continue
+
+                lines = page.lines or []
+                rects = page.rects or []
+                curves = page.curves or []
+                n_vector = len(lines) + len(rects) + len(curves)
+                if n_vector < 5:
+                    continue
+
+                all_text = " ".join(w["text"] for w in words)
+                corpus.append(all_text)
+                dims = _DIM_RE.findall(all_text)
+
+                block = [
+                    f"-- SHEET {i + 1} OF {n_sheets} "
+                    f"({page.width:.0f}x{page.height:.0f} pts, "
+                    f"{len(lines)} lines, {len(rects)} rects, {len(curves)} curves)",
+                ]
+                # Both: the dimension index is the authoritative numbers, the raw
+                # text carries callouts and notes the regex does not model.
+                if dims:
+                    block.append(f"Dimensions: {', '.join(dims[:60])}")
+                block.append(f"Text content: {' '.join(w['text'] for w in words[:90])}")
+                sheet_blocks.append("\n".join(block))
+
+            if not sheet_blocks:
                 return None
 
-            lines = page.lines or []
-            rects = page.rects or []
-            curves = page.curves or []
-            n_vector = len(lines) + len(rects) + len(curves)
+            header = [f"[PDF Vector Context] {n_sheets} sheet(s) in this drawing set"]
+            units = detect_drawing_units(" ".join(corpus))
+            if units:
+                header.append(f"Title-block units: {units.upper()}")
 
-            # Require enough vector structure to be useful (CAD drawings have many)
-            if n_vector < 5:
-                return None
-
-            # Regex: dimension-like tokens (numbers+units, Ø, R, ± prefixes)
-            DIM_RE = re.compile(
-                r'(?:Ø|R|±)\d+(?:\.\d+)?|\d+(?:\.\d+)?\s*(?:mm|cm|in|ft|°)'
-            )
-            all_text = " ".join(w["text"] for w in words)
-            dims = DIM_RE.findall(all_text)
-
-            pw, ph = page.width, page.height
-            parts = [
-                f"[PDF Vector Context] Page: {pw:.0f}x{ph:.0f} pts",
-                f"Vector objects: {len(lines)} lines, {len(rects)} rects, {len(curves)} curves",
-            ]
-            if dims:
-                parts.append(f"Dimensions: {', '.join(dims[:40])}")
-            else:
-                raw = [w["text"] for w in words[:30]]
-                parts.append(f"Text content: {' '.join(raw)}")
-
-            context = "\n".join(parts)
-            return context[:2000]
+            context = "\n".join(header + sheet_blocks)
+            # Budget scales with sheet count so later sheets aren't truncated away
+            return context[: 2000 * max(1, len(sheet_blocks))]
 
     except Exception:
         return None
@@ -655,6 +949,119 @@ def _log_cache_usage(model_id: str, usage: Optional[Dict[str, Any]]) -> None:
         pass
 
 
+class OpenRouterError(ValueError):
+    """An upstream OpenRouter failure, parsed into something actionable.
+
+    Subclasses ValueError so existing `except ValueError` handlers around model
+    calls keep working, while callers that care can read the parsed fields and
+    map them onto a sensible HTTP status.
+    """
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        status_code: int,
+        reason: Optional[str] = None,
+        retry_after: Optional[int] = None,
+        transient: bool = False,
+    ):
+        super().__init__(message)
+        self.status_code = status_code
+        self.reason = reason
+        self.retry_after = retry_after
+        # True when simply trying again later is expected to succeed.
+        self.transient = transient
+
+
+def describe_openrouter_error(response, model: str = "") -> OpenRouterError:
+    """Turn an OpenRouter error response into a message worth showing someone.
+
+    OpenRouter returns a JSON envelope whose useful parts are buried; dumping it
+    raw puts a wall of JSON in front of the user. In particular an upstream 402
+    must never be reported as if the *end user* were out of credits — that is
+    the operator's provider account, and conflating the two tells a paying
+    customer to buy credits they already have.
+    """
+    status = response.status_code
+    reason = None
+    retry_after = None
+    provider_message = ""
+
+    try:
+        payload = response.json().get("error") or {}
+        provider_message = str(payload.get("message") or "")
+        metadata = payload.get("metadata") or {}
+        reason = metadata.get("reason")
+        headers = metadata.get("headers") or {}
+        raw_retry = headers.get("Retry-After") or response.headers.get("Retry-After")
+        if raw_retry:
+            retry_after = int(float(raw_retry))
+    except Exception:
+        provider_message = (response.text or "")[:200]
+
+    if retry_after is None:
+        try:
+            retry_after = int(float(response.headers.get("Retry-After", "")))
+        except (TypeError, ValueError):
+            retry_after = None
+
+    wait = (
+        f" Try again in about {retry_after} seconds."
+        if retry_after
+        else " Try again shortly."
+    )
+
+    if status == 402 and reason == "in_flight_budget_exhausted":
+        # Concurrency ceiling, not an empty wallet — several generations are
+        # already running against the same provider account.
+        return OpenRouterError(
+            "The AI provider is handling as many simultaneous requests as this "
+            "account allows." + wait,
+            status_code=status,
+            reason=reason,
+            retry_after=retry_after,
+            transient=True,
+        )
+    if status == 402:
+        return OpenRouterError(
+            "The AI provider account is out of credits. This is a service-side "
+            "issue, not your account — please let us know if it persists.",
+            status_code=status,
+            reason=reason,
+        )
+    if status == 429:
+        return OpenRouterError(
+            "The AI provider is rate limiting requests." + wait,
+            status_code=status,
+            reason=reason,
+            retry_after=retry_after,
+            transient=True,
+        )
+    if status == 401:
+        return OpenRouterError(
+            "The AI provider rejected our credentials. Check OPENROUTER_API_KEY.",
+            status_code=status,
+            reason=reason,
+        )
+    if status >= 500:
+        return OpenRouterError(
+            f"The AI provider is temporarily unavailable ({status})." + wait,
+            status_code=status,
+            reason=reason,
+            retry_after=retry_after,
+            transient=True,
+        )
+
+    detail = f": {provider_message}" if provider_message else ""
+    model_note = f" while calling {model}" if model else ""
+    return OpenRouterError(
+        f"The AI provider returned an error ({status}){model_note}{detail}",
+        status_code=status,
+        reason=reason,
+    )
+
+
 def openrouter_chat(
     model_key: str,
     messages: List[Dict[str, Any]],
@@ -702,17 +1109,18 @@ def openrouter_chat(
     )
 
     if response.status_code != 200:
-        error_text = response.text
+        error = describe_openrouter_error(response, model=config.id)
         try:
             from app.services.error_service import log_llm_error
             log_llm_error(
-                message=f"OpenRouter API error ({response.status_code}): {error_text[:500]}",
+                message=f"OpenRouter {response.status_code} ({error.reason or 'unknown'}): "
+                        f"{response.text[:500]}",
                 model=config.id,
                 source="multi_model_client.openrouter_chat",
             )
         except Exception:
             pass
-        raise ValueError(f"OpenRouter API error ({response.status_code}): {error_text}")
+        raise error
 
     data = response.json()
     _log_cache_usage(config.id, data.get("usage"))
@@ -787,50 +1195,73 @@ def build_vision_message(
     appended to the text block so vision models get both the rasterised image
     and the structured dimension/line metadata.  Non-PDF paths are unchanged.
     """
+    is_pdf = bool(image_path) and Path(image_path).suffix.lower() == ".pdf"
+
     # Auto-extract vector context for PDF inputs (unless caller pre-supplied one)
-    if image_path and pdf_vector_context is None:
-        if Path(image_path).suffix.lower() == ".pdf":
-            pdf_vector_context = extract_pdf_vector_context(image_path)
+    if is_pdf and pdf_vector_context is None:
+        pdf_vector_context = extract_pdf_vector_context(image_path)
+
+    # A PDF may hold several sheets; rasterise them all so no sheet's features
+    # are silently dropped.
+    sheet_paths: List[str] = []
+    if is_pdf and os.path.exists(image_path):
+        try:
+            sheet_paths = convert_pdf_to_pngs(image_path)
+        except ValueError as e:
+            print(f"[vision] PDF rasterisation failed for {image_path}: {e}")
 
     content = []
 
     # Text FIRST — append PDF vector context when available (CAD drawings only)
-    full_text = text if not pdf_vector_context else f"{text}\n\n{pdf_vector_context}"
-    content.append({"type": "text", "text": full_text})
+    text_parts = [text]
+    if is_pdf:
+        guidance = drawing_set_guidance(
+            len(sheet_paths) or 1,
+            detect_drawing_units(pdf_vector_context or ""),
+            _sheet_set_kind(image_path),
+        )
+        if guidance:
+            text_parts.append(guidance)
+    if pdf_vector_context:
+        text_parts.append(pdf_vector_context)
+    if is_pdf:
+        geometry = _exact_geometry_context(image_path)
+        if geometry:
+            text_parts.append(geometry)
+    content.append({"type": "text", "text": "\n\n".join(text_parts)})
 
-    # Collect all images
+    # Collect all images, each preceded by a label so the model can tell which
+    # sheet it is looking at.
     image_blocks = []
 
-    # Add primary image
-    if image_path and os.path.exists(image_path):
+    def add_image(path: str, label: Optional[str] = None) -> None:
         try:
-            image_data, media_type = encode_image(image_path)
-            image_blocks.append({
-                "type": "image_url",
-                "image_url": {
-                    "url": f"data:{media_type};base64,{image_data}",
-                    "detail": "auto",
-                },
-            })
+            img_data, img_mime = encode_image(path)
         except ValueError as e:
-            # Image conversion failed — log and continue with text only
-            print(f"[vision] Skipping image {image_path}: {e}")
+            print(f"[vision] Skipping image {path}: {e}")
+            return
+        if label:
+            image_blocks.append({"type": "text", "text": label})
+        image_blocks.append({
+            "type": "image_url",
+            "image_url": {
+                "url": f"data:{img_mime};base64,{img_data}",
+                "detail": "auto",
+            },
+        })
+
+    if sheet_paths:
+        multi = len(sheet_paths) > 1
+        for i, sheet in enumerate(sheet_paths):
+            add_image(sheet, f"SHEET {i + 1} OF {len(sheet_paths)}:" if multi else None)
+    elif image_path and os.path.exists(image_path):
+        add_image(image_path)
 
     # Add additional images
     if additional_images:
         for img_path in additional_images:
             if os.path.exists(img_path):
-                try:
-                    img_data, img_mime = encode_image(img_path)
-                    image_blocks.append({
-                        "type": "image_url",
-                        "image_url": {
-                            "url": f"data:{img_mime};base64,{img_data}",
-                            "detail": "auto",
-                        },
-                    })
-                except ValueError as e:
-                    print(f"[vision] Skipping additional image {img_path}: {e}")
+                add_image(img_path)
 
     # Add "Reference images" label + images AFTER text (matches NeoCad)
     if image_blocks:

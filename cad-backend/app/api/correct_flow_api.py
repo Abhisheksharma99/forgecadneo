@@ -36,6 +36,8 @@ from datetime import datetime
 
 from sqlalchemy.orm import Session as DBSession
 from app.core.database import get_db
+from app.ai.multi_model_client import OpenRouterError
+from app.api.hybrid_api import _provider_http_error
 from app.core.security import get_current_user
 from app.dependencies.credits import require_credit, require_credit_available, require_credit_chat_refine, deduct_credit_for_user
 from app.models.user import User
@@ -1138,6 +1140,8 @@ CRITICAL INSTRUCTIONS:
 
     except HTTPException:
         raise
+    except OpenRouterError as e:
+        raise _provider_http_error(e)
     except Exception as e:
         traceback.print_exc()
         try:
@@ -1451,6 +1455,8 @@ async def step5_chat_refine(
 
     except HTTPException:
         raise
+    except OpenRouterError as e:
+        raise _provider_http_error(e)
     except Exception as e:
         traceback.print_exc()
         try:

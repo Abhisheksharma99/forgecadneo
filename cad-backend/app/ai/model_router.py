@@ -6,8 +6,9 @@ falling back to a cheap paid terminal before the premium default.
 
 Controlled by ENABLE_FREE_MODELS env var (default off → byte-identical passthrough).
 
-Privacy rule (§0.10): has_customer_files=True skips ALL cost_tier=='free' models because
-free endpoints may train on prompts. Customer-uploaded images always go to paid endpoints.
+Privacy rule (§0.10): has_customer_files=True skips cost_tier=='free' models by default,
+on the assumption that free endpoints are likelier to retain or train on prompts. That is a
+proxy, not a verified guarantee — see ALLOW_FREE_MODELS_WITH_FILES below, which also opts out.
 
 Chain walk behaviour:
   - Unknown slugs → warn + skip immediately (free slugs rotate without notice).
@@ -31,6 +32,7 @@ from fastapi import HTTPException
 
 from app.ai.multi_model_client import (
     AVAILABLE_MODELS,
+    OpenRouterError,
     get_default_model,
     get_model_config,
     openrouter_chat,
@@ -64,10 +66,14 @@ _DEFAULT_CHAINS: Dict[str, List[str]] = {
         "deepseek/deepseek-v4-flash",              # cheap paid terminal, supports_tools=True
     ],
     "vision": [
-        "dots-studio/dots-3-note-preview:free",    # 280B doc/chart specialist — best free fit for drawings
-        "google/gemma-4-31b-it:free",
+        # Ordered by what actually returns usable OpenSCAD from a drawing
+        # (probed 2026-09-13), not by parameter count. dots-3-note reads the
+        # sheets correctly but spends its whole completion budget reasoning and
+        # returns nothing, so the reasoning model that does emit code leads.
         "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+        "google/gemma-4-31b-it:free",
         "google/gemma-4-26b-a4b-it:free",
+        "dots-studio/dots-3-note-preview:free",    # 280B doc/chart specialist
         "qwen/qwen3-vl-30b-a3b-instruct",          # cheap paid terminal
     ],
 }
@@ -113,10 +119,28 @@ def _load_chains() -> Dict[str, List[str]]:
     return chains
 
 
+def _env_flag(name: str, default: str = "0") -> bool:
+    return os.getenv(name, default) not in ("", "0", "false", "False", "no", "No")
+
+
 # Feature flag — read once at import; toggle requires process restart (acceptable)
-ENABLE_FREE_MODELS: bool = os.getenv("ENABLE_FREE_MODELS", "0") not in (
-    "", "0", "false", "False", "no", "No",
-)
+ENABLE_FREE_MODELS: bool = _env_flag("ENABLE_FREE_MODELS")
+
+# Uploaded drawings are customer IP — Chuck's test part is stamped PROPRIETARY
+# AND CONFIDENTIAL — so by default a file upload is served by a paid model even
+# when a free one was picked.
+#
+# Be honest about what this buys. Paid tiers of the major providers state they
+# do not train on API traffic by default, but this routes through OpenRouter as
+# a broker, and OpenRouter's own logging is governed by the *account's* privacy
+# setting, not by which model was chosen. Its API exposes may_train_on_data /
+# may_log_prompts / data_policy per provider and returns null for all of them
+# (checked 2026-09-13), so cost tier is a proxy, not a verified guarantee.
+#
+# Set ALLOW_FREE_MODELS_WITH_FILES=1 to send uploads to free endpoints anyway.
+# If drawings genuinely must not leave, neither setting is the answer — that
+# needs a zero-retention agreement direct with a provider, or self-hosting.
+ALLOW_FREE_MODELS_WITH_FILES: bool = _env_flag("ALLOW_FREE_MODELS_WITH_FILES")
 
 
 # ---------------------------------------------------------------------------
@@ -148,6 +172,52 @@ def _retry_terminal(func, max_retries: int = 3, base_delay: float = 2.0):
                 continue
             raise
     raise last_err  # type: ignore[misc]
+
+
+def _free_alternatives(
+    task_type: str,
+    needs_tools: bool,
+    needs_vision: bool,
+    exclude: Optional[set] = None,
+) -> List[str]:
+    """Free models that can actually serve this request, best-first.
+
+    Ordered by the configured chain for the task so the curated preference wins,
+    then any remaining free model in registry order. Retired slugs and models
+    missing a required capability are dropped.
+    """
+    exclude = exclude or set()
+    ordered: List[str] = []
+
+    for slug in _CHAINS.get(task_type, []):
+        key = _resolve_slug_to_key(slug)
+        if key and key not in ordered:
+            ordered.append(key)
+    for key in AVAILABLE_MODELS:
+        if key not in ordered:
+            ordered.append(key)
+
+    out = []
+    for key in ordered:
+        cfg = AVAILABLE_MODELS.get(key)
+        if cfg is None or cfg.retired or cfg.cost_tier != "free" or key in exclude:
+            continue
+        if needs_vision and not cfg.supports_vision:
+            continue
+        if needs_tools and not cfg.supports_tools:
+            continue
+        out.append(key)
+    return out
+
+
+def _pick_free_alternative(
+    task_type: str,
+    needs_tools: bool,
+    needs_vision: bool,
+    exclude: Optional[set] = None,
+) -> Optional[str]:
+    alternatives = _free_alternatives(task_type, needs_tools, needs_vision, exclude)
+    return alternatives[0] if alternatives else None
 
 
 def _resolve_slug_to_key(slug: str) -> Optional[str]:
@@ -236,55 +306,114 @@ def route_chat(
             logger.info("model_router: force_premium — skipping free chain for task=%s", task_type)
         serve_key = requested_model
         cfg = AVAILABLE_MODELS.get(requested_model)
+        # Someone who picks a free model is making a cost decision. Substituting
+        # a paid model behind their back spends money they asked not to spend,
+        # and the resulting billing error names a model they never chose. So a
+        # free choice may only ever be swapped for another free model.
+        user_picked_free = cfg is not None and cfg.cost_tier == "free"
+
         if cfg is not None:
             if needs_vision and not cfg.supports_vision:
                 # Text-only model can't accept image input (OpenRouter 404s:
-                # "No endpoints found that support image input"); serve the
-                # image request with the default model instead of failing.
+                # "No endpoints found that support image input").
+                replacement = _pick_free_alternative(
+                    task_type, needs_tools, needs_vision, exclude={requested_model}
+                ) if user_picked_free else default_model
                 logger.warning(
                     "model_router: %s does not support vision — serving image "
-                    "request with %s instead", requested_model, default_model,
+                    "request with %s instead", requested_model, replacement,
                 )
-                serve_key = default_model
-            elif has_customer_files and cfg.cost_tier == "free":
-                # Privacy hard rule: free endpoints may train on prompts;
-                # customer files must only go to paid no-training endpoints.
+                if replacement is None:
+                    raise FreeModelsBusyError(
+                        f"{requested_model} cannot read images, and no free "
+                        "model that can is currently available. Pick a "
+                        "vision-capable model, or retry shortly."
+                    )
+                serve_key = replacement
+            elif (
+                has_customer_files
+                and cfg.cost_tier == "free"
+                and not ALLOW_FREE_MODELS_WITH_FILES
+            ):
+                # Privacy rule: free endpoints may train on prompts, so customer
+                # files go to paid no-training endpoints. This is the one case
+                # where a free choice does become paid — confidentiality wins —
+                # and it is reported back rather than only logged.
                 logger.warning(
                     "model_router: %s is a free endpoint — customer files "
-                    "rerouted to %s (privacy rule)", requested_model, default_model,
+                    "rerouted to %s (privacy rule; set "
+                    "ALLOW_FREE_MODELS_WITH_FILES=1 to allow free endpoints)",
+                    requested_model, default_model,
                 )
                 serve_key = default_model
 
-        # Free endpoints are shared upstream pools that flake with 429/5xx
-        # ("temporarily rate-limited upstream"). Don't fail the user's
-        # generation over that — serve it with the default model instead.
+        # Free endpoints are shared upstream pools that flake with 429/5xx.
+        # Walk the free alternatives before giving up; only a request that was
+        # not an explicit free choice may land on the paid default.
+        candidates = [serve_key]
         serve_cfg = AVAILABLE_MODELS.get(serve_key)
-        can_fall_back = (
-            serve_cfg is not None
-            and serve_cfg.cost_tier == "free"
-            and serve_key != default_model
-        )
-        try:
-            resp = openrouter_chat(model_key=serve_key, **chat_kwargs)
-        except Exception as exc:
-            if can_fall_back and _is_skippable_error(exc):
-                logger.warning(
-                    "model_router: free model %s failed transiently (%s) — "
-                    "serving with %s", serve_key, str(exc)[:120], default_model,
-                )
-                resp = openrouter_chat(model_key=default_model, **chat_kwargs)
-                return resp, default_model
-            raise
-        # OpenRouter sometimes returns 200 with an error body instead of raising
-        if can_fall_back and isinstance(resp, dict) and resp.get("error") \
-                and _is_skippable_error(ValueError(str(resp["error"]))):
-            logger.warning(
-                "model_router: free model %s returned error body (%s) — "
-                "serving with %s", serve_key, str(resp["error"])[:120], default_model,
+        if serve_cfg is not None and serve_cfg.cost_tier == "free":
+            candidates += _free_alternatives(
+                task_type, needs_tools, needs_vision, exclude={serve_key}
             )
-            resp = openrouter_chat(model_key=default_model, **chat_kwargs)
-            return resp, default_model
-        return resp, serve_key
+            if not user_picked_free and default_model not in candidates:
+                candidates.append(default_model)
+
+        last_exc: Optional[Exception] = None
+        for index, candidate in enumerate(candidates):
+            is_last = index == len(candidates) - 1
+            try:
+                resp = openrouter_chat(model_key=candidate, **chat_kwargs)
+            except Exception as exc:
+                last_exc = exc
+                if not is_last and _is_skippable_error(exc):
+                    logger.warning(
+                        "model_router: %s failed transiently (%s) — trying %s",
+                        candidate, str(exc)[:120], candidates[index + 1],
+                    )
+                    continue
+                if (
+                    isinstance(exc, OpenRouterError)
+                    and candidate != requested_model
+                    and exc.status_code == 402
+                ):
+                    # Billing failure on a model the user did not choose is
+                    # baffling without saying why it was used.
+                    raise OpenRouterError(
+                        f"{exc} (Your request used {candidate} rather than the "
+                        f"free {requested_model}, because uploaded files are "
+                        "not sent to free endpoints that may train on them. Set "
+                        "ALLOW_FREE_MODELS_WITH_FILES=1 to allow it, or top up "
+                        "the provider account.)",
+                        status_code=exc.status_code,
+                        reason=exc.reason,
+                        retry_after=exc.retry_after,
+                        transient=exc.transient,
+                    ) from exc
+                raise
+            # OpenRouter sometimes returns 200 with an error body instead of raising
+            if (
+                not is_last
+                and isinstance(resp, dict)
+                and resp.get("error")
+                and _is_skippable_error(ValueError(str(resp["error"])))
+            ):
+                logger.warning(
+                    "model_router: %s returned error body (%s) — trying %s",
+                    candidate, str(resp["error"])[:120], candidates[index + 1],
+                )
+                continue
+            return resp, candidate
+
+        # Every candidate flaked. For an explicit free choice that means the
+        # free pools are busy, not that anything should be billed.
+        if user_picked_free:
+            raise FreeModelsBusyError(
+                f"The free models are all busy right now (tried "
+                f"{', '.join(candidates)}). Retry in a moment, or pick a paid "
+                "model."
+            )
+        raise last_exc  # type: ignore[misc]
 
     # ------------------------------------------------------------------
     # Free-model routing

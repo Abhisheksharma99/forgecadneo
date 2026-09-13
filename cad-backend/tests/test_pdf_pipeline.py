@@ -9,6 +9,8 @@ Covers:
   - Wiring: build_vision_message threads vector context into text for PDF paths;
     non-PDF paths leave text unchanged.
   - Non-PDF path: encode_image on a plain PNG is unaffected.
+  - Multi-sheet drawing sets: every sheet is rasterised, labelled and reaches
+    the model, units are detected, and single-sheet behaviour is unchanged.
 
 Run with:
     conda run -n forgecad python -m pytest tests/test_pdf_pipeline.py -q -p no:warnings
@@ -347,3 +349,303 @@ class TestEncodeImageNonPdf:
         assert mime == "image/jpeg"
         decoded = base64.standard_b64decode(data)
         assert decoded[:2] == b"\xff\xd8", "Expected JPEG magic bytes"
+
+
+# ---------------------------------------------------------------------------
+# Multi-sheet drawing sets — every sheet must reach the model
+# ---------------------------------------------------------------------------
+
+def _make_multi_sheet_pdf(path: str, sheet_texts: list[str]) -> None:
+    """Create a multi-page CAD-like PDF, one page per entry in sheet_texts."""
+    n = len(sheet_texts)
+    objs: list[bytes] = []
+
+    # 1 = catalog, 2 = pages, 3 = font, then per page: page obj + content obj
+    page_ids = [4 + 2 * i for i in range(n)]
+    kids = " ".join(f"{pid} 0 R" for pid in page_ids)
+
+    objs.append(b"1 0 obj\n<</Type /Catalog /Pages 2 0 R>>\nendobj\n")
+    objs.append(
+        f"2 0 obj\n<</Type /Pages /Kids [{kids}] /Count {n}>>\nendobj\n".encode()
+    )
+    objs.append(b"3 0 obj\n<</Type /Font /Subtype /Type1 /BaseFont /Helvetica>>\nendobj\n")
+
+    for i, text in enumerate(sheet_texts):
+        pid = page_ids[i]
+        cid = pid + 1
+        content = (
+            f"BT /F1 12 Tf 100 730 Td ({text}) Tj ET\n"
+            "100 700 m 500 700 l S\n"
+            "100 600 m 400 600 l S\n"
+            "200 500 m 300 500 l S\n"
+            "150 400 m 450 400 l S\n"
+            "100 300 m 500 300 l S\n"
+        ).encode()
+        objs.append(
+            f"{pid} 0 obj\n<</Type /Page /Parent 2 0 R "
+            f"/MediaBox [0 0 595 842] "
+            f"/Resources <</Font <</F1 3 0 R>>>> "
+            f"/Contents {cid} 0 R>>\nendobj\n".encode()
+        )
+        objs.append(
+            f"{cid} 0 obj\n<</Length {len(content)}>>\nstream\n".encode()
+            + content
+            + b"\nendstream\nendobj\n"
+        )
+
+    data = b"%PDF-1.4\n"
+    offsets: list[int] = []
+    for obj in objs:
+        offsets.append(len(data))
+        data += obj
+
+    xref_offset = len(data)
+    xref = f"xref\n0 {len(objs) + 1}\n0000000000 65535 f \n"
+    for off in offsets:
+        xref += f"{off:010d} 00000 n \n"
+    trailer = (
+        f"trailer\n<</Size {len(objs) + 1} /Root 1 0 R>>\n"
+        f"startxref\n{xref_offset}\n%%EOF\n"
+    )
+
+    with open(path, "wb") as f:
+        f.write(data + xref.encode() + trailer.encode())
+
+
+class TestMultiSheetRasterisation:
+    def test_all_sheets_rendered(self, tmp_path):
+        """convert_pdf_to_pngs returns one PNG per page, in order."""
+        from app.ai.multi_model_client import convert_pdf_to_pngs
+
+        pdf_path = str(tmp_path / "set.pdf")
+        _make_multi_sheet_pdf(pdf_path, ["SHEET ONE 4.000", "SHEET TWO .150", "SHEET THREE R.313"])
+        pngs = convert_pdf_to_pngs(pdf_path)
+
+        assert len(pngs) == 3, f"Expected 3 sheets, got {len(pngs)}"
+        assert all(os.path.isfile(p) for p in pngs)
+        # Page 1 keeps the legacy <stem>.png name used by the drawing endpoint
+        assert pngs[0] == str(tmp_path / "set.png")
+        assert pngs[1].endswith("_p2.png") and pngs[2].endswith("_p3.png")
+
+    def test_page_cap_respected(self, tmp_path):
+        """A PDF longer than max_pages is truncated, not rendered in full."""
+        from app.ai.multi_model_client import convert_pdf_to_pngs
+
+        pdf_path = str(tmp_path / "long.pdf")
+        _make_multi_sheet_pdf(pdf_path, [f"SHEET {i}" for i in range(12)])
+        pngs = convert_pdf_to_pngs(pdf_path, max_pages=8)
+        assert len(pngs) == 8
+
+    def test_rendered_pages_are_reused(self, tmp_path):
+        """A second call reuses the PNGs on disk rather than re-rendering."""
+        from unittest.mock import patch
+        from app.ai.multi_model_client import convert_pdf_to_pngs
+
+        pdf_path = str(tmp_path / "reuse.pdf")
+        _make_multi_sheet_pdf(pdf_path, ["A", "B"])
+        first = convert_pdf_to_pngs(pdf_path)
+
+        with patch("app.ai.multi_model_client._render_page") as mock_render:
+            second = convert_pdf_to_pngs(pdf_path)
+            mock_render.assert_not_called()
+        assert first == second
+
+    def test_single_page_pdf_still_works(self, tmp_path):
+        """A one-sheet PDF returns exactly one PNG at the legacy path."""
+        from app.ai.multi_model_client import convert_pdf_to_pngs
+
+        pdf_path = str(tmp_path / "one.pdf")
+        _make_vector_pdf(pdf_path)
+        pngs = convert_pdf_to_pngs(pdf_path)
+        assert pngs == [str(tmp_path / "one.png")]
+
+
+class TestMultiSheetVectorContext:
+    def test_context_covers_every_sheet(self, tmp_path):
+        """Vector context names each sheet and carries its dimensions."""
+        from app.ai.multi_model_client import extract_pdf_vector_context
+
+        pdf_path = str(tmp_path / "set2.pdf")
+        _make_multi_sheet_pdf(pdf_path, ["STOCK 4.000", "HOLES .150", "POCKET R.313"])
+        ctx = extract_pdf_vector_context(pdf_path)
+
+        assert ctx is not None
+        assert "3 sheet(s)" in ctx
+        for n in (1, 2, 3):
+            assert f"SHEET {n} OF 3" in ctx
+        # Dimensions from the later sheets must survive, not just sheet 1's
+        assert "4.000" in ctx and ".150" in ctx and "R.313" in ctx
+
+    def test_inch_units_detected(self, tmp_path):
+        """A title block reading 'DIMENSIONS ARE IN INCHES' is reported."""
+        from app.ai.multi_model_client import extract_pdf_vector_context
+
+        pdf_path = str(tmp_path / "inch.pdf")
+        _make_vector_pdf(pdf_path, text="4.000 DIMENSIONS ARE IN INCHES")
+        ctx = extract_pdf_vector_context(pdf_path)
+        assert "Title-block units: INCH" in ctx
+
+
+class TestDetectDrawingUnits:
+    @pytest.mark.parametrize(
+        "text,expected",
+        [
+            ("DIMENSIONS ARE IN INCHES", "inch"),
+            ("dimensions are in inches", "inch"),
+            ("DIMENSIONS ARE IN MILLIMETERS", "mm"),
+            ("ALL DIMS IN MM", "mm"),
+            ("NO UNIT STATEMENT HERE", None),
+        ],
+    )
+    def test_units(self, text, expected):
+        from app.ai.multi_model_client import detect_drawing_units
+
+        assert detect_drawing_units(text) == expected
+
+
+class TestDrawingSetGuidance:
+    def test_multi_sheet_rules_only_for_sets(self):
+        from app.ai.multi_model_client import drawing_set_guidance
+
+        assert "MULTI-SHEET DRAWING SET" in drawing_set_guidance(3, None)
+        assert "MULTI-SHEET DRAWING SET" not in drawing_set_guidance(1, None)
+
+    def test_inch_guidance_demands_mm_conversion(self):
+        from app.ai.multi_model_client import drawing_set_guidance
+
+        guidance = drawing_set_guidance(1, "inch")
+        assert "inch = 25.4" in guidance
+
+    def test_mm_guidance_has_no_conversion(self):
+        from app.ai.multi_model_client import drawing_set_guidance
+
+        assert "25.4" not in drawing_set_guidance(1, "mm")
+
+
+class TestMultiSheetVisionMessage:
+    def test_every_sheet_becomes_a_labelled_image(self, tmp_path):
+        """build_vision_message emits one labelled image block per sheet."""
+        from app.ai.multi_model_client import build_vision_message
+
+        pdf_path = str(tmp_path / "set3.pdf")
+        _make_multi_sheet_pdf(pdf_path, ["STOCK 4.000", "HOLES .150", "POCKET R.313"])
+        msg = build_vision_message("Model this", image_path=pdf_path)
+
+        images = [b for b in msg["content"] if b["type"] == "image_url"]
+        assert len(images) == 3, f"Expected 3 sheet images, got {len(images)}"
+
+        labels = [b["text"] for b in msg["content"] if b["type"] == "text"]
+        joined = "\n".join(labels)
+        for n in (1, 2, 3):
+            assert f"SHEET {n} OF 3:" in joined
+
+    def test_guidance_reaches_the_model(self, tmp_path):
+        """Sheet-handling and unit rules are in the first text block."""
+        from app.ai.multi_model_client import build_vision_message
+
+        pdf_path = str(tmp_path / "set4.pdf")
+        _make_multi_sheet_pdf(
+            pdf_path, ["STOCK 4.000 DIMENSIONS ARE IN INCHES", "HOLES .150"]
+        )
+        msg = build_vision_message("Model this", image_path=pdf_path)
+
+        head = msg["content"][0]["text"]
+        assert "Model this" in head
+        assert "MULTI-SHEET DRAWING SET" in head
+        assert "inch = 25.4" in head
+
+    def test_single_sheet_pdf_has_no_sheet_labels(self, tmp_path):
+        """A one-sheet PDF is presented exactly as before — its single image
+        carries no 'SHEET n OF m:' label."""
+        from app.ai.multi_model_client import build_vision_message
+
+        pdf_path = str(tmp_path / "one2.pdf")
+        _make_vector_pdf(pdf_path)
+        msg = build_vision_message("Model this", image_path=pdf_path)
+
+        images = [b for b in msg["content"] if b["type"] == "image_url"]
+        assert len(images) == 1
+        # Label blocks are the ones after "Reference images:"; none should exist
+        head = [b["text"] for b in msg["content"] if b["type"] == "text"]
+        after_ref = head[head.index("Reference images:") + 1:]
+        assert after_ref == [], f"Unexpected image labels: {after_ref}"
+
+    def test_additional_images_still_appended(self, tmp_path):
+        """Reference crops passed alongside a PDF are not dropped."""
+        from app.ai.multi_model_client import build_vision_message
+
+        pdf_path = str(tmp_path / "set5.pdf")
+        _make_multi_sheet_pdf(pdf_path, ["A 4.000", "B .150"])
+        crop = str(tmp_path / "crop.png")
+        Image.new("RGB", (40, 40), "white").save(crop)
+
+        msg = build_vision_message("Model this", image_path=pdf_path, additional_images=[crop])
+        images = [b for b in msg["content"] if b["type"] == "image_url"]
+        assert len(images) == 3, "2 sheets + 1 crop expected"
+
+
+class TestDrawingFlowSendsEverySheet:
+    """The drawing upload path renders only sheet 1 in its crop preview, which
+    makes it look as though later sheets are ignored. These pin down that the
+    model actually receives all of them."""
+
+    def test_agent_receives_every_sheet(self, tmp_path):
+        from unittest.mock import patch
+
+        from app.ai.tool_based_agent import process_with_tools
+
+        pdf_path = str(tmp_path / "set.pdf")
+        _make_multi_sheet_pdf(pdf_path, ["STOCK 4.000", "HOLES .150", "POCKET R.313"])
+
+        captured = {}
+
+        def capture(model_key=None, messages=None, **kwargs):
+            captured["messages"] = messages
+            raise RuntimeError("stop before the network call")
+
+        with patch("app.ai.model_router.openrouter_chat", side_effect=capture):
+            process_with_tools(
+                user_message="Create an OpenSCAD model from this engineering drawing.",
+                image_path=pdf_path,
+                model="claude-sonnet-4.6",
+            )
+
+        user_msg = next(m for m in captured["messages"] if m["role"] == "user")
+        images = [b for b in user_msg["content"] if b["type"] == "image_url"]
+        assert len(images) == 3, f"Expected all 3 sheets, got {len(images)}"
+
+        labels = "\n".join(
+            b["text"] for b in user_msg["content"] if b["type"] == "text"
+        )
+        for n in (1, 2, 3):
+            assert f"SHEET {n} OF 3:" in labels
+
+    def test_inner_code_agent_also_sees_every_sheet(self, tmp_path):
+        """Both agent layers matter: the inner one writes the actual geometry."""
+        from unittest.mock import patch
+
+        from app.ai.tool_based_agent import call_inner_agent, build_vision_message
+
+        pdf_path = str(tmp_path / "set2.pdf")
+        _make_multi_sheet_pdf(pdf_path, ["STOCK 4.000", "HOLES .150"])
+
+        captured = {}
+
+        def capture(model_key=None, messages=None, **kwargs):
+            captured["messages"] = messages
+            return {"choices": [{"message": {"content": "cube(1);"}, "finish_reason": "stop"}]}
+
+        vision_msg = build_vision_message("draw it", image_path=pdf_path)
+        with patch("app.ai.model_router.openrouter_chat", side_effect=capture):
+            call_inner_agent(
+                messages_to_send=[vision_msg],
+                base_code=None,
+                user_text="draw it",
+                error=None,
+                model_key="claude-sonnet-4.6",
+                needs_vision=True,
+            )
+
+        user_msg = next(m for m in captured["messages"] if m["role"] == "user")
+        images = [b for b in user_msg["content"] if b["type"] == "image_url"]
+        assert len(images) == 2

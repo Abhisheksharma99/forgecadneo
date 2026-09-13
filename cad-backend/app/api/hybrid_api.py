@@ -35,6 +35,7 @@ import anyio
 
 from sqlalchemy.orm import Session
 from app.core.database import get_db
+from app.ai.multi_model_client import OpenRouterError
 from app.core.security import get_current_user, get_optional_user, get_super_admin_user
 from app.dependencies.credits import require_credit, require_credit_available, require_credit_chat_refine, deduct_credit_for_user
 from app.models.user import User
@@ -121,6 +122,23 @@ _default_sessions_dir = "/data/sessions" if os.path.isdir("/data") else os.path.
 SESSIONS_DIR = Path(os.environ.get("SESSIONS_DIR", _default_sessions_dir))
 
 
+def _provider_http_error(err) -> HTTPException:
+    """Map an upstream OpenRouter failure onto a status the client can act on.
+
+    Deliberately never 402: that status drives the "you are out of credits"
+    modal for the *user's* balance, and a provider-side billing or concurrency
+    problem is not the customer's account. Transient upstream conditions become
+    503 with Retry-After so the client can back off honestly.
+    """
+    headers = {"Retry-After": str(err.retry_after)} if err.retry_after else None
+    if err.transient:
+        return HTTPException(503, str(err), headers=headers)
+    if err.status_code in (401, 402):
+        # Misconfiguration or an empty provider wallet — the operator's problem.
+        return HTTPException(503, str(err))
+    return HTTPException(502, str(err))
+
+
 def get_session_dir(session_id: str) -> Path:
     """Get (and create) the persistent directory for a session's files."""
     d = SESSIONS_DIR / session_id
@@ -181,14 +199,18 @@ async def generate_from_drawing(
 
         # LAYER 1+2: AI generates OpenSCAD code from drawing using TOOL-BASED AGENT
         from app.ai.tool_based_agent import process_with_tools
-        from app.ai.multi_model_client import get_default_model, get_available_models
-
-        # Use specified model or default
-        selected_model = model or get_default_model()
+        from app.ai.multi_model_client import get_default_model_for_task, get_available_models
 
         # Paywall gate: 402 if a non-paying user explicitly requested a paid model
         from app.dependencies.credits import assert_model_allowed
         allow_paid = assert_model_allowed(db, current_user, model)
+
+        # Entitlement decides the default: subscribers get the strongest paid
+        # vision model, free-tier users the best free one. This endpoint always
+        # carries a drawing, so the default must be vision-capable either way.
+        selected_model = model or get_default_model_for_task(
+            needs_vision=True, allow_paid=allow_paid
+        )
 
         # Validate model is available (has OpenRouter key)
         available_models = get_available_models()
@@ -253,6 +275,8 @@ async def generate_from_drawing(
                     allow_paid=allow_paid,
                 )
             )
+        except OpenRouterError as e:
+            raise _provider_http_error(e)
         except ValueError as e:
             # Handle API key errors gracefully
             if "API_KEY" in str(e):
@@ -325,6 +349,8 @@ async def generate_from_drawing(
 
     except HTTPException:
         raise
+    except OpenRouterError as e:
+        raise _provider_http_error(e)
     except Exception as e:
         traceback.print_exc()
         try:
@@ -492,6 +518,8 @@ async def generate_from_text(
 
     except HTTPException:
         raise
+    except OpenRouterError as e:
+        raise _provider_http_error(e)
     except Exception as e:
         traceback.print_exc()
         try:
@@ -561,11 +589,14 @@ async def create_from_prompt(
             raise HTTPException(400, "Prompt is required")
 
         from app.ai.tool_based_agent import process_with_tools
-        from app.ai.multi_model_client import get_default_model
+        from app.ai.multi_model_client import get_default_model_for_task
         from app.dependencies.credits import assert_model_allowed
 
-        selected_model = model or get_default_model()
         allow_paid = assert_model_allowed(db, current_user, model)
+        # Task picks vision vs text; entitlement picks free vs paid.
+        selected_model = model or get_default_model_for_task(
+            needs_vision=image_path is not None, allow_paid=allow_paid
+        )
 
         print(f"[create-from-prompt] Prompt: {prompt[:100]}...")
         print(f"[create-from-prompt] Model: {selected_model}")
@@ -655,6 +686,8 @@ async def create_from_prompt(
 
     except HTTPException:
         raise
+    except OpenRouterError as e:
+        raise _provider_http_error(e)
     except Exception as e:
         traceback.print_exc()
         try:
@@ -823,6 +856,8 @@ async def refine_model(
 
     except HTTPException:
         raise
+    except OpenRouterError as e:
+        raise _provider_http_error(e)
     except Exception as e:
         traceback.print_exc()
         raise HTTPException(500, f"Refinement failed: {str(e)}")
@@ -1096,6 +1131,8 @@ async def chat_refine(
 
     except HTTPException:
         raise
+    except OpenRouterError as e:
+        raise _provider_http_error(e)
     except Exception as e:
         traceback.print_exc()
         raise HTTPException(500, f"Chat failed: {str(e)}")
@@ -1330,6 +1367,8 @@ async def execute_scad_code(
 
     except HTTPException:
         raise
+    except OpenRouterError as e:
+        raise _provider_http_error(e)
     except Exception as e:
         traceback.print_exc()
         raise HTTPException(500, f"Execution failed: {str(e)}")
@@ -1531,6 +1570,8 @@ async def export_step_from_stl(
 
     except HTTPException:
         raise
+    except OpenRouterError as e:
+        raise _provider_http_error(e)
     except Exception as e:
         traceback.print_exc()
         raise HTTPException(500, f"STEP export failed: {str(e)}")
@@ -2010,8 +2051,7 @@ async def get_models(
     """
     from app.ai.multi_model_client import (
         get_available_models,
-        get_default_model,
-        get_free_default_model,
+        get_default_model_for_task,
     )
     from app.services.model_stats_service import best_for
     from app.dependencies.credits import user_can_use_paid_models
@@ -2030,7 +2070,11 @@ async def get_models(
     return {
         "success": True,
         "models": models,
-        "default": get_default_model() if allow_paid else get_free_default_model(),
+        # Two defaults: which applies depends on whether the request carries an
+        # image. Most free models are text-only, so a single default would send
+        # drawings to a model that cannot read them.
+        "default": get_default_model_for_task(needs_vision=False, allow_paid=allow_paid),
+        "default_vision": get_default_model_for_task(needs_vision=True, allow_paid=allow_paid),
         "can_use_paid": allow_paid,
     }
 

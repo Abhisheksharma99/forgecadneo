@@ -15,7 +15,9 @@ from typing import Dict, Any, List, Optional
 import traceback
 
 from app.ai.multi_model_client import (
+    AVAILABLE_MODELS,
     openrouter_chat,
+    OpenRouterError,
     build_vision_message,
     get_default_model,
     get_model_config,
@@ -491,6 +493,51 @@ def _is_assembly_intent(user_text: str, base_code: Optional[str] = None) -> bool
     return False
 
 
+_PROGRESSIVE_CORRECTION = (
+    "CORRECTION: the sheets you were given all plot the same outer envelope, so "
+    "they are ONE part at successive machining stages — not several parts. Do "
+    "not emit an `// [Assembly]` marker or one module per operation: modules "
+    "instantiated side by side put SOLID pegs where the holes belong and a "
+    "SOLID block where the pocket belongs. Emit a single difference(): the "
+    "stock solid first, then every hole and pocket from every sheet as cutters "
+    "inside it. Model only dimensioned features — no invented fillets, "
+    "chamfers, slots or spheres."
+)
+
+
+def _misuses_assembly(code: Optional[str], image_path: Optional[str]) -> bool:
+    """True when a progressive drawing set came back as a multi-part assembly.
+
+    Splitting machining operations into assembly parts is the one failure that
+    still looks plausible: the code compiles, the viewer happily renders four
+    bodies, and every subtractive feature silently becomes an additive one.
+    Cheap to detect, so it is checked rather than merely discouraged.
+    """
+    if not code or "// [Assembly]" not in code or not image_path:
+        return False
+    if not str(image_path).lower().endswith(".pdf"):
+        return False
+    try:
+        from app.ai.pdf_geometry import classify_sheet_set, extract_sheet_geometry
+
+        return classify_sheet_set(extract_sheet_geometry(image_path)) == "progressive"
+    except Exception:
+        return False
+
+
+def _skips_outer_agent(model_key: str) -> bool:
+    """True when a model cannot be trusted to drive the tool-calling outer agent.
+
+    Every free OpenRouter endpoint tested in Sep 2026 advertised tool support
+    and none actually emitted a tool_call for the parametric-model schema —
+    nemotron-omni burned 20k reasoning tokens and answered in prose. Rather than
+    fail the generation, those models go straight to the inner code prompt,
+    which needs no tools and produces correct OpenSCAD on the same endpoints.
+    """
+    cfg = AVAILABLE_MODELS.get(model_key)
+    return cfg is not None and cfg.cost_tier == "free"
+
+
 def call_inner_agent(
     messages_to_send: List[Dict[str, Any]],
     base_code: Optional[str],
@@ -699,6 +746,68 @@ def process_with_tools(
             else:
                 user_msg["content"] += f"\n\n{sketch_ctx}"
 
+        _has_files_early = bool(
+            (image_path and os.path.exists(image_path)) or additional_images
+        )
+
+        if _skips_outer_agent(model_key):
+            # Free endpoints advertise tool support but do not deliver it: given
+            # the tool schema they reason at length in prose and return no
+            # tool_call, so the outer agent yields nothing and the generation
+            # fails. The inner code prompt needs no tools and works fine on the
+            # same models, so it is called directly.
+            print(f"[Agent] {model_key} is a free endpoint — generating code directly")
+            # Some free endpoints answer 200 having spent their whole completion
+            # budget reasoning, returning no code at all. That is not an error
+            # the router can retry on, so the next free candidate is tried here.
+            from app.ai.model_router import _free_alternatives
+
+            candidates = [model_key] + _free_alternatives(
+                "vision" if _has_files_early else "code_gen",
+                needs_tools=False,
+                needs_vision=_has_files_early,
+                exclude={model_key},
+            )[:2]
+            code = ""
+            for candidate in candidates:
+                code = call_inner_agent(
+                    messages_to_send=messages_to_send,
+                    base_code=current_code,
+                    user_text=user_message,
+                    error=error_message,
+                    model_key=candidate,
+                    thinking=thinking,
+                    needs_vision=_has_files_early,
+                    has_customer_files=_has_files_early,
+                    allow_paid=allow_paid,
+                )
+                if code and code != "404" and has_geometry(code):
+                    break
+                print(f"[Agent] {candidate} returned no usable geometry — trying next free model")
+
+            if not code or code == "404" or not has_geometry(code):
+                return {
+                    "message": (
+                        "The free model did not return usable geometry. Free "
+                        "endpoints are much weaker at engineering drawings — "
+                        "retry, or pick a paid model for this one."
+                    ),
+                    "code": current_code or "",
+                    "success": False,
+                    "tool_used": "direct_codegen",
+                    "parameters": [],
+                }
+            from app.ai.scad_generator import SCADGenerator
+            gen = SCADGenerator.__new__(SCADGenerator)
+            print(f"[Agent] Direct code generation successful ({len(code)} chars)")
+            return {
+                "message": "I've updated the model." if current_code else "I've created the model.",
+                "code": code,
+                "success": True,
+                "tool_used": "direct_codegen",
+                "parameters": gen._extract_parameters(code),
+            }
+
         # Call outer agent via OpenRouter with tools (NeoCad architecture: always route through outer agent)
         print("[Agent] Calling outer agent via OpenRouter...")
         outer_messages = [
@@ -754,11 +863,18 @@ def process_with_tools(
                 # Call inner agent for code generation (with retry on incomplete code)
                 code = None
                 try:
+                    retry_note = ""
                     for attempt in range(2):
+                        if attempt == 0:
+                            prompt_text = text
+                        elif retry_note:
+                            prompt_text = f"{text}\n\n{retry_note}"
+                        else:
+                            prompt_text = f"{text}\n\nIMPORTANT: You MUST include actual 3D geometry (cube, cylinder, difference, etc.), not just variable declarations. Generate the COMPLETE OpenSCAD code with all geometry operations."
                         code = call_inner_agent(
                             messages_to_send=messages_to_send,
                             base_code=base_code,
-                            user_text=text if attempt == 0 else f"{text}\n\nIMPORTANT: You MUST include actual 3D geometry (cube, cylinder, difference, etc.), not just variable declarations. Generate the COMPLETE OpenSCAD code with all geometry operations.",
+                            user_text=prompt_text,
                             error=error,
                             model_key=model_key,
                             thinking=thinking,
@@ -767,13 +883,21 @@ def process_with_tools(
                             allow_paid=allow_paid,
                         )
 
+                        wrong_assembly = _misuses_assembly(code, image_path)
+                        if wrong_assembly and attempt == 0:
+                            print("[Agent] Progressive sheet set emitted as an "
+                                  "assembly — retrying as one solid")
+                            retry_note = _PROGRESSIVE_CORRECTION
+                            continue
                         if code and code != "404" and has_geometry(code):
                             break
                         elif attempt == 0 and code and not has_geometry(code):
                             print(f"[Agent] Attempt {attempt+1}: Code has no geometry primitives, retrying...")
                         else:
                             break
-                except HTTPException:
+                except (HTTPException, OpenRouterError):
+                    # A provider failure is not a code-generation failure; let it
+                    # surface with its own message and status.
                     raise
                 except Exception as inner_err:
                     print(f"[Agent] ERROR in inner agent: {inner_err}")
@@ -926,9 +1050,10 @@ def process_with_tools(
             "parameters": [],
         }
 
-    except HTTPException:
-        # Entitlement/availability errors (402 paywall, 503 free models busy)
-        # must reach the endpoint layer instead of becoming a success:False dict.
+    except (HTTPException, OpenRouterError):
+        # Entitlement/availability errors (402 paywall, 503 free models busy) and
+        # upstream provider failures must reach the endpoint layer instead of
+        # becoming a success:False dict with the raw error buried in a string.
         raise
     except Exception as e:
         print(f"[Agent] ERROR: {e}")

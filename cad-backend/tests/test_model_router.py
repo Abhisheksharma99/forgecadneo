@@ -323,7 +323,11 @@ def test_terminal_retry_wrapper():
 # ---------------------------------------------------------------------------
 
 def test_passthrough_vision_reroute():
-    """Image request + text-only requested model → served by the default model."""
+    """Image request + text-only FREE model → a free vision model, not a paid one.
+
+    Substituting the paid default here is what billed users who deliberately
+    picked a free model, then reported the failure against a model they never
+    chose."""
     from app.ai import model_router
 
     fake_resp = _ok_response()
@@ -341,17 +345,22 @@ def test_passthrough_vision_reroute():
             messages=[],
         )
 
-    assert served == "claude-sonnet-4.6"
-    mock_chat.assert_called_once_with(model_key="claude-sonnet-4.6", messages=[])
+    assert model_router.AVAILABLE_MODELS[served].cost_tier == "free"
+    assert model_router.AVAILABLE_MODELS[served].supports_vision
+    mock_chat.assert_called_once_with(model_key=served, messages=[])
 
 
 def test_passthrough_privacy_reroute():
-    """Customer files + free vision model → rerouted to paid default (privacy)."""
+    """Customer files + free vision model → rerouted to paid default (privacy).
+
+    The flag is pinned rather than read from the environment: ALLOW_FREE_MODELS_
+    WITH_FILES is a deployment choice, and this test is about the rule itself."""
     from app.ai import model_router
 
     fake_resp = _ok_response()
 
     with patch.object(model_router, "ENABLE_FREE_MODELS", False), \
+         patch.object(model_router, "ALLOW_FREE_MODELS_WITH_FILES", False), \
          patch("app.ai.model_router.get_default_model", return_value="claude-sonnet-4.6"), \
          patch.object(model_router, "openrouter_chat", return_value=fake_resp) as mock_chat:
 
@@ -420,7 +429,7 @@ def test_passthrough_unknown_model_unchanged():
 # be served by the default model instead of failing.
 # ---------------------------------------------------------------------------
 
-def test_passthrough_free_429_falls_back_to_default():
+def test_passthrough_free_429_falls_back_to_another_free_model():
     from app.ai import model_router
 
     fake_resp = _ok_response()
@@ -445,9 +454,11 @@ def test_passthrough_free_429_falls_back_to_default():
             messages=[],
         )
 
-    assert served == "claude-sonnet-4.6"
+    # A rate-limited free endpoint must not silently become a paid one.
+    assert model_router.AVAILABLE_MODELS[served].cost_tier == "free"
     assert resp == fake_resp
-    assert calls == ["nemotron-ultra-550b-free", "claude-sonnet-4.6"]
+    assert calls[0] == "nemotron-ultra-550b-free"
+    assert "claude-sonnet-4.6" not in calls
 
 
 def test_passthrough_free_error_body_falls_back():
@@ -475,9 +486,11 @@ def test_passthrough_free_error_body_falls_back():
             messages=[],
         )
 
-    assert served == "claude-sonnet-4.6"
+    # A rate-limited free endpoint must not silently become a paid one.
+    assert model_router.AVAILABLE_MODELS[served].cost_tier == "free"
     assert resp == fake_resp
-    assert calls == ["nemotron-ultra-550b-free", "claude-sonnet-4.6"]
+    assert calls[0] == "nemotron-ultra-550b-free"
+    assert "claude-sonnet-4.6" not in calls
 
 
 def test_passthrough_premium_429_propagates():
@@ -859,3 +872,198 @@ def test_byok_undecryptable_key_counts_as_absent():
     with patch.object(dep, "_get_org_and_membership", return_value=(None, None)):
         assert dep.user_has_byok(user) is False
         assert dep.user_can_use_paid_models(db, user) is False
+
+
+# ---------------------------------------------------------------------------
+# ALLOW_FREE_MODELS_WITH_FILES — the privacy reroute is an opt-out, and it must
+# explain itself when it causes a billing failure.
+# ---------------------------------------------------------------------------
+
+def test_privacy_reroute_can_be_opted_out():
+    """With the flag on, an uploaded drawing stays on the chosen free model."""
+    from app.ai import model_router
+
+    with patch.object(model_router, "ENABLE_FREE_MODELS", False), \
+         patch.object(model_router, "ALLOW_FREE_MODELS_WITH_FILES", True), \
+         patch("app.ai.model_router.get_default_model", return_value="claude-sonnet-4.6"), \
+         patch.object(model_router, "openrouter_chat", return_value=_ok_response()):
+
+        _, served = model_router.route_chat(
+            task_type="vision",
+            needs_tools=False,
+            needs_vision=True,
+            has_customer_files=True,
+            requested_model="nemotron-omni-30b-free",
+            messages=[],
+        )
+
+    assert served == "nemotron-omni-30b-free"
+
+
+def test_privacy_reroute_is_the_default():
+    """Without the flag, confidentiality wins and a paid model serves the file."""
+    from app.ai import model_router
+
+    with patch.object(model_router, "ENABLE_FREE_MODELS", False), \
+         patch.object(model_router, "ALLOW_FREE_MODELS_WITH_FILES", False), \
+         patch("app.ai.model_router.get_default_model", return_value="claude-sonnet-4.6"), \
+         patch.object(model_router, "openrouter_chat", return_value=_ok_response()):
+
+        _, served = model_router.route_chat(
+            task_type="vision",
+            needs_tools=False,
+            needs_vision=True,
+            has_customer_files=True,
+            requested_model="nemotron-omni-30b-free",
+            messages=[],
+        )
+
+    assert served == "claude-sonnet-4.6"
+
+
+def test_billing_failure_on_substituted_model_explains_the_substitution():
+    """Picking a free model and being told the account is out of credits is
+    incomprehensible unless the swap is spelled out."""
+    import httpx
+
+    from app.ai import model_router
+    from app.ai.multi_model_client import OpenRouterError, describe_openrouter_error
+
+    err = describe_openrouter_error(
+        httpx.Response(402, json={"error": {"message": "Insufficient credits"}})
+    )
+
+    with patch.object(model_router, "ENABLE_FREE_MODELS", False), \
+         patch.object(model_router, "ALLOW_FREE_MODELS_WITH_FILES", False), \
+         patch("app.ai.model_router.get_default_model", return_value="claude-sonnet-4.6"), \
+         patch.object(model_router, "openrouter_chat", side_effect=err):
+
+        with pytest.raises(OpenRouterError) as caught:
+            model_router.route_chat(
+                task_type="vision",
+                needs_tools=False,
+                needs_vision=True,
+                has_customer_files=True,
+                requested_model="nemotron-omni-30b-free",
+                messages=[],
+            )
+
+    text = str(caught.value)
+    assert "claude-sonnet-4.6" in text
+    assert "nemotron-omni-30b-free" in text
+    assert "ALLOW_FREE_MODELS_WITH_FILES" in text
+
+
+def test_billing_failure_on_chosen_model_is_not_embellished():
+    """No substitution happened, so no confusing explanation is added."""
+    import httpx
+
+    from app.ai import model_router
+    from app.ai.multi_model_client import OpenRouterError, describe_openrouter_error
+
+    err = describe_openrouter_error(
+        httpx.Response(402, json={"error": {"message": "Insufficient credits"}})
+    )
+
+    with patch.object(model_router, "ENABLE_FREE_MODELS", False), \
+         patch("app.ai.model_router.get_default_model", return_value="claude-sonnet-4.6"), \
+         patch.object(model_router, "openrouter_chat", side_effect=err):
+
+        with pytest.raises(OpenRouterError) as caught:
+            model_router.route_chat(
+                task_type="code_gen",
+                needs_tools=False,
+                needs_vision=False,
+                has_customer_files=False,
+                requested_model="claude-sonnet-4.6",
+                messages=[],
+            )
+
+    assert "ALLOW_FREE_MODELS_WITH_FILES" not in str(caught.value)
+
+
+# ---------------------------------------------------------------------------
+# Task-aware free defaults — a text-only default for an image request is what
+# caused uploads to be silently rerouted onto a paid model.
+# ---------------------------------------------------------------------------
+
+class TestTaskAwareDefaults:
+    def test_free_tier_text_default_is_free(self):
+        from app.ai.multi_model_client import AVAILABLE_MODELS, get_default_model_for_task
+
+        key = get_default_model_for_task(needs_vision=False, allow_paid=False)
+        assert AVAILABLE_MODELS[key].cost_tier == "free"
+        assert not AVAILABLE_MODELS[key].retired
+
+    def test_subscriber_gets_a_frontier_model_not_a_free_one(self):
+        """Defaulting a paying customer to a free model is a silent downgrade."""
+        from app.ai.multi_model_client import AVAILABLE_MODELS, get_default_model_for_task
+
+        for needs_vision in (False, True):
+            key = get_default_model_for_task(needs_vision=needs_vision, allow_paid=True)
+            cfg = AVAILABLE_MODELS[key]
+            assert cfg.cost_tier != "free"
+            assert not cfg.retired
+            if needs_vision:
+                assert cfg.supports_vision
+
+    def test_paid_env_override_respected(self, monkeypatch):
+        from app.ai import multi_model_client as mc
+
+        monkeypatch.setenv("DEFAULT_PAID_AI_MODEL", "claude-opus-5")
+        assert mc.get_paid_default_model(needs_vision=False) == "claude-opus-5"
+
+    def test_paid_override_rejected_when_it_cannot_see(self, monkeypatch):
+        from app.ai import multi_model_client as mc
+
+        monkeypatch.setenv("DEFAULT_PAID_VISION_AI_MODEL", "deepseek-v4-pro")  # no vision
+        key = mc.get_paid_default_model(needs_vision=True)
+        assert mc.AVAILABLE_MODELS[key].supports_vision
+
+    def test_free_tier_image_default_is_free_and_can_see(self):
+        from app.ai.multi_model_client import AVAILABLE_MODELS, get_default_model_for_task
+
+        key = get_default_model_for_task(needs_vision=True, allow_paid=False)
+        cfg = AVAILABLE_MODELS[key]
+        assert cfg.cost_tier == "free"
+        assert cfg.supports_vision, "an image request must not default to a text-only model"
+        assert not cfg.retired
+
+    def test_defaults_differ_by_task(self):
+        from app.ai.multi_model_client import get_default_model_for_task
+
+        assert get_default_model_for_task(False, False) != get_default_model_for_task(True, False)
+
+    def test_env_override_respected(self, monkeypatch):
+        from app.ai import multi_model_client as mc
+
+        monkeypatch.setenv("DEFAULT_FREE_VISION_AI_MODEL", "gemma-4-31b-free")
+        assert mc.get_free_default_model(needs_vision=True) == "gemma-4-31b-free"
+
+    def test_env_override_rejected_when_it_cannot_see(self, monkeypatch):
+        """A text-only override for a vision task must not be honoured."""
+        from app.ai import multi_model_client as mc
+
+        monkeypatch.setenv("DEFAULT_FREE_VISION_AI_MODEL", "nemotron-ultra-550b-free")
+        key = mc.get_free_default_model(needs_vision=True)
+        assert mc.AVAILABLE_MODELS[key].supports_vision
+
+    def test_retired_override_falls_through(self, monkeypatch):
+        from app.ai import multi_model_client as mc
+
+        monkeypatch.setenv("DEFAULT_FREE_AI_MODEL", "glm-5.2-free")  # retired
+        assert not mc.AVAILABLE_MODELS[mc.get_free_default_model()].retired
+
+    def test_registered_frontier_models_are_the_named_ones(self):
+        """Fable 5.1 and GPT-6 Astra are what subscribers should land on."""
+        from app.ai.multi_model_client import AVAILABLE_MODELS
+
+        for key in ("claude-fable-5.1", "gpt-6-astra", "gpt-6-astra-pro"):
+            cfg = AVAILABLE_MODELS[key]
+            assert cfg.supports_vision and cfg.supports_tools and not cfg.retired
+
+    def test_backward_compatible_signature(self):
+        """Existing callers use get_free_default_model() with no argument."""
+        from app.ai.multi_model_client import get_free_default_model
+
+        assert get_free_default_model()

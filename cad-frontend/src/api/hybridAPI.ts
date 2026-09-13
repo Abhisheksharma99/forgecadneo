@@ -100,7 +100,10 @@ export function modelOptionLabel(m: AIModel, opts?: { attachedFile?: boolean }):
 export async function getAvailableModels(): Promise<{
   success: boolean;
   models: AIModel[];
+  /** Best default for a text-only prompt. */
   default: string;
+  /** Best default when an image or PDF is attached (most free models are text-only). */
+  default_vision?: string;
   can_use_paid?: boolean;
 }> {
   const response = await authFetch(`${API_BASE}/api/hybrid/models`);

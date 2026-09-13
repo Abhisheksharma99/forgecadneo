@@ -1,7 +1,7 @@
 import { useState, useRef, useCallback, useEffect } from 'react';
 import { Upload, RotateCcw, RotateCw, Crop, RefreshCw, Wand2, Loader2, CheckCircle, Eye, Lightbulb, Move, ChevronDown, Camera, Contrast, Eraser, Sparkles, Focus } from 'lucide-react';
 import cv from 'opencv-ts';
-import { renderPdfPreview } from '../lib/pdfPreview';
+import { renderPdfPages } from '../lib/pdfPreview';
 import { cssVar } from '../lib/cssVar';
 
 // --- Helper Types & Functions ---
@@ -238,6 +238,11 @@ export function DrawingUploader({ onDrawingProcessed, onError }: DrawingUploader
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [showModal, setShowModal] = useState(false);
   const [hasCamera, setHasCamera] = useState(false);
+  // Every rendered sheet of an attached PDF. The crop/enhance canvas works on
+  // page 1 only, but the whole PDF is uploaded and every sheet is read, so all
+  // of them are shown rather than leaving the later ones looking ignored.
+  const [pdfSheets, setPdfSheets] = useState<string[]>([]);
+  const [pdfTotalPages, setPdfTotalPages] = useState(0);
 
   // Advanced perspective correction state (collapsed by default)
   const [showAdvanced, setShowAdvanced] = useState(false);
@@ -269,14 +274,18 @@ export function DrawingUploader({ onDrawingProcessed, onError }: DrawingUploader
 
     setCurrentFile(file);
     setUploadError(null);
+    setPdfSheets([]);
+    setPdfTotalPages(0);
     if (file.type === 'application/pdf') {
-      // Render page 1 to a PNG data URL so PDFs flow through the same
-      // preview/enhancement pipeline as images
+      // Render every sheet: page 1 feeds the crop/enhance canvas, the rest are
+      // shown as a strip so a multi-sheet set is visibly accounted for.
       setOriginalImage(null);
       setIsProcessing(true);
       try {
-        const dataUrl = await renderPdfPreview(file);
-        setOriginalImage(dataUrl);
+        const { pages, totalPages } = await renderPdfPages(file);
+        setOriginalImage(pages[0] ?? null);
+        setPdfSheets(pages);
+        setPdfTotalPages(totalPages);
       } catch (err) {
         console.error('PDF preview failed:', err);
         setCurrentFile(null);
@@ -798,9 +807,49 @@ export function DrawingUploader({ onDrawingProcessed, onError }: DrawingUploader
         <>
           <>
             {currentFile?.type === 'application/pdf' && (
-              <div className="flex items-center gap-2 text-xs text-[var(--text-muted)] bg-[var(--bg-elevated)] rounded-lg p-2.5 border border-[var(--border-subtle)]">
-                <Eye className="w-3.5 h-3.5 text-[var(--accent)] flex-shrink-0" />
-                <span>Previewing page 1 of {currentFile.name}. The original PDF is sent for generation.</span>
+              <div className="text-xs text-[var(--text-muted)] bg-[var(--bg-elevated)] rounded-lg p-2.5 border border-[var(--border-subtle)]">
+                <div className="flex items-center gap-2">
+                  <Eye className="w-3.5 h-3.5 text-[var(--accent)] flex-shrink-0" />
+                  <span>
+                    {pdfSheets.length > 1 ? (
+                      <>
+                        All {pdfSheets.length} sheets of {currentFile.name} are read.
+                        Cropping below applies to sheet 1 only.
+                      </>
+                    ) : (
+                      <>Previewing {currentFile.name}. The original PDF is sent for generation.</>
+                    )}
+                  </span>
+                </div>
+
+                {/* A drawing set's later sheets carry features the first does not —
+                    show them so a 3-sheet upload does not look like a 1-sheet one. */}
+                {pdfSheets.length > 1 && (
+                  <div className="mt-2.5 pt-2.5 border-t border-[var(--border-subtle)]">
+                    <div className="flex gap-2 overflow-x-auto pb-1">
+                      {pdfSheets.map((sheet, i) => (
+                        <div key={i} className="shrink-0 text-center">
+                          <img
+                            src={sheet}
+                            alt={`Sheet ${i + 1}`}
+                            className="w-20 h-14 object-contain rounded border border-[var(--border-subtle)] bg-white"
+                          />
+                          <span
+                            className="block mt-1 text-[10px] text-[var(--text-muted)]"
+                            style={{ fontFamily: 'var(--font-mono)' }}
+                          >
+                            SHEET {i + 1}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                    {pdfTotalPages > pdfSheets.length && (
+                      <p className="mt-1.5 text-[11px]">
+                        Only the first {pdfSheets.length} sheets are used.
+                      </p>
+                    )}
+                  </div>
+                )}
               </div>
             )}
               {/* Toolbar: Rotation + Enhancement in one row */}

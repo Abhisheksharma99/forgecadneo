@@ -17,19 +17,38 @@ import { toViewerPart } from '../lib/assemblyParser';
 import type { AssemblyPart } from '../types/assembly';
 import { WorkerMessageType } from '../worker/types';
 
+export interface AssemblyCompileResult {
+  parts: AssemblyPart[];
+  /** Module names that failed to compile; empty when everything built. */
+  failed: string[];
+  /** True when a newer compilation superseded this one — not a failure. */
+  superseded: boolean;
+}
+
 /**
- * Compile all parts in a parsed assembly sequentially.
- * Returns the compiled ViewerAssemblyPart array once all parts are done.
+ * Compile all parts in a parsed assembly.
+ *
+ * The store is cleared before each run, so a compile always starts from a known
+ * state. Without that, a partial or total failure leaves the previous model's
+ * parts on screen and the viewer shows two assemblies mixed together — which
+ * looks like a rendering bug rather than a compile failure.
+ *
+ * Failures are reported rather than logged: which parts build can vary between
+ * runs, and silently committing the survivors makes the same code render
+ * differently each time it is opened.
  */
 export function useAssemblyCompiler() {
   const setParts = useAssemblyStore((s) => s.setParts);
+  const resetStore = useAssemblyStore((s) => s.reset);
   // Generation counter: if a new compilation starts while one is running,
   // the stale one detects the mismatch and discards its results.
   const generationRef = useRef(0);
 
   const compileAssembly = useCallback(
-    async (parsed: ParsedAssembly): Promise<AssemblyPart[]> => {
+    async (parsed: ParsedAssembly): Promise<AssemblyCompileResult> => {
       const gen = ++generationRef.current;
+      // Deterministic starting point: never inherit the previous assembly.
+      resetStore();
 
       // Dedupe: repeated instances of the same module share one compile
       const uniqueCodes = [...new Set(parsed.parts.map((p) => p.compileCode))];
@@ -52,27 +71,31 @@ export function useAssemblyCompiler() {
       };
       await Promise.all(Array.from({ length: concurrency }, workerLoop));
 
-      if (generationRef.current !== gen) return [];
+      if (generationRef.current !== gen) {
+        return { parts: [], failed: [], superseded: true };
+      }
 
       const viewerParts: AssemblyPart[] = [];
-      for (let i = 0; i < parsed.parts.length; i++) {
-        const part = parsed.parts[i];
+      const failed: string[] = [];
+      for (const part of parsed.parts) {
         const stlData = results.get(part.compileCode);
         if (stlData) {
           viewerParts.push(toViewerPart(part, stlData));
-        } else {
-          console.warn(`[AssemblyCompiler] Part ${i + 1}/${parsed.parts.length} "${part.moduleName}" failed to compile`);
+        } else if (!failed.includes(part.moduleName)) {
+          failed.push(part.moduleName);
         }
       }
 
-      // Only commit to store if this is still the latest compilation
-      if (generationRef.current === gen && viewerParts.length > 0) {
+      // Commit whatever built, including nothing — the store was reset above,
+      // so an empty commit leaves an honestly empty viewer rather than the
+      // previous model's parts.
+      if (generationRef.current === gen) {
         setParts(viewerParts);
       }
 
-      return viewerParts;
+      return { parts: viewerParts, failed, superseded: false };
     },
-    [setParts],
+    [setParts, resetStore],
   );
 
   return { compileAssembly };

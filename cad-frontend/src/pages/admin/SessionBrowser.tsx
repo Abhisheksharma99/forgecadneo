@@ -101,9 +101,9 @@ function AssemblyPreview({ parsed }: { parsed: ReturnType<typeof parseAssembly> 
     setStatus('compiling');
     useAssemblyStore.getState().reset();
     compileAssembly(parsed)
-      .then((parts) => {
-        if (cancelled) return;
-        setStatus(parts.length > 0 ? 'ready' : 'failed');
+      .then((result) => {
+        if (cancelled || result.superseded) return;
+        setStatus(result.parts.length > 0 ? 'ready' : 'failed');
       })
       .catch(() => { if (!cancelled) setStatus('failed'); });
     return () => {

@@ -41,6 +41,7 @@ import {
   Check,
   FileImage,
   ChevronDown,
+  AlertTriangle,
 } from 'lucide-react';
 import type * as THREE from 'three';
 import { useOpenSCAD } from '../../hooks/useOpenSCAD';
@@ -244,6 +245,10 @@ export function PromptWorkspace() {
   const [refineInputValue, setRefineInputValue] = useState('');
   const [attachedFile, setAttachedFile] = useState<File | null>(null);
   const [filePreview, setFilePreview] = useState<string | null>(null);
+  // Every rendered sheet of an attached PDF, and the page count of the source
+  // file (which can exceed the rendered set for very long PDFs).
+  const [pdfSheets, setPdfSheets] = useState<string[]>([]);
+  const [pdfTotalPages, setPdfTotalPages] = useState(0);
   const [referenceImageUrl, setReferenceImageUrl] = useState<string | null>(null);
   const [isEditingTitle, setIsEditingTitle] = useState(false);
   const [editTitleValue, setEditTitleValue] = useState('');
@@ -267,6 +272,9 @@ export function PromptWorkspace() {
 
   // Assembly mode
   const [isAssemblyMode, setIsAssemblyMode] = useState(false);
+  // Why the assembly view is degraded or absent, shown to the user rather than
+  // left in the console — a silently dropped assembly looks like a broken canvas.
+  const [assemblyIssue, setAssemblyIssue] = useState<string | null>(null);
   const [isCompilingAssembly, setIsCompilingAssembly] = useState(false);
   const { compileAssembly } = useAssemblyCompiler();
 
@@ -341,21 +349,44 @@ export function PromptWorkspace() {
       if (parsed.isAssembly && parsed.parts.length >= 2) {
         setIsAssemblyMode(true);
         setIsCompilingAssembly(true);
+        setAssemblyIssue(null);
         compileAssembly(parsed)
-          .then((compiledParts) => {
-            console.log(`[PromptWorkspace] Assembly compiled: ${compiledParts.length}/${parsed.parts.length} parts`);
+          .then((result) => {
+            if (result.superseded) return;
             // Wire kinematics from // [Motion] annotations into the viewer
             useAssemblyStore.getState().setMotions(parsed.motions, parsed.paramScope);
+
+            if (result.parts.length === 0) {
+              // Nothing built. Falling back silently would show a single mangled
+              // solid with no hint why the assembly controls vanished.
+              setIsAssemblyMode(false);
+              setAssemblyIssue(
+                `None of the ${parsed.parts.length} parts in this assembly would compile. ` +
+                'Showing the raw model instead — the generated code is probably wrong.'
+              );
+              toast.error('Assembly failed to compile — showing the raw model');
+              compileScad(codeToCompile);
+            } else if (result.failed.length > 0) {
+              setAssemblyIssue(
+                `${result.failed.length} of ${parsed.parts.length} parts failed to compile ` +
+                `(${result.failed.join(', ')}). The view is incomplete.`
+              );
+              toast.error(`${result.failed.length} assembly part(s) failed to compile`);
+            }
           })
           .catch((err) => {
-            console.warn('[PromptWorkspace] Assembly compilation failed, falling back to single model:', err);
+            const detail = err instanceof Error ? err.message : String(err);
+            console.warn('[PromptWorkspace] Assembly compilation failed:', err);
             setIsAssemblyMode(false);
             useAssemblyStore.getState().reset();
+            setAssemblyIssue(`Assembly compilation failed (${detail}). Showing the raw model.`);
+            toast.error('Assembly compilation failed — showing the raw model');
             compileScad(codeToCompile);
           })
           .finally(() => setIsCompilingAssembly(false));
       } else {
         setIsAssemblyMode(false);
+        setAssemblyIssue(null);
         useAssemblyStore.getState().reset();
         compileScad(codeToCompile);
       }
@@ -391,27 +422,44 @@ export function PromptWorkspace() {
     }
   }, [phase]);
 
-  // Image/PDF input needs a vision model: if a file is attached while a
-  // text-only model is selected, switch to the first vision-capable model.
+  // Image/PDF input needs a vision model. Prefer the server's vision default —
+  // picking merely the first vision-capable entry can land on a paid model and
+  // silently spend credits the user did not intend to.
   useEffect(() => {
     if (!attachedFile) return;
     const current = availableModels.find((m) => m.id === selectedModel);
     if (current && !current.supports_vision) {
-      const fallback = availableModels.find((m) => m.supports_vision && !m.locked);
-      if (fallback) setSelectedModel(fallback.id);
+      const suggested = modelsData?.default_vision
+        ? availableModels.find(
+            (m) => m.id === modelsData.default_vision && m.supports_vision && !m.locked,
+          )
+        : undefined;
+      const fallback =
+        suggested ?? availableModels.find((m) => m.supports_vision && !m.locked);
+      if (fallback) {
+        setSelectedModel(fallback.id);
+        toast(`${current.name} can't read drawings — switched to ${fallback.name}`);
+      }
     }
-  }, [attachedFile, availableModels, selectedModel]);
+  }, [attachedFile, availableModels, selectedModel, modelsData]);
 
   // Handle file selection for image/PDF upload
   const handleFileSelect = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     setAttachedFile(file);
+    setPdfSheets([]);
+    setPdfTotalPages(0);
     if (file.type === 'application/pdf') {
-      // Render page 1 client-side so PDFs get a preview too
+      // Render every sheet client-side — the backend sends them all to the model,
+      // so the preview shows the same set.
       import('../../lib/pdfPreview')
-        .then(({ renderPdfPreview }) => renderPdfPreview(file))
-        .then(setFilePreview)
+        .then(({ renderPdfPages }) => renderPdfPages(file))
+        .then(({ pages, totalPages }) => {
+          setFilePreview(pages[0] ?? null);
+          setPdfSheets(pages);
+          setPdfTotalPages(totalPages);
+        })
         .catch((err) => {
           console.warn('PDF preview failed:', err);
           setFilePreview(null);
@@ -427,6 +475,8 @@ export function PromptWorkspace() {
     setAttachedFile(null);
     if (filePreview) URL.revokeObjectURL(filePreview);
     setFilePreview(null);
+    setPdfSheets([]);
+    setPdfTotalPages(0);
     if (fileInputRef.current) fileInputRef.current.value = '';
   }, [filePreview]);
 
@@ -1084,25 +1134,59 @@ export function PromptWorkspace() {
                   initial={{ opacity: 0, height: 0 }}
                   animate={{ opacity: 1, height: 'auto' }}
                   exit={{ opacity: 0, height: 0 }}
-                  className="mt-3 flex items-center gap-3 px-5 py-3.5 bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl"
+                  className="mt-3 px-5 py-3.5 bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl"
                 >
-                  {filePreview ? (
-                    <img src={filePreview} alt="Preview" className="w-12 h-12 object-cover rounded-lg border border-[var(--border-subtle)]" />
-                  ) : (
-                    <div className="w-12 h-12 bg-[var(--bg-elevated)] rounded-lg flex items-center justify-center border border-[var(--border-subtle)]">
-                      <span className="text-xs text-[var(--text-muted)]" style={{ fontFamily: 'var(--font-mono)' }}>PDF</span>
+                  <div className="flex items-center gap-3">
+                    {filePreview ? (
+                      <img src={filePreview} alt="Preview" className="w-12 h-12 object-cover rounded-lg border border-[var(--border-subtle)]" />
+                    ) : (
+                      <div className="w-12 h-12 bg-[var(--bg-elevated)] rounded-lg flex items-center justify-center border border-[var(--border-subtle)]">
+                        <span className="text-xs text-[var(--text-muted)]" style={{ fontFamily: 'var(--font-mono)' }}>PDF</span>
+                      </div>
+                    )}
+                    <div className="flex-1 min-w-0">
+                      <p className="text-sm text-[var(--text-secondary)] truncate">{attachedFile.name}</p>
+                      <p className="text-xs text-[var(--text-muted)]" style={{ fontFamily: 'var(--font-mono)' }}>
+                        {(attachedFile.size / 1024).toFixed(0)} KB
+                        {pdfTotalPages > 1 && ` · ${pdfSheets.length} of ${pdfTotalPages} sheets`}
+                      </p>
+                    </div>
+                    <button
+                      onClick={clearAttachedFile}
+                      className="p-1.5 text-[var(--text-muted)] hover:text-[var(--text-secondary)] hover:bg-white/[0.03] rounded-lg transition-colors"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+
+                  {/* Sheet strip — a drawing set's later sheets carry features the
+                      first sheet does not, so show that they are all included. */}
+                  {pdfSheets.length > 1 && (
+                    <div className="mt-3 pt-3 border-t border-[var(--border-subtle)]">
+                      <div className="flex gap-2 overflow-x-auto pb-1">
+                        {pdfSheets.map((sheet, i) => (
+                          <div key={i} className="shrink-0 text-center">
+                            <img
+                              src={sheet}
+                              alt={`Sheet ${i + 1}`}
+                              className="w-20 h-14 object-contain rounded border border-[var(--border-subtle)] bg-white"
+                            />
+                            <span
+                              className="block mt-1 text-[10px] text-[var(--text-muted)]"
+                              style={{ fontFamily: 'var(--font-mono)' }}
+                            >
+                              SHEET {i + 1}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                      {pdfTotalPages > pdfSheets.length && (
+                        <p className="mt-2 text-xs text-[var(--text-muted)]">
+                          Only the first {pdfSheets.length} sheets are used.
+                        </p>
+                      )}
                     </div>
                   )}
-                  <div className="flex-1 min-w-0">
-                    <p className="text-sm text-[var(--text-secondary)] truncate">{attachedFile.name}</p>
-                    <p className="text-xs text-[var(--text-muted)]" style={{ fontFamily: 'var(--font-mono)' }}>{(attachedFile.size / 1024).toFixed(0)} KB</p>
-                  </div>
-                  <button
-                    onClick={clearAttachedFile}
-                    className="p-1.5 text-[var(--text-muted)] hover:text-[var(--text-secondary)] hover:bg-white/[0.03] rounded-lg transition-colors"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
                 </motion.div>
               )}
             </motion.div>
@@ -1512,6 +1596,22 @@ export function PromptWorkspace() {
             </div>
           )}
           {/* Floating Edit Tools (left side) */}
+          {/* Assembly problems are surfaced here: a dropped or partial assembly
+              otherwise just looks like a mangled canvas with no explanation. */}
+          {assemblyIssue && !currentDrawing && (
+            <div className="absolute top-3 left-1/2 -translate-x-1/2 z-20 max-w-[90%] flex items-start gap-2 px-3 py-2 rounded-xl border border-amber-500/30 bg-[var(--bg-surface)]/95 backdrop-blur-sm shadow-lg">
+              <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+              <p className="text-xs text-[var(--text-secondary)] leading-relaxed">{assemblyIssue}</p>
+              <button
+                onClick={() => setAssemblyIssue(null)}
+                aria-label="Dismiss"
+                className="p-0.5 text-[var(--text-muted)] hover:text-[var(--text-secondary)] shrink-0"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+
           {stlData && !isAssemblyMode && !currentDrawing && !isGeneratingDrawing && (
             <FloatingEditPanel
               stlBlob={stlBlob}

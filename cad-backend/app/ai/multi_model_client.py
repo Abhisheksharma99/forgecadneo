@@ -475,6 +475,13 @@ def get_default_model() -> str:
 # text-only: defaulting an image request to a text model is how an upload ends
 # up silently rerouted to a paid vision model.
 FREE_DEFAULT_MODEL = "nemotron-ultra-550b-free"          # text / code generation
+# Benchmarked on a 3-sheet inch drawing, 2026-09-13:
+#   nemotron-omni-30b  991s, dimensionally exact (101.60 x 48.26 x 19.05)
+#   gemma-4-26b        307s, but dropped the inch->mm conversion: 3.42 x 1.32
+#   gemma-4-31b       1237s, no usable geometry
+# The fast one silently returns a part 25.4x undersized, which for CAM scraps
+# material — so correctness wins and the proxy timeouts accommodate the slower
+# model. Free vision is genuinely marginal for drawings; paid finishes in ~60s.
 FREE_VISION_DEFAULT_MODEL = "nemotron-omni-30b-free"     # drawing / image → 3D
 
 # Best paid model per task, for subscribers. Frontier models are all

@@ -50,11 +50,20 @@ alongside the API workers; at the previous 2G a pocket job could OOM.
 Both proxy layers are 600s. They must stay aligned — an outer timeout shorter
 than the inner one 504s a generation the backend is still working on.
 
-Free models are slow: ~150s for a simple text part, and a multi-sheet drawing
-can exceed even 600s. Paid frontier models finish in well under a minute. If
-free-tier users report 504s on drawing uploads, that is why — the fix is to
-point `DEFAULT_FREE_VISION_AI_MODEL` at a faster free model, or to let that tier
-fall through to paid.
+Both layers are 1200s, sized against a measured worst case rather than a guess.
+Benchmarked on a 3-sheet inch drawing (2026-09-13):
+
+| model | time | result |
+|---|---|---|
+| `nemotron-omni-30b-free` | 991s | dimensionally exact |
+| `gemma-4-26b-free` | 307s | wrong — dropped the inch→mm conversion, 25.4x undersized |
+| `gemma-4-31b-free` | 1237s | no usable geometry |
+
+The fast free model returns a silently undersized part, which for CAM scraps
+material, so the slower correct one is the default and the timeouts accommodate
+it. A 16-minute synchronous request is a poor shape regardless — the real fix is
+to move generation onto a job queue. Paid frontier models finish in ~60s, so
+this only affects free-tier drawing uploads.
 
 ## Environment
 

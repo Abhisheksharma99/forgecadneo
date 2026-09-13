@@ -42,6 +42,7 @@ from app.api.outreach import router as outreach_router
 from app.api.retention import router as retention_router
 from app.api.unsubscribe import router as unsubscribe_router
 from app.api.drawings import router as drawings_router
+from app.api.cam import router as cam_router
 from app.middleware.geofence import GeofenceMiddleware
 
 
@@ -181,6 +182,7 @@ app.include_router(payments_router)  # Payments & subscriptions
 app.include_router(admin_router)  # Admin panel
 app.include_router(orgs_router)  # Organization management
 app.include_router(api_keys_router)  # API key management
+app.include_router(cam_router)  # CAM: tool libraries and milling G-code
 app.include_router(hybrid_router)  # NeoCad-style hybrid approach
 app.include_router(correct_flow_router)
 app.include_router(visualization_router)

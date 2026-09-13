@@ -7,3 +7,4 @@ from app.models.login_attempt import LoginAttempt
 from app.models.outreach import OutreachCampaign, OutreachLog
 from app.models.error_log import ErrorLog
 from app.models.payment import Subscription, PaymentOrder, PaymentWebhook
+from app.models.cam import CamToolLibrary, CamTool, CamJob

@@ -21,7 +21,13 @@ services:
       - forgecadneo
 
   backend:
-    build: ./cad-backend
+    build:
+      context: ./cad-backend
+      args:
+        # 0 drops FreeCAD (~1.5GB smaller image). CAM then reports
+        # toolpaths_available=false; drilling and tapping still work,
+        # pockets and contours do not.
+        WITH_CAM: ${WITH_CAM:-1}
     container_name: forgecadneo-backend
     env_file: ./cad-backend/.env
     environment:
@@ -33,13 +39,17 @@ services:
     volumes:
       - uploads:/tmp/forgecad_uploads
       - sessions:/data/sessions
+      # Generated CNC programs outlive a container restart.
+      - gcode:/data/gcode
     depends_on:
       - redis
     deploy:
       resources:
         limits:
-          memory: 2G
-          cpus: '1.5'
+          # FreeCAD's offsetting subprocess loads its own OCCT alongside the
+          # API workers; 2G was tight enough that a pocket job could OOM.
+          memory: 4G
+          cpus: '2.0'
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
@@ -76,6 +86,7 @@ services:
 volumes:
   uploads:
   sessions:
+  gcode:
 
 networks:
   forgecadneo:

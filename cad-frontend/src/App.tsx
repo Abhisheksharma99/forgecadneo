@@ -29,6 +29,7 @@ const ModernWorkflow = lazy(() => import('./components/modern/ModernWorkflow').t
 const PromptWorkspace = lazy(() => import('./components/modern/PromptWorkspace').then(m => ({ default: m.PromptWorkspace })));
 const DraftingWorkspace = lazy(() => import('./pages/DraftingWorkspace').then(m => ({ default: m.DraftingWorkspace })));
 const ProfilePage = lazy(() => import('./pages/profile/ProfilePage'));
+const CamPage = lazy(() => import('./pages/cam/CamPage'));
 const AdminLayout = lazy(() => import('./pages/admin/AdminLayout'));
 const AdminDashboard = lazy(() => import('./pages/admin/AdminDashboard'));
 const UserManagement = lazy(() => import('./pages/admin/UserManagement'));
@@ -251,6 +252,14 @@ function AppShell() {
             element={
               <ProtectedRoute>
                 <Suspense fallback={<LazyFallback />}><ProfilePage /></Suspense>
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/cam"
+            element={
+              <ProtectedRoute>
+                <Suspense fallback={<LazyFallback />}><CamPage /></Suspense>
               </ProtectedRoute>
             }
           />

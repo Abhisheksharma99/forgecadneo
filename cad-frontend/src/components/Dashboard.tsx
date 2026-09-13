@@ -24,6 +24,7 @@ import {
   Edit3,
   Building2,
   Search,
+  Wrench,
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useRecentSessions, useAPIHealth, useDeleteSession, useUpdateSessionDescription } from '../hooks/useQueries';
@@ -335,6 +336,13 @@ export function Dashboard() {
                   <Shield className="w-4 h-4" />
                 </button>
               )}
+              <button
+                onClick={() => navigate('/cam')}
+                className="p-1.5 md:p-2 text-[var(--text-subtle)] hover:text-[var(--accent)] hover:bg-[var(--accent)]/10 rounded-lg transition-colors"
+                title="CAM — tool library & G-code"
+              >
+                <Wrench className="w-4 h-4" />
+              </button>
               <button
                 onClick={() => navigate('/profile')}
                 className="p-1.5 md:p-2 text-[var(--text-subtle)] hover:text-[var(--text-secondary)] hover:bg-white/[0.03] rounded-lg transition-colors"
